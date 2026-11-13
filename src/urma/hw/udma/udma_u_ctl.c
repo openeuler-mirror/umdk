@@ -970,8 +970,8 @@ static urma_status_t udma_u_post_jetty_wr_ex(struct udma_u_wr_ex *wr_ex,
 	ret = udma_u_post_sq_wr_ex(udma_ctx, &udma_jetty->sq, bad_wr,
 				wr_ex, info);
 	if (ret)
-		UDMA_LOG_ERR("Jetty post SQ WR ex failed, ret = %d, id = %u.\n",
-			     ret, udma_jetty->sq.idx);
+		UDMA_LOG_ERR_RL("Jetty post SQ WR ex failed, ret = %d, id = %u.\n",
+				ret, udma_jetty->sq.idx);
 
 	return ret;
 }
@@ -991,8 +991,8 @@ static urma_status_t udma_u_post_jfs_wr_ex(struct udma_u_wr_ex *wr_ex,
 	ret = udma_u_post_sq_wr_ex(udma_ctx, &udma_jfs->sq, wr_ex->bad_wr,
 				wr_ex, info);
 	if (ret)
-		UDMA_LOG_ERR("JFS post SQ WR ex failed, ret = %d, id = %u.\n",
-			     ret, udma_jfs->sq.idx);
+		UDMA_LOG_ERR_RL("JFS post SQ WR ex failed, ret = %d, id = %u.\n",
+				ret, udma_jfs->sq.idx);
 
 	return ret;
 }
