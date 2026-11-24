@@ -2,7 +2,7 @@
 
 | Revision Date | Revised Chapters | Revision Description | Bug Ticket Link or Background | Revised By |
 |---|---|---|---|---|
-| 2026.2.12 | ALL | Document baseline | | @qianguoxin、@jerry_lilijun、@guguguo0127 |
+| 2026.2.12 | ALL | Document baseline | | @qianguoxin, @jerry_lilijun, @guguguo0127 |
 
 ---
 
@@ -33,9 +33,10 @@
 ## 1.1 Component Overview
 
 The URMA component is a high-performance communication component consisting of user-mode and kernel-mode parts:
+
 - User-mode: Provides the application programming interface. Source repository: https://gitcode.com/openeuler/umdk
 
-- Kernel-mode: Located in the `drivers/ub/urma` directory of the OpenEuler kernel source: https://gitcode.com/openeuler/kernel
+- Kernel-mode: Located in the `drivers/ub/urma` directory of the openEuler kernel source: https://gitcode.com/openeuler/kernel
 
 ## 1.2 Separate Compilation of User-mode Components
 
@@ -43,42 +44,46 @@ The URMA component is a high-performance communication component consisting of u
 
 1. Install build tools and packages
 
-```bash
-yum install -y git rpm-build make cmake gcc gcc-c++ glibc-devel kernel-devel libnl3-devel openssl-devel
-```
+   ```bash
+   yum install -y git rpm-build make cmake gcc gcc-c++ glibc-devel kernel-devel libnl3-devel openssl-devel
+   ```
 
 2. Download the source code, navigate to `src/`, and create and enter a `build` directory
 
-```bash
-cd src
-mkdir build
-cd build
-```
+   ```bash
+   cd src
+   mkdir build
+   cd build
+   ```
 
 3. Run configuration and compilation
 
-```bash
-cmake -DCMAKE_VERBOSE_MAKEFILE=on \
--DCMAKE_INSTALL_PREFIX=/usr \
--DBUILD_ALL=disable \
--DBUILD_URMA=enable \
--DBUILD_UDMA=disable \
--DBUILD_UMS=disable \
-..
-make -j$(nproc)
-```
+   ```bash
+   cmake -DCMAKE_VERBOSE_MAKEFILE=on \
+   -DCMAKE_INSTALL_PREFIX=/usr \
+   -DBUILD_ALL=disable \
+   -DBUILD_URMA=enable \
+   -DBUILD_UDMA=disable \
+   -DBUILD_UMS=disable \
+   ..
+   make -j$(nproc)
+   ```
 
 **Parameter Descriptions**
 
 - `-DCMAKE_VERBOSE_MAKEFILE=on`: Displays detailed compilation information for easier troubleshooting
 
-- `-DCMAKE_INSTALL_PREFIX=/usr`: Keeps the layout aligned with the current scripts/RPMs; many URMA install targets are fixed in CMake under `/usr`, `/etc`, and related system paths
+- `-DCMAKE_INSTALL_PREFIX=/usr`: Keeps the layout aligned with the current scripts/RPMs; some URMA install targets are fixed in CMake under `/usr`, `/etc`, and related system paths
+
+- `-DBUILD_ALL=disable`: Disables building all components; only explicitly enabled modules are built
 
 - `-DBUILD_URMA=enable`: Explicitly enables URMA module compilation
 
+- `-DBUILD_UDMA=disable`: Disables UDMA build when only URMA is required
+
 - `-DBUILD_UMS=disable`: Disables UMS build when only URMA is required
 
-- `-DURMA_PERF_USE_CNTVCT=on`: Uses the AArch64 `CNTVCT_EL0` register for URMA perf timestamps; set it to `off` on non-AArch64 builds or when `clock_gettime` timestamps are required
+- `-DURMA_PERF_USE_CNTVCT=on` (optional, add as needed): Uses the aarch64 `CNTVCT_EL0` register for URMA perf timestamps; set it to `off` on non-aarch64 builds or when `clock_gettime` timestamps are required
 
 ## 1.3 Separate Compilation of Kernel-mode Components
 
@@ -90,28 +95,28 @@ Before compiling the kernel-mode components separately, you must run a full kern
 
 1. Install build tools
 
-```bash
-yum install -y dpkg dpkg-devel openssl openssl-devel
-yum install -y ncurses ncurses-devel bison flex bc libdrm build elfutils-libelf-devel
-```
+   ```bash
+   yum install -y dpkg dpkg-devel openssl openssl-devel
+   yum install -y ncurses ncurses-devel bison flex bc libdrm build elfutils-libelf-devel
+   ```
 
 2. Navigate to the kernel source directory
 
-```bash
-cd kernel
-```
+   ```bash
+   cd kernel
+   ```
 
 3. Configure the kernel (if not already configured)
 
-```bash
-make openeuler_defconfig
-```
+   ```bash
+   make openeuler_defconfig
+   ```
 
 4. Compile the URMA kernel module separately
 
-```bash
-make M=drivers/ub/urma -j$(nproc)
-```
+   ```bash
+   make M=drivers/ub/urma -j$(nproc)
+   ```
 
 **Build Output**
 
@@ -126,6 +131,7 @@ find . -type f -name "*.ko"
 ```
 
 ---
+
 # 2 Installation Guide
 
 ## 2.1 Installation Package Overview
@@ -178,6 +184,8 @@ URMA installation packages are available for both aarch64 and x86_64 architectur
 
 ## 2.2 Installation Dependencies
 
+The installation commands in this document use the aarch64 platform as an example. For the x86_64 platform, replace aarch64 with x86_64 in paths and RPM package names.
+
 ```bash
 yum install -y rpm-build
 yum install -y make
@@ -208,11 +216,11 @@ make install -j
 
 ### Method 2: Compile RPM packages separately
 
-RPM packages are generated under `/root/rpmbuild/RPMS/aarch64`:
+RPM packages are generated under `/root/rpmbuild/RPMS/aarch64` (for the x86_64 platform, the path is `/root/rpmbuild/RPMS/x86_64`):
 
 ```bash
 mkdir -p /root/rpmbuild/SOURCES/
-cd /UMDK
+cd /UMDK  # Replace with the actual UMDK source root directory
 tar -czf /root/rpmbuild/SOURCES/umdk-26.06.0.tar.gz --exclude=.git `ls -A`
 rpmbuild -ba umdk.spec --with urma
 cd /root/rpmbuild/RPMS/aarch64
@@ -279,7 +287,7 @@ cd src/urma
 
 ## 2.5 Kernel-mode ko Installation
 
-After installing the URMA user-mode RPM packages, load the kernel modules provided by the matching kernel/vendor driver stack. ubcore, ubagg, and uburma are mandatory modules. Additionally, load the HiSilicon kernel module udma.ko using modprobe or insmod; follow the exact command provided by HiSilicon.
+After installing the URMA user-mode RPM packages, load the kernel modules provided by the matching kernel/vendor driver stack. ubcore, ubagg, and uburma are mandatory modules. Additionally, load the HiSilicon kernel module `udma.ko` using modprobe or insmod; follow the exact command provided by HiSilicon.
 
 ```bash
 modprobe ubcore
@@ -305,11 +313,12 @@ modprobe ubagg
 > ```
 
 ---
+
 # 3 Feature Dependencies
 
-- **System Requirements**: OpenEuler 24.03 SP3 or later
+- **System Requirements**: openEuler 24.03 SP3 or later
 
-- **Kernel Version**: Must match the kernel used for compilation. For example: compiling for OpenEuler 6.6.0 requires the corresponding Linux-6.6.0 mainline kernel.
+- **Kernel Version**: Must match the kernel used for compilation. For example: compiling for openEuler 6.6.0 requires the corresponding Linux-6.6.0 mainline kernel.
 
 - **Runtime Dependencies**:
   - liburma.so, liburma_common.so, liburma_ubagg.so (user-mode libraries)
@@ -317,6 +326,7 @@ modprobe ubagg
   - ubcore.ko, ubagg.ko, uburma.ko (kernel modules)
 
 ---
+
 # 4 Verification and Running Examples
 
 ## 4.1 Device Verification
@@ -353,4 +363,4 @@ urma_perftest send_bw -d bonding_dev_0 -s 2 -n 10 -I 128 -p 1
 urma_perftest send_bw -d bonding_dev_0 -s 2 -n 10 -I 128 -p 1 -S <server_ip>
 ```
 
-> `-p 1` sets the transport mode to RC. To specify a port, use `-P <port>`; the default port is 21115.
+> `-p 1` sets the transport mode to RC. To specify a port, use `-P <port>`; the default port is 21115. For more parameters, refer to `urma_perftest --help`.
