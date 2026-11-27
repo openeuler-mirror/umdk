@@ -1896,12 +1896,15 @@ public:
 
     // The split poll needs one receive core per expert; with fewer cores than experts some expert would
     // never be published and every core would spin forever. The published record also has to fit in one
-    // 512B line: header at word 0, prefix run starting at word 8.
+    // 512B line: header at word 0, prefix run starting at word 8. The per-core GM replica is that record
+    // rounded to a 32B block, and RECV_PREFIX_COPY_STRIDE only holds it through EP64 (288B). A wider
+    // record underflows the copy's dstStride, so those launches take the legacy prefix instead.
     __aicore__ inline bool UseSplitRecvCount() const
     {
         return localExpertNum != 0 && localExpertNum <= recvCoreNum &&
                localExpertNum <= RECV_PREFIX_MAX_GROUPS &&
-               (RECV_PREFIX_DATA_INDEX + epRankSize) <= RECV_PREFIX_GROUP_INTS;
+               (RECV_PREFIX_DATA_INDEX + epRankSize) <= RECV_PREFIX_GROUP_INTS &&
+               PrefixCopyInts() * static_cast<uint32_t>(sizeof(int32_t)) <= RECV_PREFIX_COPY_STRIDE;
     }
 
     // Words moved per record: the header plus one int32 per source rank, rounded up to a DataCopy
