@@ -67,6 +67,17 @@ constexpr uint32_t MX_LAST_DIM = 2;
 using namespace Cam;
 namespace Catlass::Gemm::Kernel {
 
+// Lazy B-prologue layout selection: only resolves BlockMmad::TileCopy::LayoutPrologueB
+// when W4A8 (the plain MX tile copy has no such alias).
+template <bool W4A8, class BlockMmad>
+struct W4A8PrologueLayout {
+    using type = EmptyClass;
+};
+template <class BlockMmad>
+struct W4A8PrologueLayout<true, BlockMmad> {
+    using type = typename BlockMmad::TileCopy::LayoutPrologueB;
+};
+
 CATLASS_DEVICE constexpr uint32_t CEIL_UP(uint32_t x)
 {
     return ((x + UB_BLOCK_SIZE - 1) / UB_BLOCK_SIZE) * UB_BLOCK_SIZE;
@@ -107,11 +118,22 @@ template <
     class BlockMmad_,
     class BlockEpilogue_,
     class BlockScheduler_,
-    class ElementGroupList_
+    class ElementGroupList_,
+    class BlockPrologue_ = void,
+    // Mixed precision: under W4A8 the routed path uses an a8w4 mmad fed from L1B,
+    // while the shared path keeps an ordinary W8A8 mmad reading B from GM, so the
+    // two need distinct types. For every uniform-precision column they collapse
+    // back onto BlockMmad_ / BlockEpilogue_ and nothing changes.
+    class BlockMmadShared_ = BlockMmad_,
+    class BlockEpilogueShared_ = BlockEpilogue_
 >
 class DispatchMxGmm1Swiglu {
 public:
     using BlockMmad = BlockMmad_;
+    using BlockPrologue = BlockPrologue_;
+    using BlockMmadShared = BlockMmadShared_;
+    using ElementSharedB = typename BlockMmadShared::ElementB;
+    using LayoutSharedB = typename BlockMmadShared::LayoutB;
     using ArchTag = typename BlockMmad::ArchTag;
     using L1TileShape = typename BlockMmad::L1TileShape;
     using ElementA = typename BlockMmad::ElementA;
@@ -128,6 +150,11 @@ public:
 
     using BlockEpilogue = BlockEpilogue_;
     using EpilogueParams = typename BlockEpilogue::Params;
+    // Shared-expert epilogue. Under W4A8 this one keeps both sub-cores (V0 is free
+    // again by the time the shared epilogue runs, since the cast is already done),
+    // whereas the routed BlockEpilogue is SINGLE_SUB_CORE.
+    using BlockEpilogueShared = BlockEpilogueShared_;
+    using EpilogueSharedParams = typename BlockEpilogueShared::Params;
 
     using ElementGroupList = ElementGroupList_;
     using BlockScheduler = BlockScheduler_;
@@ -137,6 +164,22 @@ public:
     static constexpr uint32_t L1_TILE_N = tla::get<1>(L1TileShape{});
     static constexpr uint32_t L1_TILE_K = tla::get<2>(L1TileShape{});
 
+    static constexpr bool IS_W4A8 = ((EXEC_FLAG & EXEC_FLAG_W4A8) != 0) &&
+        AscendC::Std::is_one_of_v<WeightType, float4_e2m1x2_t, float4_e1m2x2_t>;
+
+    // The shared expert always runs a plain W8A8 mmad that reads B from GM, so it
+    // is only viable when its own weight is not fp4. That single condition covers
+    // both the uniform W8A8 columns and the mixed columns (routed fp4 + shared fp8).
+    //
+    // Columns 6-7 of the op registration pair fp4 with fp4 and exist only for "W4A8
+    // without a shared expert"; the tiling key still enumerates all 32 EXEC_FLAG
+    // combinations, so W4A8 | SHARED_EXPERT must compile for those columns too --
+    // this switch compiles it out, matching the host's CheckW4A8ShareExpertDtypes.
+    static constexpr bool SHARED_WEIGHT_IS_FP4 =
+        AscendC::Std::is_one_of_v<SharedWeightType, float4_e2m1x2_t, float4_e1m2x2_t>;
+    static constexpr bool ENABLE_SHARED_EXPERT =
+        ((EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) != 0) && !SHARED_WEIGHT_IS_FP4;
+
     /// Parameters structure
     struct Params {
         // Data members
@@ -145,8 +188,17 @@ public:
         __gm__ ElementGroupList *ptrGroupList;
         __gm__ ElementA *ptrA, *ptrShareA;
         LayoutA layoutA;
-        __gm__ ElementB *ptrB, *ptrShareB;
-        LayoutB layoutB, layoutShareB;
+        __gm__ ElementB *ptrB;
+        LayoutB layoutB;
+        // Shared B is typed separately from routed B: under W4A8 routed B is the
+        // fp8 nZ L1 target (never read from GM) while shared B is a real GM fp8
+        // tensor in zN/RowMajor. Outside W4A8 both aliases are the same type.
+        __gm__ ElementSharedB *ptrShareB;
+        LayoutSharedB layoutShareB;
+        // W4A8 only: runtime fp4 (Weight4BitnZ) layout for V0's cast prologue
+        // (kSize/nSize come from its originShape); EmptyClass otherwise.
+        typename W4A8PrologueLayout<IS_W4A8, BlockMmad>::type
+            layoutPrologueB, layoutSharePrologueB;
         __gm__ ElementMxScaleA *ptrMxScaleA, *ptrShareMxScaleA;
         LayoutMxScaleA layoutMxScaleA;
         __gm__ ElementMxScaleB *ptrMxScaleB, *ptrShareMxScaleB;
@@ -193,7 +245,7 @@ public:
             GM_ADDR gmSwigluOut_, GM_ADDR ptrX2_, GM_ADDR gmX2Scale_,
             GemmCoord const &shareProblemShape_,
             GM_ADDR ptrShareA_,
-            GM_ADDR ptrShareB_, LayoutB const &layoutShareB_,
+            GM_ADDR ptrShareB_, LayoutSharedB const &layoutShareB_,
             GM_ADDR ptrShareMxScaleA_,
             GM_ADDR ptrShareMxScaleB_, LayoutMxScaleB layoutShareMxScaleB_,
             GM_ADDR ptrShareC_, LayoutC const &layoutShareC_,
@@ -201,7 +253,9 @@ public:
             GM_ADDR gmX_, GM_ADDR gmExpertIds_, GM_ADDR gmXActiveMask_,
             GM_ADDR gmMoeSmoothScales_, GM_ADDR gmShareSmoothScales_,
             GM_ADDR gmExpandIdx_, GM_ADDR gmEpSendCount_, GM_ADDR gmExpertTokenNums_,
-            const FusedDeepMoeInfo &fusedDeepMoeInfo
+            const FusedDeepMoeInfo &fusedDeepMoeInfo,
+            typename W4A8PrologueLayout<IS_W4A8, BlockMmad>::type layoutPrologueB_ = {},
+            typename W4A8PrologueLayout<IS_W4A8, BlockMmad>::type layoutSharePrologueB_ = {}
         ) : problemShape(problemShape_),
             problemCount(problemCount_), ptrGroupList(reinterpret_cast<__gm__ ElementGroupList *>(ptrGroupList_)),
             ptrA(reinterpret_cast<__gm__ ElementA *>(ptrA_)), layoutA(layoutA_),
@@ -214,7 +268,8 @@ public:
                 gmX2Scale(reinterpret_cast<__gm__ ElementMxScaleA *>(gmX2Scale_)),
             shareProblemShape(shareProblemShape_),
             ptrShareA(reinterpret_cast<__gm__ ElementA *>(ptrShareA_)),
-            ptrShareB(reinterpret_cast<__gm__ ElementB *>(ptrShareB_)), layoutShareB(layoutShareB_),
+            ptrShareB(reinterpret_cast<__gm__ ElementSharedB *>(ptrShareB_)), layoutShareB(layoutShareB_),
+            layoutPrologueB(layoutPrologueB_), layoutSharePrologueB(layoutSharePrologueB_),
             ptrShareMxScaleA(reinterpret_cast<__gm__ ElementMxScaleA *>(ptrShareMxScaleA_)),
             ptrShareMxScaleB(reinterpret_cast<__gm__ ElementMxScaleB *>(ptrShareMxScaleB_)),
                 layoutShareMxScaleB(layoutShareMxScaleB_),
@@ -258,7 +313,7 @@ public:
         }
         recvCoreNum = aiCoreGroupNum;
         sendCoreNum = aiCoreGroupNum;
-        if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
+        if constexpr (ENABLE_SHARED_EXPERT) {
             shareQuantCoreNum = recvCoreNum;
         }
         AscendC::GlobalTensor<int32_t> selfDataStatusTensor;
@@ -273,9 +328,18 @@ public:
             recvCoreIdx = aiCoreGroupIdx;
             isSendCore = ((aivIdx % ODD_EVEN_BASE) == 1);
             sendCoreIdx = aiCoreGroupIdx;
-            if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
+            if constexpr (ENABLE_SHARED_EXPERT) {
                 isShareQuantCore = isRecvCore;
                 shareQuantCoreIdx = recvCoreIdx;
+            }
+            // W4A8: V0 (isRecvCore) is taken over by the fp4->fp8 cast that feeds
+            // the AIC's L1B, so the deq+swiglu+quant epilogue moves entirely to V1.
+            // isShareQuantCore also sits on V0, but that is not a conflict: the AIV
+            // body runs shareQuant, then send/recv, then the cast, strictly in that
+            // order, so V0 simply does the two jobs back to back.
+            if constexpr (IS_W4A8) {
+                isCompCore = isSendCore;
+                compCoreIdx = sendCoreIdx;
             }
             aivStateGlobalCoreIdx = aivNum + aicNum + aivIdx;
 
@@ -310,6 +374,34 @@ public:
                rankId * OPT_RANK_OFFSET;
     }
 
+    // W4A8: AIC pre-sets one "L1B buffer free" flag per B stage so V0's cast
+    // prologue can start writing before the first mmad call consumes a stage.
+    CATLASS_DEVICE
+    void PresetL1BFreeFlags()
+    {
+        if constexpr (IS_W4A8) {
+            using MMAD = BlockMmad;
+            for (uint32_t i = 0; i < MMAD::L1B_STAGES; i++) {
+                AscendC::CrossCoreSetFlag<MMAD::AIC_SYNC_AIV_MODE, PIPE_MTE1>(
+                    MMAD::AIC_SYNC_AIV_FLAG + i);
+            }
+        }
+    }
+
+    // W4A8: V0 drains the pre-set "buffer free" flags (one per B stage) after its
+    // last cast, keeping the set/wait counts balanced per kernel invocation.
+    CATLASS_DEVICE
+    void DrainL1BFreeFlags()
+    {
+        if constexpr (IS_W4A8) {
+            using MMAD = BlockMmad;
+            for (uint32_t i = 0; i < MMAD::L1B_STAGES; i++) {
+                AscendC::CrossCoreWaitFlag<MMAD::AIC_SYNC_AIV_MODE, PIPE_MTE3>(
+                    MMAD::AIC_SYNC_AIV_FLAG + i);
+            }
+        }
+    }
+
     template <>
     CATLASS_DEVICE
     void operator()<AscendC::AIC>(Params const &params)
@@ -318,11 +410,16 @@ public:
         uint32_t actualRecvCoreNumPerGroup = recvCoreNum;
 
         BlockScheduler blockScheduler;
-        BlockMmad blockMmad(resource);
+        // The two mmads are deliberately NOT both alive at once: each one allocates
+        // its L1 from offset 0 and each carries its own
+        // static_assert(L1_USED_SIZE <= L1_SIZE), so a shared instance and a routed
+        // instance coexisting would overlap in L1. Constructing them in sibling
+        // scopes lets the second reuse the first's space.
 
         AscendC::GlobalTensor<ElementA> gmA;
         AscendC::GlobalTensor<ElementMxScaleA> gmMxScaleA;
         AscendC::GlobalTensor<ElementB> gmB;
+        AscendC::GlobalTensor<ElementSharedB> gmShareB;
         AscendC::GlobalTensor<ElementMxScaleB> gmMxScaleB;
         AscendC::GlobalTensor<ElementC> gmC;
 
@@ -331,11 +428,18 @@ public:
         aicSetFunc = {reinterpret_cast<__gm__ int32_t *>(statusDataSpaceGm + SOFT_SYNC_OFFSET),
                       static_cast<int32_t>(AscendC::GetBlockIdx())};
         Callback callbackAfterFixpipe = MakeCallback(&aicSetFunc);
-        if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
+        if constexpr (ENABLE_SHARED_EXPERT) {
+            // Shared expert: always a plain W8A8 mmad reading B from GM, even when
+            // the routed path below is W4A8.
+            BlockMmadShared blockMmad(resource);
             currentM = params.bs;
             gmA.SetGlobalBuffer(params.ptrShareA);
             gmMxScaleA.SetGlobalBuffer(params.ptrShareMxScaleA);
-            gmB.SetGlobalBuffer(params.ptrShareB);
+            // share_gmm1_weight is a DYNAMIC input, so ptrShareB points at a
+            // ListTensorDesc rather than at the weight data. The shared expert
+            // always has exactly one weight tensor, hence element 0.
+            AscendC::ListTensorDesc shareBlistTensorDesc(reinterpret_cast<__gm__ void *>(params.ptrShareB));
+            gmShareB.SetGlobalBuffer(shareBlistTensorDesc.GetDataPtr<ElementSharedB>(0));
             gmMxScaleB.SetGlobalBuffer(params.ptrShareMxScaleB);
             gmC.SetGlobalBuffer(params.ptrShareC);
             GemmCoord inGroupProblemShape{currentM, params.shareProblemShape.n(), params.shareProblemShape.k()};
@@ -344,9 +448,9 @@ public:
             uint32_t coreLoops = matmulBlockScheduler.GetCoreLoops();
 
             if (CeilDiv(currentM, L1_TILE_M) == 1) {
-                gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+                gmShareB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
             } else {
-                gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_NORMAL);
+                gmShareB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_NORMAL);
             }
 
             uint32_t startLoopIdx;
@@ -358,7 +462,7 @@ public:
 
             auto tensorA = tla::MakeTensor(gmA, params.layoutA, Arch::PositionGM{});
             auto tensorMxScaleA = tla::MakeTensor(gmMxScaleA, params.layoutMxScaleA, Arch::PositionGM{});
-            auto tensorB = tla::MakeTensor(gmB, params.layoutShareB, Arch::PositionGM{});
+            auto tensorB = tla::MakeTensor(gmShareB, params.layoutShareB, Arch::PositionGM{});
             auto tensorMxScaleB = tla::MakeTensor(gmMxScaleB, params.layoutShareMxScaleB, Arch::PositionGM{});
             auto tensorC = tla::MakeTensor(gmC, params.layoutShareC, Arch::PositionGM{});
             // wait AIV quantize needed tokens
@@ -401,7 +505,17 @@ public:
 
             startCoreIdx = (startCoreIdx + coreLoops) % aicNum;
         }
+        // Must come AFTER the shared block, not at the top of the kernel. These
+        // flags are what frees V0 to start casting fp4->fp8 into L1B; if they were
+        // preset earlier, V0 would write L1B while the shared mmad above is still
+        // using the very same L1, corrupting it silently. Preset here makes "shared
+        // expert finished" the synchronisation point for the cast.
+        PresetL1BFreeFlags();
         {
+            // Routed experts. Under W4A8 this is the a8w4 mmad whose B comes from
+            // L1B via V0's cast; the shared instance above is already destroyed, so
+            // this one reuses its L1.
+            BlockMmad blockMmad(resource);
             gmA.SetGlobalBuffer((__gm__ ElementA *)params.ptrA);
             gmC.SetGlobalBuffer((__gm__ ElementC *)params.ptrC);
             AscendC::ListTensorDesc gmBlistTensorDesc(reinterpret_cast<__gm__ void *>(params.ptrB));
@@ -483,8 +597,16 @@ public:
                         tla::MakeCoord(blockCoord.k() * L1_TILE_K / MX_SCALE_GROUP_NUM, blockCoord.n() * L1_TILE_N),
                         tla::MakeShape(CeilDiv<MX_SCALE_GROUP_NUM>(actualBlockShape.k()), actualBlockShape.n()));
 
-                    blockMmad(tensorBlockA, tensorBlockB, tensorBlockC, actualBlockShape,
-                        tensorBlockMxScaleA, tensorBlockMxScaleB);
+                    if constexpr (IS_W4A8) {
+                        // The B tile is cast fp4->fp8 straight into this AIC's L1B by
+                        // V0's prologue, so there is no GM->L1 B copy here; the mmad
+                        // waits on the per-stage L1B flags and consumes it in place.
+                        blockMmad(tensorBlockA, tensorBlockC, actualBlockShape,
+                            tensorBlockMxScaleA, tensorBlockMxScaleB);
+                    } else {
+                        blockMmad(tensorBlockA, tensorBlockB, tensorBlockC, actualBlockShape,
+                            tensorBlockMxScaleA, tensorBlockMxScaleB);
+                    }
                     callbackAfterFixpipe();
                 }
                 totalM += inGroupProblemShape.m();
@@ -1031,6 +1153,121 @@ public:
         AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(0);
     }
 
+    // W4A8 only: V0 casts one expert's fp4 W1 into the paired AIC's L1B.
+    // It mirrors the AIC's routed loop exactly -- same BlockScheduler over the
+    // same (currentM, n, k), same startCoreIdx rotation -- so that the number of
+    // prologue calls matches the number of mmad calls and the per-stage L1B
+    // flags stay balanced.
+    // void* params/prologue: BlockPrologue is void unless IS_W4A8, so the real
+    // types are only ever instantiated in the W4A8 call path.
+    CATLASS_DEVICE
+    void RunRoutedExpertCastAiv(Params const &params, uint32_t groupIdx, uint32_t currentM,
+        void *prologueParams, void *blockPrologue, uint32_t &startCoreIdx)
+    {
+        using ElementPrologueB = typename BlockMmad::TileCopy::ElementPrologueB;
+        using PrologueParams = typename BlockPrologue::Params;
+        PrologueParams &prologueParamsRef = *reinterpret_cast<PrologueParams *>(prologueParams);
+        BlockPrologue &blockPrologueRef = *reinterpret_cast<BlockPrologue *>(blockPrologue);
+        uint32_t actualN = params.problemShape.n();
+
+        AscendC::GlobalTensor<ElementPrologueB> gmB;
+        AscendC::ListTensorDesc gmBlistTensorDesc(reinterpret_cast<__gm__ void *>(params.ptrB));
+
+        if constexpr (EXEC_FLAG & EXEC_FLAG_TENSOR_LIST) {
+            gmB.SetGlobalBuffer(gmBlistTensorDesc.GetDataPtr<ElementPrologueB>(groupIdx));
+        } else {
+            // fp4 (Weight4BitnZ, k x n) per-group bytes: n rows * k/2 bytes per row
+            int64_t gmGroupOffsetB = CeilDiv<2>(params.problemShape.k()) * actualN;
+            gmB.SetGlobalBuffer(gmBlistTensorDesc.GetDataPtr<ElementPrologueB>(0) + gmGroupOffsetB * groupIdx);
+        }
+
+        GemmCoord inGroupProblemShape{currentM, actualN, params.problemShape.k()};
+        BlockScheduler matmulBlockScheduler(inGroupProblemShape, MakeCoord(L1_TILE_M, L1_TILE_N));
+        uint32_t coreLoops = matmulBlockScheduler.GetCoreLoops();
+
+        if (CeilDiv(currentM, L1_TILE_M) == 1) {
+            gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+        } else {
+            gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_NORMAL);
+        }
+
+        uint32_t coreIdx = AscendC::GetBlockIdx() / AscendC::GetSubBlockNum();
+        uint32_t coreNum = AscendC::GetBlockNum();
+        uint32_t startLoopIdx;
+        if (coreIdx < startCoreIdx) {
+            startLoopIdx = coreIdx + coreNum - startCoreIdx;
+        } else {
+            startLoopIdx = coreIdx - startCoreIdx;
+        }
+
+        auto tensorGmB = tla::MakeTensor(gmB, prologueParamsRef.layoutPrologueB, Arch::PositionGM{});
+        for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += coreNum) {
+            GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);
+            GemmCoord actualBlockShape = matmulBlockScheduler.GetActualBlockShape(blockCoord);
+            // NOTE: the scheduler only tiles m/n; k is always the full group k
+            // (h / gmm1HLen are multiples of 256), matching the AIC side's
+            // per-mmad k loop count -- prologue call counts stay balanced.
+            auto tensorBlockB = GetTile(tensorGmB,
+                tla::MakeCoord(blockCoord.k() * L1_TILE_K, blockCoord.n() * L1_TILE_N),
+                tla::MakeShape(actualBlockShape.k(), actualBlockShape.n()));
+            blockPrologueRef(tensorBlockB, actualBlockShape, prologueParamsRef);
+        }
+        startCoreIdx = (startCoreIdx + coreLoops) % coreNum;
+    }
+
+    // W4A8 only: V0's weight-cast stage, run after RecvCoreFunc has returned.
+    //
+    // NOTE (deliberate deviation from the a5-prefill reference): there the cast
+    // is issued inside the recv loop, right after each expert's tokens land, so
+    // cast and recv are pipelined. That works because its recv loop reads the
+    // per-expert token counts straight from GM. This kernel instead keeps them
+    // in UB (statusTensor_ / GetCumSum per group, plus the sendCount pass after
+    // the loop), and BlockPrologue claims 192KB from UB offset 0 -- it would
+    // overwrite exactly that state. So the cast is hoisted out of RecvCoreFunc
+    // and re-reads each expert's token count from GM, the same way the AIC and
+    // the epilogue do. Cost: V0 cannot start casting expert 0 until all experts
+    // have been received; the AIC simply blocks on the L1B flags until then.
+    CATLASS_DEVICE
+    void RunW4A8CastStage(Params const &params)
+    {
+        if constexpr (IS_W4A8) {
+            typename BlockPrologue::Params prologueParams{
+                L1TileShape{}, params.layoutPrologueB, false, resource};
+            prologueParamsW4A8 = &prologueParams;
+            {
+                // The prologue lives for exactly one kernel invocation, matching
+                // the AIC's blockMmad lifespan, so flag set/wait counts balance.
+                BlockPrologue blockPrologue(prologueParams);
+                // Must mirror the AIC's startCoreIdx at the point the routed loop
+                // begins. The AIC advances it by the shared expert's coreLoops, so
+                // when a shared expert is present the cast has to advance too --
+                // otherwise V0 fills the wrong L1B stage and the mismatch is
+                // completely silent.
+                uint32_t castStartCoreIdx = 0;
+                if constexpr (ENABLE_SHARED_EXPERT) {
+                    GemmCoord shareProblemShape{params.bs, params.shareProblemShape.n(),
+                        params.shareProblemShape.k()};
+                    BlockScheduler shareScheduler(shareProblemShape, MakeCoord(L1_TILE_M, L1_TILE_N));
+                    castStartCoreIdx = shareScheduler.GetCoreLoops() % aicNum;
+                }
+                AscendC::GlobalTensor<int32_t> groupTokenNumStateTensor;
+                for (uint32_t groupIdx = 0; groupIdx < params.problemCount; ++groupIdx) {
+                    groupTokenNumStateTensor.SetGlobalBuffer((__gm__ int32_t *)
+                        (statusDataSpaceGm + GROUP_TOKEN_NUM_OFFSET) + groupIdx * GROUP_INFO_SIZE);
+                    // Same handshake the AIC uses before its own mmad loop.
+                    WaitGroupTokenNumReady(groupTokenNumStateTensor, recvCoreNum * vToCFlag);
+                    uint32_t currentM = FlushAndGetValue<int32_t>(groupTokenNumStateTensor,
+                        GROUP_TOKEN_COUNT);
+                    RunRoutedExpertCastAiv(params, groupIdx, currentM,
+                        prologueParamsW4A8, &blockPrologue, castStartCoreIdx);
+                }
+                DrainL1BFreeFlags();
+            }
+            prologueParamsW4A8 = nullptr;
+            AscendC::PipeBarrier<PIPE_ALL>();
+        }
+    }
+
     CATLASS_DEVICE
     void RecvCoreFunc(GM_ADDR gmX1, GM_ADDR gmX1Scale, GM_ADDR gmEpSendCount)
     {
@@ -1209,7 +1446,12 @@ public:
     CATLASS_DEVICE
     void UpdateAndCleanInfo(__gm__ ElementGroupList_ *ptrGroupList, GM_ADDR gmEpSendCount, GM_ADDR gmExpertTokenNums)
     {
-        if (isCompCore && AscendC::GetSubBlockIdx() == 0) {
+        // One AIV per core group clears the soft-sync state. This used to read
+        // "isCompCore && GetSubBlockIdx() == 0", which was equivalent because
+        // isCompCore was always true on AIV. Under W4A8 isCompCore means V1,
+        // so that conjunction would never be true and the state would survive
+        // into the next invocation -- pick V0 explicitly instead.
+        if (AscendC::GetSubBlockIdx() == 0) {
             AscendC::GlobalTensor<int32_t> softSyncTensor;
             softSyncTensor.SetGlobalBuffer((__gm__ int32_t*)(statusDataSpaceGm + SOFT_SYNC_OFFSET));
             AscendC::LocalTensor<int32_t> tmpZeroLocalTensor = resource.ubBuf.template GetBufferByByte<int32_t>(0);
@@ -1227,7 +1469,7 @@ public:
             AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(0);
             AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(0);
             AscendC::DataCopy(groupTokenNumStateTensor, tmpZeroLocalTensor, GROUP_INFO_SIZE * localExpertNum);
-            if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
+            if constexpr (ENABLE_SHARED_EXPERT) {
                 AscendC::GlobalTensor<int32_t> shareQuantTokenStateTensor;
                 shareQuantTokenStateTensor.SetGlobalBuffer(
                     (__gm__ int32_t*)(statusDataSpaceGm + SHARE_QUANT_SOFT_SYNC_OFFSET));
@@ -1323,7 +1565,7 @@ public:
         AscendC::SetCtrlSpr<60, 60>(0);
         AivInitParams(params);
         AivInitState();
-        if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
+        if constexpr (ENABLE_SHARED_EXPERT) {
             if (isShareQuantCore) {
                 shareQuantCoreFunc((GM_ADDR)params.gmX, (GM_ADDR)params.gmShareSmoothScales,
                                     (GM_ADDR)params.ptrShareA, (GM_ADDR)params.ptrShareMxScaleA);
@@ -1336,6 +1578,10 @@ public:
         }
         if (isRecvCore) {
             RecvCoreFunc((GM_ADDR)params.ptrA, (GM_ADDR)params.ptrMxScaleA, (GM_ADDR)params.gmEpSendCount);
+            // W4A8: V0 now owns the fp4->fp8 weight cast. RecvCoreFunc has
+            // returned, so its UB state is dead and the 192KB prologue can
+            // safely take over the buffer.
+            RunW4A8CastStage(params);
         }
 
         uint32_t totalTokenNum = 0;
@@ -1347,12 +1593,16 @@ public:
         AscendC::GlobalTensor<ElementC> gmSwigluOutTensor;
         AscendC::GlobalTensor<ElementC> gmShareSwigluOutTensor;
 
-        BlockEpilogue blockEpilogue(resource);
+        // Like the mmads on the AIC side, the two epilogues are scoped rather than
+        // shared: each allocates its UB from offset 0, and under W4A8 they differ in
+        // type (the routed one is SINGLE_SUB_CORE, the shared one is not).
         uint32_t startCoreIdx = 0;
         uint32_t currentM = 0;
         uint32_t target = 1;
 
-        if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
+        if constexpr (ENABLE_SHARED_EXPERT) {
+            // V0 has finished its cast by now, so both sub-cores split these tiles.
+            BlockEpilogueShared blockEpilogue(resource);
             currentM = axisBS;
             gmC.SetGlobalBuffer(params.ptrShareC);
             gmShareSwigluOutTensor.SetGlobalBuffer(params.gmShareSwigluOut);
@@ -1392,6 +1642,9 @@ public:
             startCoreIdx = (startCoreIdx + coreLoops) % coreNum;
         }
         {
+            // Routed experts. Under W4A8 this epilogue is SINGLE_SUB_CORE, so the
+            // surviving V1 walks every tile of its block.
+            BlockEpilogue blockEpilogue(resource);
             int64_t totalM = 0;
             uint32_t coreNumPerGroup = recvCoreNum;
             gmC.SetGlobalBuffer(params.ptrC);
@@ -1436,7 +1689,13 @@ public:
                     CheckSyncFlag(reinterpret_cast<__gm__ int32_t*>(statusDataSpaceGm + SOFT_SYNC_OFFSET),
                                   static_cast<int32_t>(compCoreIdx), target);
                     target += 1;
-                    blockEpilogue(tensorBlockC, tensorBlockD, actualBlockShape, isLeft);
+                    // W4A8: only V1 runs the epilogue (V0 did the weight cast and its
+                    // UB is still laid out for that), and its BlockEpilogue is built
+                    // with SINGLE_SUB_CORE so it covers the whole block. V0 stays in
+                    // this loop to keep totalTokenNum and the sync flags in step.
+                    if (!IS_W4A8 || isCompCore) {
+                        blockEpilogue(tensorBlockC, tensorBlockD, actualBlockShape, isLeft);
+                    }
                 }
 
                 totalM += inGroupProblemShape.m();
@@ -1452,7 +1711,7 @@ public:
         UpdateAndCleanInfo(params.ptrGroupList, params.gmEpSendCount, params.gmExpertTokenNums);
         AscendC::PipeBarrier<PIPE_ALL>();
         startCoreIdx = 0;
-        if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
+        if constexpr (ENABLE_SHARED_EXPERT) {
             PostSwigluDynamicQuant(params.gmShareSwigluOut, params.ptrShareX2, params.gmShareX2Scale,
                                    axisBS, params.shareProblemShape.n(), startCoreIdx);
         }
@@ -1480,6 +1739,11 @@ private:
 
     AicSetFunc aicSetFunc;
     Arch::Resource<ArchTag> resource;
+
+    // W4A8: V0 cast prologue params (fp4->fp8 weights in L1B); only used in the
+    // W4A8 recv-cast path, stored as void* so the void-BlockPrologue
+    // instantiation (non-W4A8) still compiles.
+    void *prologueParamsW4A8{nullptr};
 
     AscendC::LocalTensor<int32_t> expertIdsTensor_;
     // count info

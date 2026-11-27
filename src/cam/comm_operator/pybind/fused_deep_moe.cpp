@@ -25,6 +25,18 @@ using namespace std;
 
 namespace {
 const uint32_t DIM_TWO = 2;
+
+// Share expert is optional and, when present, one tensor per rank. The op
+// registers that input DYNAMIC, so the aclnn entry takes a list: empty when
+// the shared expert is off, a single element when it is on.
+TensorList ShareWeightAsList(const c10::optional<Tensor> &weight, vector<Tensor> &storage)
+{
+    storage.clear();
+    if (weight.has_value() && weight->defined()) {
+        storage.push_back(*weight);
+    }
+    return storage;
+}
 } // namespace
 
 TensorVector FusedDeepMoeImplNpu(
@@ -72,16 +84,18 @@ TensorVector FusedDeepMoeImplNpu(
     // 必须要求对齐fused_deep_moe.cpp 先input 跟着 attr， 然后output
     const std::string groupEpStr(groupEp.data(), groupEp.size());
     const char* groupEpPtr = groupEpStr.c_str();
-    int64_t extInfo = 0;
-    int64_t shmemWorkspace = 0;
+    vector<Tensor> shareGmm1WeightStorage;
+    vector<Tensor> shareGmm2WeightStorage;
+    TensorList shareGmm1Weight = ShareWeightAsList(shareGmm1WeightOptional, shareGmm1WeightStorage);
+    TensorList shareGmm2Weight = ShareWeightAsList(shareGmm2WeightOptional, shareGmm2WeightStorage);
 
     // 必须要求对齐fused_deep_moe.cpp 先input 跟着 attr, 然后output
     EXEC_NPU_CMD(aclnnFusedDeepMoe,
         // input
         x, expertIds, gmm1Weight, gmm1WeightScale, gmm2Weight, gmm2WeightScale, \
         expertScales, \
-        shareGmm1WeightOptional, shareGmm1WeightScaleOptional, \
-        shareGmm2WeightOptional, shareGmm2WeightScaleOptional, \
+        shareGmm1Weight, shareGmm1WeightScaleOptional, \
+        shareGmm2Weight, shareGmm2WeightScaleOptional, \
         expertSmoothScales, shareSmoothScales, xActiveMask, \
         gmm1BiasOptional, gmm2BiasOptional, \
         shareGmm1BiasOptional, shareGmm2BiasOptional, \

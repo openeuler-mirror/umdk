@@ -86,11 +86,16 @@ function is_module_name() {
 
 function prepare_cam_third_party() {
     local third_party="$1"
-    # soc: ascend910_93 | ascend950 | empty(=all). Only 950 needs catlass_v1.6.0.
+    # soc: ascend910_93 | ascend950 | empty(=all). Only 950 needs the extra trees.
     local soc="${2:-}"
-    # Two catlass trees:
-    #   catlass         -> submodule, used by ascend910_93 (also 950 fallback)
-    #   catlass_v1.6.0  -> Ascend950 preferred tree (cloned on demand; not in git)
+    # Three catlass trees:
+    #   catlass         -> submodule (v1.5.0), used by ascend910_93 (also last-resort 950 fallback)
+    #   catlass_v1.6.0  -> Ascend950 legacy tree (cloned on demand; not in git)
+    #   catlass_master  -> Ascend950 preferred tree. Required by fused_deep_moe_arch35's
+    #                      W4A8 path: only master ships layout::Weight4BitnZ, the
+    #                      ElementPrologueB/LayoutPrologueB members on
+    #                      PackedMxA8W4TileCopyTla, and the Arch::Resource-based
+    #                      BlockPrologue that block_mx_a8w4_prologue_local.h specializes.
     local catlass_dir="${third_party}/catlass"
     if [[ -d "${catlass_dir}/include" ]]; then
         echo "catlass tree catlass has existed: ${catlass_dir}"
@@ -103,6 +108,20 @@ function prepare_cam_third_party() {
     fi
 
     if [[ -z "${soc}" || "${soc}" == "ascend950" ]]; then
+        local master_dir="${third_party}/catlass_master"
+        if [[ -d "${master_dir}/include" ]]; then
+            echo "catlass tree catlass_master has existed: ${master_dir}"
+        else
+            # Not vendored in git (third_party is ignored). Track the master branch.
+            echo "Fetching catlass_master into ${master_dir}..."
+            if git clone --depth 1 https://gitcode.com/cann/catlass.git "${master_dir}"; then
+                echo "catlass_master ready: ${master_dir}"
+            else
+                echo "WARN: failed to clone catlass_master; ascend950 will fall back to catlass_v1.6.0"
+                rm -rf "${master_dir}" 2>/dev/null || true
+            fi
+        fi
+
         local v16_dir="${third_party}/catlass_v1.6.0"
         if [[ -d "${v16_dir}/include" ]]; then
             echo "catlass tree catlass_v1.6.0 has existed: ${v16_dir}"

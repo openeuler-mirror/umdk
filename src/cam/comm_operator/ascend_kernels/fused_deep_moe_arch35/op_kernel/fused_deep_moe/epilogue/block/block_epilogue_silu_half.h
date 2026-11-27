@@ -23,9 +23,10 @@
 
 namespace Catlass::Epilogue::Block {
 
-template <uint32_t UB_STAGES_, class ElementC_, class ElementI_, class ElementD_, class TileShape_>
+template <uint32_t UB_STAGES_, bool SINGLE_SUB_CORE_, class ElementC_, class ElementI_, class ElementD_,
+    class TileShape_>
 class BlockEpilogue <
-    EpilogueAtlasA5SiluHalf<UB_STAGES_>,
+    EpilogueAtlasA5SiluHalf<UB_STAGES_, SINGLE_SUB_CORE_>,
     ElementC_,
     ElementI_,
     ElementD_,
@@ -33,7 +34,7 @@ class BlockEpilogue <
 > {
 public:
     // Type aliases
-    using DispatchPolicy = EpilogueAtlasA5SiluHalf<UB_STAGES_>;
+    using DispatchPolicy = EpilogueAtlasA5SiluHalf<UB_STAGES_, SINGLE_SUB_CORE_>;
     using ArchTag = typename DispatchPolicy::ArchTag;
     using ElementC = ElementC_;
     using LayoutC = typename layout::RowMajor;
@@ -131,8 +132,10 @@ public:
         auto tileShape = MakeCoord(TileShape::ROW, TileShape::COLUMN);
         EpilogueTileSwizzle epilogueTileSwizzle(actualBlockShape, tileShape);
         uint32_t tileLoops = epilogueTileSwizzle.GetLoops();
-        uint32_t subblockIdx = AscendC::GetSubBlockIdx();
-        uint32_t subblockNum = AscendC::GetSubBlockNum();
+        // W4A8 (SINGLE_SUB_CORE): this block is driven by one AIV only -- its
+        // partner V0 is busy casting fp4 weights -- so it must walk every tile.
+        uint32_t subblockIdx = DispatchPolicy::SINGLE_SUB_CORE ? 0U : AscendC::GetSubBlockIdx();
+        uint32_t subblockNum = DispatchPolicy::SINGLE_SUB_CORE ? 1U : AscendC::GetSubBlockNum();
         for (uint32_t loopIdx = subblockIdx; loopIdx < tileLoops; loopIdx += subblockNum) {
             auto tileCoord = epilogueTileSwizzle.GetTileCoord(loopIdx);
             auto actualTileShape = epilogueTileSwizzle.GetActualTileShape(tileCoord);

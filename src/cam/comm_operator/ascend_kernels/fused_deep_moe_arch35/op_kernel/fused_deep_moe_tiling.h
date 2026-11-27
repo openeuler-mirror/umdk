@@ -91,10 +91,16 @@ constexpr uint32_t GMM2_SWIZZLE_DIRECTION = 0;
 
 constexpr uint32_t MX_FP4_QUANT_MODE = 4U;
 
-constexpr uint32_t EXEC_FLAG_DEEP_FUSE = (1U << 0);
+// bit0 used to be EXEC_FLAG_DEEP_FUSE, which the host set unconditionally and no
+// kernel path ever read. It is reused for W4A8 so the tiling key stays 5 bits and
+// the kernel instantiation list in fused_deep_moe.cpp stays at 0..31.
+constexpr uint32_t EXEC_FLAG_W4A8 = (1U << 0);
 constexpr uint32_t EXEC_FLAG_TENSOR_LIST = (1U << 1);
 constexpr uint32_t EXEC_FLAG_X_ACTIVE_MASK = (1U << 2);
 constexpr uint32_t EXEC_FLAG_SHARED_EXPERT = (1U << 3);
 constexpr uint32_t EXEC_FLAG_SMOOTH_QUANT = (1U << 4);
+
+// quant_mode attr value for W4A8 (weight fp4, activation quantized to fp8).
+constexpr uint32_t W4A8_QUANT_MODE = 1U;
 } // namespace Cam
 #endif  // FUSED_DEEP_MOE_TILING_H

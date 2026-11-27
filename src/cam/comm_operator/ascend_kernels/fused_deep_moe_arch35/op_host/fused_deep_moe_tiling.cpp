@@ -121,6 +121,16 @@ static bool CheckOptionalInputExist(const gert::TilingContext &context, int desc
     return tensorExist;
 }
 
+// float4_e2m1fn_x2 reports the last dimension in pairs, so the logical N (or h
+// on gmm2) is twice the shape. mxfp4 activations already take this path via
+// mxActStorageFp4; W4A8 keeps that flag clear because activations stay fp8,
+// but the routed weights are still packed the same way.
+static bool RoutedWeightLastDimPacked(const FusedDeepMoeTilingData &tilingData)
+{
+    return tilingData.fusedDeepMoeInfo.mxActStorageFp4 == MX_FP4_QUANT_MODE ||
+        tilingData.fusedDeepMoeInfo.quantMode == W4A8_QUANT_MODE;
+}
+
 static ge::graphStatus CheckGmm1Shape(gert::TilingContext &context, FusedDeepMoeTilingData &tilingData)
 {
     const char *nodeName = context.GetNodeName();
@@ -132,7 +142,6 @@ static ge::graphStatus CheckGmm1Shape(gert::TilingContext &context, FusedDeepMoe
     auto gmm1FirstTensorElementShape = gmm1FirstTensorElement->GetOriginShape();
     uint32_t elementDims = gmm1FirstTensorElementShape.GetDimNum();
     uint32_t localExpertNum = moeExpertNumPerRank;
-    bool isMxFp4 = tilingData.fusedDeepMoeInfo.mxActStorageFp4 == MX_FP4_QUANT_MODE;
     bool isTensorList = gmm1ListLen > 1;
 
     OPS_ERR_IF(elementDims != TWO_DIMS && elementDims != THREE_DIMS,
@@ -155,7 +164,7 @@ static ge::graphStatus CheckGmm1Shape(gert::TilingContext &context, FusedDeepMoe
     }
     tilingData.fusedDeepMoeInfo.isTensorList = isTensorList;
     tilingData.fusedDeepMoeInfo.gmm1HLen = static_cast<uint64_t>(gmm1FirstTensorElementShape.GetDim(elementDims-1));
-    if (isMxFp4) {
+    if (RoutedWeightLastDimPacked(tilingData)) {
         tilingData.fusedDeepMoeInfo.gmm1HLen = tilingData.fusedDeepMoeInfo.gmm1HLen * MX_FP4_ELEMENTS_PER_BYTE;
     }
     return ge::GRAPH_SUCCESS;
@@ -167,9 +176,13 @@ static ge::graphStatus CheckShareExpertShapes(gert::TilingContext &context, Fuse
     uint32_t h = tilingData.fusedDeepMoeInfo.h;
 
     // Check share_gmm1_weight: [h, shareGmm1HLen] (2D) or [1, h, shareGmm1HLen] (3D)
-    const gert::StorageShape* shareGmm1WeightStorageShape =
-        context.GetOptionalInputShape(INPUT_SHARE_GMM1_WEIGHT_INDEX);
-    auto shareGmm1OriginShape = shareGmm1WeightStorageShape->GetOriginShape();
+    // share_gmm1_weight is a DYNAMIC input (see the op registration for why), so
+    // it is addressed as element 0 of a tensor list rather than as an optional.
+    auto shareGmm1WeightTensor = context.GetDynamicInputTensor(INPUT_SHARE_GMM1_WEIGHT_INDEX, 0);
+    OPS_ERR_IF(shareGmm1WeightTensor == nullptr,
+        OPS_LOG_E(nodeName, "shareGmm1Weight is null while a shared expert is requested."),
+        return ge::GRAPH_FAILED);
+    auto shareGmm1OriginShape = shareGmm1WeightTensor->GetOriginShape();
     uint32_t gmm1WeightDims = shareGmm1OriginShape.GetDimNum();
     OPS_ERR_IF(gmm1WeightDims != TWO_DIMS && gmm1WeightDims != THREE_DIMS,
         OPS_LOG_E(nodeName, "shareGmm1Weight shape is invalid."),
@@ -280,8 +293,7 @@ static ge::graphStatus CheckGmm2Shape(const gert::TilingContext &context, const 
     uint32_t h = tilingData.fusedDeepMoeInfo.h;
     uint32_t n = tilingData.fusedDeepMoeInfo.gmm1HLen;
     uint32_t localExpertNum = moeExpertNumPerRank;
-    bool isMxFp4 = tilingData.fusedDeepMoeInfo.mxActStorageFp4 == MX_FP4_QUANT_MODE;
-    uint32_t lastDimElementCount = isMxFp4 ? MX_FP4_ELEMENTS_PER_BYTE : 1;
+    uint32_t lastDimElementCount = RoutedWeightLastDimPacked(tilingData) ? MX_FP4_ELEMENTS_PER_BYTE : 1;
     uint32_t gmm2ListLen = CountTensorListLen(context, INPUT_GMM2_WEIGHT_INDEX);
     bool listFlag = gmm2ListLen > 1;
     auto gmm2FirstTensorElement = context.GetDynamicInputTensor(INPUT_GMM2_WEIGHT_INDEX, 0);
@@ -459,8 +471,69 @@ static ge::graphStatus SetMxActStorageFromGmmWeight(const gert::TilingContext &c
     auto gmm1Tensor = context.GetDynamicInputTensor(INPUT_GMM1_WEIGHT_INDEX, 0);
     OPS_ERR_IF(gmm1Tensor == nullptr, OPS_LOG_E(nodeName, "gmm1Weight is null."), return ge::GRAPH_FAILED);
     ge::DataType gmm1WeightDtype = gmm1Tensor->GetDataType();
+    bool weightFp4 = IsMxFp4GmmWeight(gmm1WeightDtype);
+    bool isW4A8 = tilingData.fusedDeepMoeInfo.quantMode == W4A8_QUANT_MODE;
+    OPS_ERR_IF(isW4A8 && !weightFp4,
+        OPS_LOG_E(nodeName, "quant_mode==1 (W4A8) requires FP4 gmm weight, but got dtype %d.",
+                static_cast<int>(gmm1WeightDtype)),
+        return ge::GRAPH_FAILED);
+    OPS_ERR_IF(isW4A8 && tilingData.fusedDeepMoeInfo.moeExpertNumPerRank == 1,
+        OPS_LOG_E(nodeName, "quant_mode==1 (W4A8) requires deep-fuse mode (moeExpertNumPerRank > 1)."),
+        return ge::GRAPH_FAILED);
+    // W4A8: weight is fp4 but activations are quantized to fp8, so activation
+    // storage sizing must use the fp8 byte size instead of the packed fp4 size.
     tilingData.fusedDeepMoeInfo.mxActStorageFp4 =
-        IsMxFp4GmmWeight(gmm1WeightDtype) ? MX_FP4_QUANT_MODE : 0U;
+        (weightFp4 && !isW4A8) ? MX_FP4_QUANT_MODE : 0U;
+    return ge::GRAPH_SUCCESS;
+}
+
+// Mixed precision: under W4A8 the routed experts consume fp4 weights that V0 casts
+// into the AIC's L1B, while the shared expert keeps an ordinary W8A8 mmad that reads
+// B straight from GM. The shared weights therefore must not be fp4.
+//
+// Columns 8-9 of the op registration are the only ones pairing an FP4 routed weight
+// with an FP8 shared weight. Columns 6-7 pair FP4 with FP4 and exist solely for
+// "W4A8 without a shared expert" (share_gmm1_weight is a DYNAMIC input and is an
+// empty list when absent). This check rejects the FP4/FP4 pairing that columns 6-7
+// would otherwise let through once a shared expert is present.
+static ge::graphStatus CheckW4A8ShareExpertDtypes(const gert::TilingContext &context, const char *nodeName,
+                                                  bool isW4A8)
+{
+    auto gmm1Tensor = context.GetDynamicInputTensor(INPUT_GMM1_WEIGHT_INDEX, 0);
+    auto gmm2Tensor = context.GetDynamicInputTensor(INPUT_GMM2_WEIGHT_INDEX, 0);
+    auto shareGmm1Tensor = context.GetDynamicInputTensor(INPUT_SHARE_GMM1_WEIGHT_INDEX, 0);
+    auto shareGmm2Tensor = context.GetDynamicInputTensor(INPUT_SHARE_GMM2_WEIGHT_INDEX, 0);
+    OPS_ERR_IF(gmm1Tensor == nullptr || gmm2Tensor == nullptr,
+        OPS_LOG_E(nodeName, "gmm1Weight/gmm2Weight is null."),
+        return ge::GRAPH_FAILED);
+    OPS_ERR_IF(shareGmm1Tensor == nullptr || shareGmm2Tensor == nullptr,
+        OPS_LOG_E(nodeName, "shareGmm1Weight/shareGmm2Weight is null while a shared expert is requested."),
+        return ge::GRAPH_FAILED);
+
+    if (isW4A8) {
+        OPS_ERR_IF(IsMxFp4GmmWeight(shareGmm1Tensor->GetDataType()),
+            OPS_LOG_E(nodeName, "quant_mode==1 (W4A8) runs the shared expert in W8A8, so shareGmm1Weight must be "
+                    "FP8, but got dtype %d.", static_cast<int>(shareGmm1Tensor->GetDataType())),
+            return ge::GRAPH_FAILED);
+        OPS_ERR_IF(IsMxFp4GmmWeight(shareGmm2Tensor->GetDataType()),
+            OPS_LOG_E(nodeName, "quant_mode==1 (W4A8) runs the shared expert in W8A8, so shareGmm2Weight must be "
+                    "FP8, but got dtype %d.", static_cast<int>(shareGmm2Tensor->GetDataType())),
+            return ge::GRAPH_FAILED);
+        return ge::GRAPH_SUCCESS;
+    }
+
+    // Outside W4A8 both paths share a single mmad instantiated on the routed
+    // weight dtype, so a differing shared dtype would be silently reinterpreted as
+    // the routed one. Columns 8-9 of the registration allow the pairing at the
+    // interface level; only W4A8 can actually honour it.
+    OPS_ERR_IF(shareGmm1Tensor->GetDataType() != gmm1Tensor->GetDataType(),
+        OPS_LOG_E(nodeName, "shareGmm1Weight dtype (%d) must match gmm1Weight's (%d) unless quant_mode==1 (W4A8).",
+            static_cast<int>(shareGmm1Tensor->GetDataType()), static_cast<int>(gmm1Tensor->GetDataType())),
+        return ge::GRAPH_FAILED);
+    OPS_ERR_IF(shareGmm2Tensor->GetDataType() != gmm2Tensor->GetDataType(),
+        OPS_LOG_E(nodeName, "shareGmm2Weight dtype (%d) must match gmm2Weight's (%d) unless quant_mode==1 (W4A8).",
+            static_cast<int>(shareGmm2Tensor->GetDataType()), static_cast<int>(gmm2Tensor->GetDataType())),
+        return ge::GRAPH_FAILED);
     return ge::GRAPH_SUCCESS;
 }
 
@@ -777,10 +850,16 @@ static ge::graphStatus FusedDeepMoeTilingFuncImpl(gert::TilingContext &context)
             OPS_LOG_E(nodeName, "CheckXActiveMaskShape failed."),
             return ge::GRAPH_FAILED);
     }
-    const gert::StorageShape* shareGmm1WeightStorageShape =
-        context.GetOptionalInputShape(INPUT_SHARE_GMM1_WEIGHT_INDEX);
-    bool calShareExpert = (shareGmm1WeightStorageShape != nullptr);
+    // share_gmm1_weight is DYNAMIC now, so "absent" means an empty tensor list
+    // rather than a null optional.
+    bool calShareExpert = (CountTensorListLen(context, INPUT_SHARE_GMM1_WEIGHT_INDEX) > 0);
     if (calShareExpert) {
+        // Mixed precision: routed experts run W4A8 while the shared expert stays on
+        // W8A8. The routed side is already validated in SetMxActStorageFromGmmWeight.
+        OPS_ERR_IF(CheckW4A8ShareExpertDtypes(context, nodeName,
+                tilingData->fusedDeepMoeInfo.quantMode == W4A8_QUANT_MODE) != ge::GRAPH_SUCCESS,
+            OPS_LOG_E(nodeName, "CheckW4A8ShareExpertDtypes failed."),
+            return ge::GRAPH_FAILED);
         OPS_ERR_IF(CheckShareExpertDtypes(context, *tilingData) != ge::GRAPH_SUCCESS,
             OPS_LOG_E(nodeName, "CheckShareExpertDtypes failed."),
             return ge::GRAPH_FAILED);
@@ -800,14 +879,14 @@ static ge::graphStatus FusedDeepMoeTilingFuncImpl(gert::TilingContext &context)
         return ge::GRAPH_FAILED);
     SetHcommCfg(context, *tilingData, groupEp);
     uint64_t tilingKey = 0;
+    if (tilingData->fusedDeepMoeInfo.quantMode == W4A8_QUANT_MODE) {
+        tilingKey |= EXEC_FLAG_W4A8;
+    }
     if (xActiveMaskEnable) {
         tilingKey |= EXEC_FLAG_X_ACTIVE_MASK;
     }
     if (calShareExpert) {
         tilingKey |= EXEC_FLAG_SHARED_EXPERT;
-    }
-    if (true) {
-        tilingKey |= EXEC_FLAG_DEEP_FUSE; // always enable deep fuse now
     }
     if (tilingData->fusedDeepMoeInfo.isTensorList) {
         tilingKey |= EXEC_FLAG_TENSOR_LIST;
