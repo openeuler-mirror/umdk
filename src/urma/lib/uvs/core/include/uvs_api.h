@@ -23,7 +23,7 @@ extern "C" {
 #define UVS_MAX_ROUTES     (16)
 #define EID_LEN            (16)
 #define MAX_PORT_NUM       (9)
-#define MAX_NODE_NUM       (1024)
+#define MAX_NODE_NUM       (4096)
 #define IODIE_NUM_PER_CHIP (1)
 #define PORT_NUM           (9)
 #define CHIP_NUM           (2)
@@ -122,7 +122,8 @@ struct urma_topo_node {
 };
 
 typedef struct urma_topo_map {
-    struct urma_topo_node topo_infos[MAX_NODE_NUM];
+    /* Fixed legacy ABI; independent of the supported topology size. */
+    struct urma_topo_node topo_infos[1024];
     uint32_t node_num;
 } urma_topo_map_t;
 
@@ -189,11 +190,22 @@ int uvs_lookup_main_ue_eid(const uvs_eid_t *eid, uvs_eid_t *main_ue_eid);
 int uvs_flush_main_ue_eid(void);
 
 /**
- * UVS get topo info.
+ * UVS get topo info using the legacy 1024-node layout.
  * @param[out] topo: topo map, refers to urma_topo_map_t
  * Return: 0 on success, other value on error
+ * Note: at most 1024 nodes are returned; use v2 for the complete topology.
  */
 int uvs_get_topo_info(void *topo);
+
+/**
+ * UVS get topo info with support for up to MAX_NODE_NUM nodes.
+ * @param[out] nodes: pointer to the allocated topo node array
+ * @param[out] node_num: number of nodes in the allocated array
+ * Return: 0 on success, other value on error
+ * Note: the caller is responsible for freeing the memory of *nodes.
+ * Older kernels are queried using the legacy protocol, supporting up to 1024 nodes.
+ */
+int uvs_get_topo_info_v2(struct urma_topo_node **nodes, uint32_t *node_num);
 
 /**
  * UVS get path set between two bonding devices.

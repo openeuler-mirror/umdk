@@ -95,7 +95,8 @@ TEST_F(UrmaUvsTest, UbaggAndUbcoreIoctlSuccessPathsUseMockedDevices)
     uvs_host_eid_batch_entry_t hostBatch = {};
     char devName[UVS_MAX_DEV_NAME_LEN] = {};
     auto *node = static_cast<urma_topo_node *>(std::calloc(1, sizeof(urma_topo_node)));
-    auto *topo = static_cast<uvs_ubagg_topo_info_out_t *>(std::calloc(1, sizeof(uvs_ubagg_topo_info_out_t)));
+    auto *topo = static_cast<urma_topo_node *>(std::calloc(1, sizeof(urma_topo_node)));
+    uint32_t topoNum = 0;
     ASSERT_NE(nullptr, node);
     ASSERT_NE(nullptr, topo);
 
@@ -111,9 +112,9 @@ TEST_F(UrmaUvsTest, UbaggAndUbcoreIoctlSuccessPathsUseMockedDevices)
     EXPECT_EQ(0, uvs_ubagg_ioctl_create_agg_dev(&eid, "uvs_mock"));
     EXPECT_EQ(0, uvs_ubagg_ioctl_delete_agg_dev(&eid));
     EXPECT_EQ(0, uvs_ubagg_ioctl_get_dev_name_by_eid(&eid, devName, sizeof(devName)));
-    EXPECT_EQ(0, uvs_ubagg_ioctl_get_topo_info(topo));
-    EXPECT_EQ(1U, topo->node_num);
-    EXPECT_EQ(0x51U, topo->topo_info[0].node_id);
+    EXPECT_EQ(0, uvs_ubagg_ioctl_get_topo_info_v2(topo, 1, &topoNum));
+    EXPECT_EQ(1U, topoNum);
+    EXPECT_EQ(0x51U, topo[0].node_id);
     EXPECT_EQ(0, uvs_ubagg_ioctl_set_topo(node, 1));
     EXPECT_EQ(0, uvs_ubcore_ioctl_set_topo(node, 1));
     EXPECT_EQ(0, uvs_ubcore_ioctl_insert_main_ue_eid(&entry));
@@ -137,7 +138,8 @@ TEST_F(UrmaUvsTest, UbaggAndUbcoreIoctlFailuresPropagate)
     uvs_path_set_t pathSet = {};
     char devName[UVS_MAX_DEV_NAME_LEN] = {};
     auto *node = static_cast<urma_topo_node *>(std::calloc(1, sizeof(urma_topo_node)));
-    auto *topo = static_cast<uvs_ubagg_topo_info_out_t *>(std::calloc(1, sizeof(uvs_ubagg_topo_info_out_t)));
+    auto *topo = static_cast<urma_topo_node *>(std::calloc(1, sizeof(urma_topo_node)));
+    uint32_t topoNum = 0;
     ASSERT_NE(nullptr, node);
     ASSERT_NE(nullptr, topo);
 
@@ -154,7 +156,7 @@ TEST_F(UrmaUvsTest, UbaggAndUbcoreIoctlFailuresPropagate)
     EXPECT_EQ(-1, uvs_ubagg_ioctl_create_agg_dev(&eid, "uvs_fail"));
     EXPECT_EQ(-1, uvs_ubagg_ioctl_delete_agg_dev(&eid));
     EXPECT_EQ(-1, uvs_ubagg_ioctl_get_dev_name_by_eid(&eid, devName, sizeof(devName)));
-    EXPECT_EQ(-1, uvs_ubagg_ioctl_get_topo_info(topo));
+    EXPECT_EQ(-1, uvs_ubagg_ioctl_get_topo_info_v2(topo, 1, &topoNum));
     EXPECT_EQ(-1, uvs_ubagg_ioctl_set_topo(node, 1));
     EXPECT_EQ(-1, uvs_ubcore_ioctl_set_topo(node, 1));
     EXPECT_EQ(-ENODEV, uvs_ubcore_ioctl_insert_main_ue_eid(&entry));
@@ -170,15 +172,63 @@ TEST_F(UrmaUvsTest, UbaggAndUbcoreIoctlFailuresPropagate)
     std::free(node);
 }
 
+TEST_F(UrmaUvsTest, LegacyUbaggTopoIoctlPreservesOutputOnlyWireLayout)
+{
+    struct LegacyWireArg {
+        struct {
+            void *topo;
+            uint32_t topo_num;
+        } out;
+    };
+    auto *topo = static_cast<urma_topo_map_t *>(std::calloc(1, sizeof(urma_topo_map_t)));
+    ASSERT_NE(nullptr, topo);
+    EXPECT_EQ(sizeof(LegacyWireArg), sizeof(uvs_ubagg_get_topo_info_arg));
+    EXPECT_EQ(1024U, sizeof(topo->topo_infos) / sizeof(urma_topo_node));
+    EXPECT_EQ(sizeof(urma_topo_node) * 1024, offsetof(urma_topo_map_t, node_num));
+    EXPECT_EQ(-EINVAL, uvs_ubagg_ioctl_get_topo_info(nullptr));
+
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.ubaggTopoNum = 1;
+    EXPECT_EQ(0, uvs_ubagg_ioctl_get_topo_info(topo));
+    EXPECT_EQ(sizeof(LegacyWireArg), g_uvsIoctl.argsLen);
+
+    g_uvsIoctl.ubaggTopoNum = UVS_LEGACY_TOPO_NODE_CAPACITY + 1;
+    EXPECT_EQ(-EINVAL, uvs_ubagg_ioctl_get_topo_info(topo));
+    g_uvsIoctl.succeed = false;
+    EXPECT_EQ(-1, uvs_ubagg_ioctl_get_topo_info(topo));
+    std::free(topo);
+}
+
+TEST_F(UrmaUvsTest, UbaggTopoIoctlV2SupportsCountQuery)
+{
+    uint32_t nodeNum = 0;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.ubaggTopoNum = MAX_NODE_NUM;
+    EXPECT_EQ(0, uvs_ubagg_ioctl_get_topo_info_v2(nullptr, 0, &nodeNum));
+    EXPECT_EQ(4096U, nodeNum);
+    EXPECT_EQ((std::vector<uint32_t>{0}), g_uvsIoctl.topoCapacities);
+    EXPECT_EQ(sizeof(uvs_ubagg_get_topo_info_v2_arg), g_uvsIoctl.argsLen);
+}
+
 TEST_F(UrmaUvsTest, UbaggIoctlRejectsInvalidTopoCount)
 {
-    auto *topo = static_cast<uvs_ubagg_topo_info_out_t *>(std::calloc(1, sizeof(uvs_ubagg_topo_info_out_t)));
+    auto *topo = static_cast<urma_topo_node *>(std::calloc(1, sizeof(urma_topo_node)));
+    uint32_t topoNum = 0;
     ASSERT_NE(nullptr, topo);
 
-    EXPECT_EQ(-EINVAL, uvs_ubagg_ioctl_get_topo_info(nullptr));
+    EXPECT_EQ(-EINVAL, uvs_ubagg_ioctl_get_topo_info_v2(nullptr, 1, &topoNum));
+    EXPECT_EQ(-EINVAL, uvs_ubagg_ioctl_get_topo_info_v2(topo, 1, nullptr));
+    EXPECT_EQ(-EINVAL, uvs_ubagg_ioctl_get_topo_info_v2(topo, MAX_NODE_NUM + 1, &topoNum));
+    EXPECT_EQ(0U, g_uvsIoctl.callCount);
     g_uvsIoctl.mockDeviceOpen = true;
     g_uvsIoctl.ubaggTopoNum = MAX_NODE_NUM + 1;
-    EXPECT_EQ(-EINVAL, uvs_ubagg_ioctl_get_topo_info(topo));
+    EXPECT_EQ(-EINVAL, uvs_ubagg_ioctl_get_topo_info_v2(nullptr, 0, &topoNum));
+    EXPECT_EQ(0U, topoNum);
+    g_uvsIoctl.ubaggTopoNum = 2;
+    EXPECT_EQ(-EINVAL, uvs_ubagg_ioctl_get_topo_info_v2(topo, 1, &topoNum));
+    EXPECT_EQ(0U, topoNum);
+    g_uvsIoctl.ubaggTopoNum = 1;
+    EXPECT_EQ(0, uvs_ubagg_ioctl_get_topo_info_v2(topo, 1, &topoNum));
 
     std::free(topo);
 }
