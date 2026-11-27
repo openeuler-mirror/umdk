@@ -706,14 +706,13 @@ static int uvs_add_host_eid_batch_count(uint32_t *total_batch_num,
 }
 
 static int uvs_update_host_eid_table_by_share_node(
-    const uvs_ubagg_topo_info_out_t *topo_info,
+    const struct urma_topo_node *topo, uint32_t topo_num,
     const struct urma_topo_node *share_node, uint32_t *total_batch_num,
     uint32_t *total_eid_num)
 {
     uvs_host_eid_batch_table_t table = {0};
     const struct urma_topo_node *topo_node =
-        uvs_find_topo_node(topo_info->topo_info, topo_info->node_num,
-                           share_node->node_id);
+        uvs_find_topo_node(topo, topo_num, share_node->node_id);
     int ret;
 
     if (topo_node == NULL) {
@@ -740,13 +739,62 @@ static int uvs_update_host_eid_table_by_share_node(
     return ret;
 }
 
+int uvs_get_topo_info_alloc(struct urma_topo_node **nodes, uint32_t *node_num)
+{
+    struct urma_topo_node *topo_nodes;
+    uint32_t fetched_num = 0;
+    uint32_t num = 0;
+    bool legacy;
+    int ret;
+
+    ret = uvs_ubagg_ioctl_get_topo_info_v2(NULL, 0, &num);
+    legacy = ret == -EOPNOTSUPP;
+    if (legacy) {
+        /* Legacy kernels cannot query the count without a fixed-size buffer. */
+        num = UVS_LEGACY_TOPO_NODE_CAPACITY;
+    } else if (ret != 0) {
+        return ret;
+    }
+
+    if (num == 0) {
+        *nodes = NULL;
+        *node_num = 0;
+        return 0;
+    }
+
+    topo_nodes = malloc(sizeof(*topo_nodes) * num);
+    if (topo_nodes == NULL) {
+        TPSA_LOG_ERR("Failed to allocate topo node array, node_num=%u.\n", num);
+        return -ENOMEM;
+    }
+
+    if (legacy) {
+        ret = uvs_ubagg_ioctl_get_topo_info_legacy(topo_nodes, &fetched_num);
+    } else {
+        ret = uvs_ubagg_ioctl_get_topo_info_v2(topo_nodes, num, &fetched_num);
+    }
+    if (ret != 0) {
+        free(topo_nodes);
+        return ret;
+    }
+    if (fetched_num == 0) {
+        free(topo_nodes);
+        topo_nodes = NULL;
+    }
+
+    *nodes = topo_nodes;
+    *node_num = fetched_num;
+    return 0;
+}
+
 int uvs_update_host_eid_table_by_share_topo(
     const struct urma_topo_node *share_topo, uint32_t share_topo_num)
 {
-    uvs_ubagg_topo_info_out_t *topo_info;
+    struct urma_topo_node *topo_info;
     uint32_t total_batch_num = 0;
     uint32_t total_eid_num = 0;
     uint32_t node_idx;
+    uint32_t fetched_topo_num = 0;
     int ret;
 
     if (share_topo == NULL || share_topo_num == 0 ||
@@ -754,26 +802,19 @@ int uvs_update_host_eid_table_by_share_topo(
         return -EINVAL;
     }
 
-    topo_info = calloc(1, sizeof(*topo_info));
-    if (topo_info == NULL) {
-        return -ENOMEM;
-    }
-
-    ret = uvs_ubagg_ioctl_get_topo_info(topo_info);
+    ret = uvs_get_topo_info_alloc(&topo_info, &fetched_topo_num);
     if (ret != 0) {
-        free(topo_info);
         return ret;
     }
-    if (topo_info->node_num == 0 || topo_info->node_num > MAX_NODE_NUM) {
-        free(topo_info);
+    if (topo_info == NULL) {
         return -EINVAL;
     }
 
     for (node_idx = 0; node_idx < share_topo_num; node_idx++) {
         const struct urma_topo_node *share_node = &share_topo[node_idx];
 
-        ret = uvs_update_host_eid_table_by_share_node(topo_info, share_node,
-            &total_batch_num, &total_eid_num);
+        ret = uvs_update_host_eid_table_by_share_node(topo_info,
+            fetched_topo_num, share_node, &total_batch_num, &total_eid_num);
         if (ret != 0) {
             break;
         }
