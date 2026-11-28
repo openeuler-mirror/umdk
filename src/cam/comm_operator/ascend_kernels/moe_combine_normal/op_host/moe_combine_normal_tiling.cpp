@@ -464,6 +464,12 @@ static bool CheckAttrs(const gert::TilingContext &context, MoeCombineNormalTilin
             "bs=%ld, epWorldSize=%u.",
             *globalBsPtr, topkWeightsDim0, epWorldSize),
         return false);
+    // A value past UINT32_MAX still satisfies the int64 relation above, then truncates to a maxBs
+    // smaller than bs. The window check would size itself from that truncated value.
+    OPS_ERR_IF((*globalBsPtr != 0) && (static_cast<uint64_t>(*globalBsPtr) > UINT32_MAX),
+        OPS_LOG_E(nodeName, "globalBS is invalid, only support [0, %u], but got globalBS=%ld.",
+            UINT32_MAX, *globalBsPtr),
+        return false);
 
     tilingData.moeCombineNormalInfo.globalBs = static_cast<uint32_t>(*globalBsPtr);
     if (*globalBsPtr == 0) {

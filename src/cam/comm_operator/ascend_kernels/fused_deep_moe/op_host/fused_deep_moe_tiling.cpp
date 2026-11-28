@@ -549,6 +549,33 @@ ge::graphStatus CheckSmoothScales(const gert::TilingContext &context, const char
     return ge::GRAPH_SUCCESS;
 }
 
+// Slot length is globalBs / ep. 0 means every rank has this batch. Any other value
+// must cover this rank's bs, or a later token from the same expert writes past the slot.
+static ge::graphStatus CheckGlobalBatchSize(const char *nodeName, FusedDeepMoeTilingData &tilingData,
+    uint32_t batchSize)
+{
+    uint32_t globalBatchSize = tilingData.fusedDeepMoeInfo.globalBs;
+    uint32_t epRankSize = tilingData.fusedDeepMoeInfo.epRankSize;
+    const uint64_t minGlobalBs = static_cast<uint64_t>(epRankSize) * batchSize;
+    if (globalBatchSize == 0) {
+        OPS_ERR_IF(minGlobalBs > UINT32_MAX,
+            OPS_LOG_E(nodeName,
+                "globalBs derived from bs * epRankSize exceeds uint32, bs=%u, epRankSize=%u.",
+                batchSize, epRankSize),
+            return ge::GRAPH_FAILED);
+        tilingData.fusedDeepMoeInfo.globalBs = static_cast<uint32_t>(minGlobalBs);
+    } else {
+        OPS_ERR_IF(static_cast<uint64_t>(globalBatchSize) < minGlobalBs ||
+            (globalBatchSize % epRankSize) != 0,
+            OPS_LOG_E(nodeName,
+                "globalBs is invalid, only support 0 or maxBs * epRankSize "
+                "(maxBs is the largest bs on all ranks), but got globalBs=%u, bs=%u, epRankSize=%u.",
+                globalBatchSize, batchSize, epRankSize),
+            return ge::GRAPH_FAILED);
+    }
+    return ge::GRAPH_SUCCESS;
+}
+
 static ge::graphStatus CheckData(const char *nodeName, FusedDeepMoeTilingData &tilingData)
 {
     uint32_t batchSize = tilingData.fusedDeepMoeInfo.bs;
@@ -589,18 +616,7 @@ static ge::graphStatus CheckData(const char *nodeName, FusedDeepMoeTilingData &t
         OPS_LOG_E(nodeName, "topK(k) must <= moeExpertNum(%u).",
             tilingData.fusedDeepMoeInfo.moeExpertNum),
         return ge::GRAPH_FAILED);
-    uint32_t globalBatchSize = tilingData.fusedDeepMoeInfo.globalBs;
-    uint32_t epRankSize = tilingData.fusedDeepMoeInfo.epRankSize;
-    if (globalBatchSize == 0) {
-        globalBatchSize = epRankSize * batchSize;
-        tilingData.fusedDeepMoeInfo.globalBs = globalBatchSize;
-    } else {
-        OPS_ERR_IF(globalBatchSize < 0, OPS_LOG_E(nodeName, "globalBatchSize must >= 0."), return ge::GRAPH_FAILED);
-        OPS_ERR_IF(globalBatchSize % epRankSize > 0,
-            OPS_LOG_E(nodeName, "globalBatchSize must be divisible by epRankSize."),
-            return ge::GRAPH_FAILED);
-    }
-    return ge::GRAPH_SUCCESS;
+    return CheckGlobalBatchSize(nodeName, tilingData, batchSize);
 }
 
 static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &context, const char *nodeName,
@@ -634,6 +650,14 @@ static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &contex
         OPS_LOG_E(nodeName, "moeExpertNum must be divisible by epRankSize."),
         return ge::GRAPH_FAILED);
 
+    // The kernel stores globalBs as uint32. Reject values that would wrap before the
+    // slot check, so a passing comparison cannot be stored as a smaller slot.
+    const int64_t globalBs = *globalBsPtr;
+    OPS_ERR_IF(globalBs < 0 || static_cast<uint64_t>(globalBs) > UINT32_MAX,
+        OPS_LOG_E(nodeName, "globalBs is invalid, only support [0, %u], but got globalBs=%ld.",
+            UINT32_MAX, globalBs),
+        return ge::GRAPH_FAILED);
+
     groupEp = std::string(groupEpPtr);
     tilingData.fusedDeepMoeInfo.epRankSize = epRankSize;
     tilingData.fusedDeepMoeInfo.epRankId = epRankId;
@@ -662,7 +686,8 @@ static ge::graphStatus CheckHcclBufferSize(const char *nodeName, const FusedDeep
     uint32_t moeExpertNumPerRank = tilingData.fusedDeepMoeInfo.moeExpertNumPerRank;
     uint32_t globalBatchSize = tilingData.fusedDeepMoeInfo.globalBs;
     uint32_t h = tilingData.fusedDeepMoeInfo.h;
-    uint64_t bufferDemand = moeExpertNumPerRank * globalBatchSize * h * TOKEN_DTYPE_BYTE_SIZE * DOUBLE_BUFFER;
+    uint64_t bufferDemand =
+        static_cast<uint64_t>(moeExpertNumPerRank) * globalBatchSize * h * TOKEN_DTYPE_BYTE_SIZE * DOUBLE_BUFFER;
     uint64_t maxWindowSize = Mc2TilingUtils::GetMaxWindowSize();
     OPS_ERR_IF(bufferDemand > maxWindowSize,
         OPS_LOG_E(nodeName,
@@ -823,8 +848,6 @@ static ge::graphStatus FusedDeepMoeTilingFuncImpl(gert::TilingContext &context)
         OPS_LOG_E(nodeName, "Get attr and set tiling data failed."), return ge::GRAPH_FAILED);
     OPS_ERR_IF(CheckWeightTensorList(context, *tilingData) != ge::GRAPH_SUCCESS,
         OPS_LOG_E(nodeName, "CheckWeightTensorList failed."), return ge::GRAPH_FAILED);
-    OPS_ERR_IF(CheckHcclBufferSize(nodeName, *tilingData) != ge::GRAPH_SUCCESS,
-        OPS_LOG_E(nodeName, "CheckHcclBuffSize failed."), return ge::GRAPH_FAILED);
     auto ascendcPlatform = platform_ascendc::PlatformAscendC(context.GetPlatformInfo());
     uint32_t aicNum = ascendcPlatform.GetCoreNumAic();
     uint32_t aivNum = ascendcPlatform.GetCoreNumAiv();
@@ -832,6 +855,8 @@ static ge::graphStatus FusedDeepMoeTilingFuncImpl(gert::TilingContext &context)
     tilingData->fusedDeepMoeInfo.aivNum = aivNum;
     OPS_ERR_IF(CheckData(nodeName, *tilingData) != ge::GRAPH_SUCCESS, OPS_LOG_E(nodeName, "CheckData failed."),
         return ge::GRAPH_FAILED);
+    OPS_ERR_IF(CheckHcclBufferSize(nodeName, *tilingData) != ge::GRAPH_SUCCESS,
+        OPS_LOG_E(nodeName, "CheckHcclBuffSize failed."), return ge::GRAPH_FAILED);
     const gert::StorageShape* xActiveMaskStorageShape = context.GetOptionalInputShape(
         INPUT_SHARE_X_ACTIVE_MASK_INDEX);
     bool xActiveMaskEnable = (xActiveMaskStorageShape != nullptr);
