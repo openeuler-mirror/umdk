@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) Huawei Technologies Co., Ltd. 2021-2025. All rights reserved.
+#
+# Hourly log rotation check for urma logs.
+# logrotate only rotates a file once it exceeds the size threshold configured in
+# /etc/logrotate.d/urma, so running it hourly keeps a single log file bounded
+# instead of waiting for the daily timer.
+
+LOGROTATE_BIN=""
+for bin in /usr/sbin/logrotate /usr/bin/logrotate /sbin/logrotate; do
+    if [ -x "${bin}" ]; then
+        LOGROTATE_BIN="${bin}"
+        break
+    fi
+done
+[ -n "${LOGROTATE_BIN}" ] || exit 0
+
+CONFIG="/etc/logrotate.d/urma"
+[ -f "${CONFIG}" ] || exit 0
+
+exec "${LOGROTATE_BIN}" "${CONFIG}"

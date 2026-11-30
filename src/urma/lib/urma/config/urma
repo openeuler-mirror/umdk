@@ -12,7 +12,9 @@
     compress
     copytruncate
     missingok
-    size +1024k
+    # Cap each log file at 10MB. Rotation is checked hourly by the
+    # /etc/cron.hourly/urma-logrotate job instead of only once per day.
+    size 10M
     sharedscripts
     postrotate
         /bin/kill -HUP `cat /var/run/rsyslogd.pid 2> /dev/null` 2> /dev/null || true
