@@ -6,6 +6,12 @@
 # logrotate only rotates a file once it exceeds the size threshold configured in
 # /etc/logrotate.d/urma, so running it hourly keeps a single log file bounded
 # instead of waiting for the daily timer.
+#
+# The system daily logrotate and this hourly job intentionally share the default
+# logrotate state file. That state file is also logrotate's own flock target, so
+# the two invocations are mutually exclusive. A separate -s state file must NOT
+# be used here: it would give both jobs different locks and allow them to rotate
+# the same files concurrently.
 
 LOGROTATE_BIN=""
 for bin in /usr/sbin/logrotate /usr/bin/logrotate /sbin/logrotate; do
@@ -19,4 +25,12 @@ done
 CONFIG="/etc/logrotate.d/urma"
 [ -f "${CONFIG}" ] || exit 0
 
-exec "${LOGROTATE_BIN}" "${CONFIG}"
+"${LOGROTATE_BIN}" "${CONFIG}"
+rc=$?
+# Exit code 3 means another logrotate run currently holds the state-file lock
+# (for example the system daily job). That run serializes rotation, so treat
+# this hourly attempt as a successful no-op instead of reporting a cron error.
+if [ "${rc}" -eq 3 ]; then
+    exit 0
+fi
+exit "${rc}"
