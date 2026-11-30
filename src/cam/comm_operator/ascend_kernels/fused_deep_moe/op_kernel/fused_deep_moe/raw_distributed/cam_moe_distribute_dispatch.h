@@ -170,7 +170,6 @@ private:
     GM_ADDR tpLocalStatusWindowGM_;
     GlobalTensor<GM_ADDR> peerMemsAddrGm_;
     uint32_t axisBS_{0};
-    uint32_t axisBsAlignSize_{0};
     uint64_t activeMaskBsCnt_{0};
     uint32_t axisMaxBS_{0};
     uint64_t sendToMoeExpTokenCnt_{0};
@@ -416,7 +415,6 @@ __aicore__ inline void CamMoeDistributeDispatch<TemplateDispatchTypeFunc>::Token
     LocalTensor<half> maskTmpTensor;
     LocalTensor<half> sumOutTensor;
     LocalTensor<bool> maskInputTensor;
-    axisBsAlignSize_ = Ceil(axisBS_ * sizeof(bool), UB_ALIGN) * UB_ALIGN;
     maskInputTensor = dstExpBuf_.Get<bool>();
     maskTmpTensor = subExpBuf_.Get<half>();
     sumOutTensor = gatherMaskTBuf_.Get<half>();
@@ -425,9 +423,17 @@ __aicore__ inline void CamMoeDistributeDispatch<TemplateDispatchTypeFunc>::Token
     DataCopyPad(maskInputTensor, xActiveMaskGMTensor_, maskParams, maskCopyPadParams);
     SyncFunc<AscendC::HardEvent::MTE2_V>();
     LocalTensor<int8_t> maskInputInt8Tensor = maskInputTensor.ReinterpretCast<int8_t>();
+    // Sum scans a 16-aligned half count. The tail past bs is not a cast of the mask,
+    // so clear it from the buffer base. A 16-aligned batch has no tail.
+    constexpr uint32_t halfPerBlock = UB_ALIGN / sizeof(half);
+    uint32_t inner = Ceil(axisBS_, halfPerBlock) * halfPerBlock;
+    if (inner > axisBS_) {
+        Duplicate<half>(maskTmpTensor, static_cast<half>(0), inner);
+        PipeBarrier<PIPE_V>();
+    }
     Cast(maskTmpTensor, maskInputInt8Tensor, RoundMode::CAST_NONE, axisBS_);
     PipeBarrier<PIPE_V>();
-    SumParams params{1, axisBsAlignSize_, axisBS_};
+    SumParams params{1, inner, axisBS_};
     Sum(sumOutTensor, maskTmpTensor, params);
     SyncFunc<AscendC::HardEvent::V_S>();
     activeMaskBsCnt_ = static_cast<int32_t>(sumOutTensor.GetValue(0));

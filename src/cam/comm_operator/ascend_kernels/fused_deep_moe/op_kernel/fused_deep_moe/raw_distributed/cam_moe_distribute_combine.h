@@ -622,9 +622,17 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
         DataCopyPad(xActiveMaskTensor, xActiveMaskGM_, xActiveMaskParams, xActiveMaskCopyPadParams);
         SyncFunc<AscendC::HardEvent::MTE2_V>();
         LocalTensor<int8_t> xActiveMaskInt8Tensor = xActiveMaskTensor.ReinterpretCast<int8_t>();
+        // Sum scans a 16-aligned half count. The tail past bs is not a cast of the mask,
+        // so clear it from the buffer base. A 16-aligned batch has no tail.
+        constexpr uint32_t halfPerBlock = UB_ALIGN / sizeof(half);
+        uint32_t inner = Ceil(axisBS_, halfPerBlock) * halfPerBlock;
+        if (inner > axisBS_) {
+            Duplicate<half>(tempTensor, static_cast<half>(0), inner);
+            PipeBarrier<PIPE_V>();
+        }
         Cast(tempTensor, xActiveMaskInt8Tensor, RoundMode::CAST_NONE, axisBS_);
         PipeBarrier<PIPE_V>();
-        SumParams params{1, axisBsAlignSize_, axisBS_};
+        SumParams params{1, inner, axisBS_};
         Sum(sumOutTensor, tempTensor, params);
         SyncFunc<AscendC::HardEvent::V_S>();
         activeMaskBsCnt_ = static_cast<int32_t>(sumOutTensor.GetValue(0));

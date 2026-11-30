@@ -449,6 +449,12 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
             DataCopyPad(xActiveMaskTensor, xActiveMaskGM_, xActiveMaskParams, xActiveMaskCopyPadParams);
             SyncFunc<AscendC::HardEvent::MTE2_V>();
             LocalTensor<int8_t> xActiveMaskInt8Tensor = xActiveMaskTensor.ReinterpretCast<int8_t>();
+            // Chunk length is a multiple of 32, so only the last chunk's inner runs past bs.
+            // Clear that aligned span from the buffer base; Duplicate cannot start at bs.
+            if (axisBsAlignSize_ > axisBS_) {
+                Duplicate<half>(tempTensor, static_cast<half>(0), axisBsAlignSize_);
+                PipeBarrier<PIPE_V>();
+            }
             Cast(tempTensor, xActiveMaskInt8Tensor, RoundMode::CAST_NONE, axisBS_);
             PipeBarrier<PIPE_V>();
             // half represents integers exactly only through 2048. Sum one chunk at a time and
