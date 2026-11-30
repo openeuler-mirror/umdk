@@ -374,6 +374,7 @@ make install DESTDIR=%{buildroot}
 %endif
     /etc/rsyslog.d/urma.conf
     /etc/logrotate.d/urma
+    %attr(0755,root,root) /etc/cron.hourly/urma-logrotate
 
 %post urma-lib
 if [ -x %{_bindir}/systemctl ] && [ -x %{_sbindir}/rsyslogd ]; then
