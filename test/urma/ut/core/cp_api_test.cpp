@@ -167,10 +167,10 @@ TEST(UrmaCoreTest, CpApiJfsJfrCreateAndActiveCoverStableBoundaryBranches)
     EXPECT_EQ(nullptr, urma_create_jfs(&fixture.ctx, &jfsCfg));
     jfsCfg.flag.bs.order_type = URMA_OL;
     jfsCfg.trans_mode = URMA_TM_RC;
-    jfsCfg.depth = fixture.sysfsDev.dev_attr.dev_cap.max_jfs_depth + 1;
+    jfsCfg.depth = fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_depth + 1;
     EXPECT_EQ(nullptr, urma_create_jfs(&fixture.ctx, &jfsCfg));
     jfsCfg.depth = 4;
-    jfsCfg.max_inline_data = fixture.sysfsDev.dev_attr.dev_cap.max_jfs_inline_len + 1;
+    jfsCfg.max_inline_data = fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_inline_len + 1;
     EXPECT_EQ(nullptr, urma_create_jfs(&fixture.ctx, &jfsCfg));
     jfsCfg.max_inline_data = 0;
     fixture.ops.create_jfs = MockCreateJfsNull;
@@ -193,7 +193,7 @@ TEST(UrmaCoreTest, CpApiJfsJfrCreateAndActiveCoverStableBoundaryBranches)
     EXPECT_EQ(URMA_EINVAL, urma_active_jfs(&fixture.jfs));
     fixture.jfs.jfs_cfg.trans_mode = URMA_TM_RC;
     fixture.jfs.jfs_cfg.flag.bs.order_type = URMA_OL;
-    fixture.jfs.jfs_cfg.depth = fixture.sysfsDev.dev_attr.dev_cap.max_jfs_depth + 1;
+    fixture.jfs.jfs_cfg.depth = fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_depth + 1;
     EXPECT_EQ(URMA_EINVAL, urma_active_jfs(&fixture.jfs));
     fixture.jfs.jfs_cfg.depth = 4;
     fixture.ops.active_jfs = MockJfsStatus;
@@ -206,10 +206,10 @@ TEST(UrmaCoreTest, CpApiJfsJfrCreateAndActiveCoverStableBoundaryBranches)
     jfrCfg.trans_mode = static_cast<urma_transport_mode_t>(0xff);
     EXPECT_EQ(nullptr, urma_create_jfr(&fixture.ctx, &jfrCfg));
     jfrCfg.trans_mode = URMA_TM_RC;
-    jfrCfg.depth = fixture.sysfsDev.dev_attr.dev_cap.max_jfr_depth + 1;
+    jfrCfg.depth = fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfr_depth + 1;
     EXPECT_EQ(nullptr, urma_create_jfr(&fixture.ctx, &jfrCfg));
     jfrCfg.depth = 4;
-    jfrCfg.max_sge = fixture.sysfsDev.dev_attr.dev_cap.max_jfr_sge + 1;
+    jfrCfg.max_sge = fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfr_sge + 1;
     EXPECT_EQ(nullptr, urma_create_jfr(&fixture.ctx, &jfrCfg));
     jfrCfg.max_sge = 1;
     fixture.ops.create_jfr = MockCreateJfrNull;
@@ -223,7 +223,7 @@ TEST(UrmaCoreTest, CpApiJfsJfrCreateAndActiveCoverStableBoundaryBranches)
     fixture.jfr.jfr_cfg.trans_mode = static_cast<urma_transport_mode_t>(0xff);
     EXPECT_EQ(URMA_EINVAL, urma_active_jfr(&fixture.jfr));
     fixture.jfr.jfr_cfg.trans_mode = URMA_TM_RC;
-    fixture.jfr.jfr_cfg.depth = fixture.sysfsDev.dev_attr.dev_cap.max_jfr_depth + 1;
+    fixture.jfr.jfr_cfg.depth = fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfr_depth + 1;
     EXPECT_EQ(URMA_EINVAL, urma_active_jfr(&fixture.jfr));
     fixture.jfr.jfr_cfg.depth = 4;
     fixture.jfc.urma_jfc_opt.is_actived = false;
@@ -339,7 +339,7 @@ TEST(UrmaCoreTest, CpApiSegmentAndTokenApisValidateAndDispatch)
     tokenFlag.bs.multi_seg = 1;
     fixture.ops.alloc_token_id_ex = MockAllocTokenIdEx;
     EXPECT_EQ(nullptr, urma_alloc_token_id_ex(&fixture.ctx, tokenFlag));
-    fixture.sysfsDev.dev_attr.dev_cap.feature.bs.muti_seg_per_token_id = 1;
+    fixture.sysfsDev.public_dev.dev_attr.dev_cap.feature.bs.muti_seg_per_token_id = 1;
     EXPECT_NE(nullptr, urma_alloc_token_id_ex(&fixture.ctx, tokenFlag));
 
     EXPECT_EQ(URMA_EINVAL, urma_free_token_id(nullptr));
@@ -558,10 +558,10 @@ TEST(UrmaCoreTest, CpApiJettyAndJfceApisValidateAndDispatch)
     fixture.ops.delete_jetty = MockJettyStatus;
     EXPECT_EQ(URMA_SUCCESS, urma_delete_jetty(groupedJetty));
     EXPECT_EQ(0U, jettyGrp.jetty_cnt);
-    for (uint32_t i = 0; i < fixture.sysfsDev.dev_attr.dev_cap.max_jetty_in_jetty_grp; ++i) {
+    for (uint32_t i = 0; i < fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jetty_in_jetty_grp; ++i) {
         jettyGrp.jetty_list[i] = &fixture.jetty;
     }
-    jettyGrp.jetty_cnt = fixture.sysfsDev.dev_attr.dev_cap.max_jetty_in_jetty_grp;
+    jettyGrp.jetty_cnt = fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jetty_in_jetty_grp;
     EXPECT_EQ(nullptr, urma_create_jetty(&fixture.ctx, &jettyCfg));
     free(jettyGrp.jetty_list);
     jettyCfg.jetty_grp = nullptr;
@@ -605,7 +605,8 @@ TEST(UrmaCoreTest, CpApiJettyAndJfceApisValidateAndDispatch)
     fixture.jetty.jetty_cfg.jfs_cfg.trans_mode = static_cast<urma_transport_mode_t>(0xff);
     EXPECT_EQ(URMA_EINVAL, urma_active_jetty(&fixture.jetty));
     fixture.jetty.jetty_cfg.jfs_cfg.trans_mode = URMA_TM_RC;
-    fixture.jetty.jetty_cfg.jfs_cfg.depth = fixture.sysfsDev.dev_attr.dev_cap.max_jfs_depth + 1;
+    fixture.jetty.jetty_cfg.jfs_cfg.depth =
+        fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_depth + 1;
     EXPECT_EQ(URMA_EINVAL, urma_active_jetty(&fixture.jetty));
     fixture.jetty.jetty_cfg.jfs_cfg.depth = 4;
     fixture.jfc.urma_jfc_opt.is_actived = true;
@@ -675,7 +676,7 @@ TEST(UrmaCoreTest, CpApiCreateJettyRejectsInvalidConfigVariants)
     EXPECT_EQ(nullptr, urma_create_jetty(&fixture.ctx, &jettyCfg));
 
     jettyCfg = fixture.jetty.jetty_cfg;
-    fixture.sysfsDev.dev_attr.dev_cap.max_jfs_depth = 1;
+    fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_depth = 1;
     jettyCfg.jfs_cfg.depth = 2;
     EXPECT_EQ(nullptr, urma_create_jetty(&fixture.ctx, &jettyCfg));
 }
@@ -886,9 +887,9 @@ TEST(UrmaCoreTest, CpApiJettyGroupAndUtilityApisValidateAndDispatch)
 
     EXPECT_EQ(nullptr, urma_get_net_addr_list(nullptr, &cnt));
     EXPECT_EQ(nullptr, urma_get_net_addr_list(&fixture.ctx, nullptr));
-    fixture.sysfsDev.dev_attr.dev_cap.max_netaddr_cnt = 0;
+    fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_netaddr_cnt = 0;
     EXPECT_EQ(nullptr, urma_get_net_addr_list(&fixture.ctx, &cnt));
-    fixture.sysfsDev.dev_attr.dev_cap.max_netaddr_cnt = 2;
+    fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_netaddr_cnt = 2;
     fixture.ctx.dev_fd = 17;
     SetCoreIoctlResult(-1, ENOTTY);
     EXPECT_EQ(nullptr, urma_get_net_addr_list(&fixture.ctx, &cnt));
@@ -979,7 +980,7 @@ TEST(UrmaCoreTest, CpApiProviderNullAndStateFailuresCoverStableBranches)
     fixture.jfs.urma_jfs_opt.is_actived = false;
     fixture.ops.free_jfs = MockJfsStatus;
     EXPECT_EQ(URMA_EAGAIN, urma_free_jfs(&fixture.jfs));
-    fixture.jfs.jfs_cfg.depth = fixture.sysfsDev.dev_attr.dev_cap.max_jfs_depth + 1;
+    fixture.jfs.jfs_cfg.depth = fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_depth + 1;
     fixture.ops.active_jfs = MockJfsStatus;
     EXPECT_EQ(URMA_EINVAL, urma_active_jfs(&fixture.jfs));
     fixture.jfs.jfs_cfg.depth = 4;
@@ -996,7 +997,7 @@ TEST(UrmaCoreTest, CpApiProviderNullAndStateFailuresCoverStableBranches)
     fixture.jfr.urma_jfr_opt.is_actived = false;
     fixture.ops.free_jfr = MockJfrStatus;
     EXPECT_EQ(URMA_EAGAIN, urma_free_jfr(&fixture.jfr));
-    fixture.jfr.jfr_cfg.depth = fixture.sysfsDev.dev_attr.dev_cap.max_jfr_depth + 1;
+    fixture.jfr.jfr_cfg.depth = fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfr_depth + 1;
     fixture.ops.active_jfr = MockJfrStatus;
     EXPECT_EQ(URMA_EINVAL, urma_active_jfr(&fixture.jfr));
     fixture.jfr.jfr_cfg.depth = 4;

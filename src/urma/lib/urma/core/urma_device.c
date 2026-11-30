@@ -334,22 +334,25 @@ static void urma_parse_device_attr(urma_sysfs_dev_t *sysfs_dev)
                                 &attr->reserved_jetty_id_max);
 }
 
-static void urma_read_sysfs_dev_attrs(urma_sysfs_dev_t *sysfs_dev)
+static void urma_read_sysfs_dev_attrs(urma_sysfs_dev_internal_t *sysfs_dev)
 {
-    urma_parse_string(sysfs_dev->sysfs_path, "ubdev", sysfs_dev->dev_name, URMA_MAX_NAME);
-    urma_parse_string(sysfs_dev->sysfs_path, "driver_name", sysfs_dev->driver_name, URMA_MAX_NAME);
+    urma_sysfs_dev_t *public_dev = &sysfs_dev->public_dev;
 
-    sysfs_dev->transport_type = (urma_transport_type_t)urma_parse_value_u32(sysfs_dev->sysfs_path, "transport_type");
+    urma_parse_string(public_dev->sysfs_path, "ubdev", public_dev->dev_name, URMA_MAX_NAME);
+    urma_parse_string(public_dev->sysfs_path, "driver_name", public_dev->driver_name, URMA_MAX_NAME);
+
+    public_dev->transport_type =
+        (urma_transport_type_t)urma_parse_value_u32(public_dev->sysfs_path, "transport_type");
     /* bongding device does not have vendor and device char device file */
-    sysfs_dev->vendor_id = (urma_is_bonding_dev(sysfs_dev->dev_name)) ? 0 :
-        urma_parse_value_u16(sysfs_dev->sysfs_path, "device/vendor");
-    sysfs_dev->device_id = (urma_is_bonding_dev(sysfs_dev->dev_name)) ? 0 :
-        urma_parse_value_u16(sysfs_dev->sysfs_path, "device/device");
+    sysfs_dev->vendor_id = urma_is_bonding_dev(public_dev->dev_name) ? 0 :
+        urma_parse_value_u16(public_dev->sysfs_path, "device/vendor");
+    sysfs_dev->device_id = urma_is_bonding_dev(public_dev->dev_name) ? 0 :
+        urma_parse_value_u16(public_dev->sysfs_path, "device/device");
 
-    if (urma_query_device_attr(sysfs_dev) == 0) {
+    if (urma_query_device_attr(public_dev) == 0) {
         return;
     }
-    urma_parse_device_attr(sysfs_dev);
+    urma_parse_device_attr(public_dev);
 }
 
 void urma_discover_sysfs_path(void)
@@ -375,6 +378,7 @@ void urma_discover_sysfs_path(void)
 urma_sysfs_dev_t *urma_read_sysfs_device(const struct dirent *dent)
 {
     int ret;
+    urma_sysfs_dev_internal_t *internal = NULL;
     urma_sysfs_dev_t *sysfs_dev = NULL;
     struct stat stat_buf;
 
@@ -382,10 +386,11 @@ urma_sysfs_dev_t *urma_read_sysfs_device(const struct dirent *dent)
         return NULL;
     }
 
-    sysfs_dev = calloc(1, sizeof(urma_sysfs_dev_t));
-    if (sysfs_dev == NULL) {
+    internal = calloc(1, sizeof(urma_sysfs_dev_internal_t));
+    if (internal == NULL) {
         return NULL;
     }
+    sysfs_dev = &internal->public_dev;
 
     ret = snprintf(sysfs_dev->sysfs_path, URMA_MAX_SYSFS_PATH - 1, "%s/%s", g_urma_class_path, dent->d_name);
     if (ret <= 0) {
@@ -403,17 +408,17 @@ urma_sysfs_dev_t *urma_read_sysfs_device(const struct dirent *dent)
         goto out;
     }
 
-    urma_read_sysfs_dev_attrs(sysfs_dev);
-    sysfs_dev->time_created = stat_buf.st_mtim;
+    urma_read_sysfs_dev_attrs(internal);
+    internal->time_created = stat_buf.st_mtim;
 
     return sysfs_dev;
 
 out:
-    free(sysfs_dev);
+    free(internal);
     return NULL;
 }
 
-static bool urma_match_device(const urma_sysfs_dev_t *sdev, const urma_driver_t *driver)
+static bool urma_match_device(const urma_sysfs_dev_internal_t *sdev, const urma_driver_t *driver)
 {
     urma_provider_ops_t *ops = driver->ops;
     const urma_match_entry_t *match_table = ops->match_table;
@@ -426,14 +431,16 @@ static bool urma_match_device(const urma_sysfs_dev_t *sdev, const urma_driver_t 
             }
         }
     }
-    return strcmp(sdev->driver_name, ops->name) == 0;
+    return strcmp(sdev->public_dev.driver_name, ops->name) == 0;
 }
 
 bool urma_match_driver(urma_sysfs_dev_t *sysfs_dev, struct ub_list *driver_list)
 {
     urma_driver_t *driver;
+    urma_sysfs_dev_internal_t *internal = urma_sysfs_dev_to_internal(sysfs_dev);
+
     UB_LIST_FOR_EACH (driver, node, driver_list) {
-        if (urma_match_device(sysfs_dev, driver)) {
+        if (urma_match_device(internal, driver)) {
             sysfs_dev->driver = driver;
             return true;
         }
@@ -464,19 +471,20 @@ FAIL_OUT:
     return NULL;
 }
 
-static inline bool urma_time_cmp_eq(struct timespec *time1, struct timespec *time2)
+static inline bool urma_time_cmp_eq(const struct timespec *time1, const struct timespec *time2)
 {
     /* Todo: check (time1->tv_sec == time2->tv_sec && time1->tv_nsec == time2->tv_nsec) in container */
     return true;
 }
 
-static int urma_check_loaded_devices(urma_sysfs_dev_t *sysfs_dev, struct ub_list *dev_name_list)
+static int urma_check_loaded_devices(const urma_sysfs_dev_internal_t *sysfs_dev,
+    struct ub_list *dev_name_list)
 {
     urma_sysfs_dev_name_t *sysfs_dev_name = NULL;
     urma_sysfs_dev_name_t *next = NULL;
 
     UB_LIST_FOR_EACH_SAFE (sysfs_dev_name, next, node, dev_name_list) {
-        if (strcmp(sysfs_dev_name->dev_name, sysfs_dev->dev_name) == 0 &&
+        if (strcmp(sysfs_dev_name->dev_name, sysfs_dev->public_dev.dev_name) == 0 &&
             urma_time_cmp_eq(&sysfs_dev_name->time_created, &sysfs_dev->time_created) == true) {
             return 0;
         }
@@ -484,13 +492,14 @@ static int urma_check_loaded_devices(urma_sysfs_dev_t *sysfs_dev, struct ub_list
     return -1;
 }
 
-static void urma_get_dev_name_list(struct ub_list *dev_name_list, urma_sysfs_dev_t *sysfs_dev)
+static void urma_get_dev_name_list(struct ub_list *dev_name_list,
+    const urma_sysfs_dev_internal_t *sysfs_dev)
 {
     urma_sysfs_dev_name_t *sysfs_dev_name = calloc(1, sizeof(urma_sysfs_dev_name_t));
     if (sysfs_dev_name == NULL) {
         return;
     }
-    (void)strncpy(sysfs_dev_name->dev_name, sysfs_dev->dev_name, URMA_MAX_NAME);
+    (void)strncpy(sysfs_dev_name->dev_name, sysfs_dev->public_dev.dev_name, URMA_MAX_NAME);
     sysfs_dev_name->time_created = sysfs_dev->time_created;
     ub_list_insert_after(dev_name_list, &sysfs_dev_name->node);
 }
@@ -512,6 +521,7 @@ uint32_t urma_discover_devices(struct ub_list *dev_list, struct ub_list *driver_
 {
     DIR *class_dir = NULL;
     struct dirent *dent = NULL;
+    urma_sysfs_dev_internal_t *internal = NULL;
     urma_sysfs_dev_t *sysfs_dev = NULL;
     struct ub_list dev_name_list = UB_LIST_INITIALIZER(&dev_name_list);
     uint32_t cnt = (uint32_t)ub_list_size(dev_list);
@@ -527,23 +537,26 @@ uint32_t urma_discover_devices(struct ub_list *dev_list, struct ub_list *driver_
         if (sysfs_dev == NULL) {
             continue;
         }
+        internal = urma_sysfs_dev_to_internal(sysfs_dev);
         urma_device_t *device = NULL;
         device = urma_find_dev_by_name(dev_list, sysfs_dev->dev_name);
-        if (device != NULL && urma_time_cmp_eq(&device->sysfs_dev->time_created, &sysfs_dev->time_created)) {
-            urma_get_dev_name_list(&dev_name_list, sysfs_dev);
-            free(sysfs_dev);
+        if (device != NULL &&
+            urma_time_cmp_eq(&urma_sysfs_dev_to_internal(device->sysfs_dev)->time_created,
+                &internal->time_created)) {
+            urma_get_dev_name_list(&dev_name_list, internal);
+            free(internal);
             continue;
         }
         if (!urma_match_driver(sysfs_dev, driver_list)) {
-            free(sysfs_dev);
+            free(internal);
             continue;
         }
         if (urma_alloc_device(sysfs_dev) == NULL) {
-            free(sysfs_dev);
+            free(internal);
             continue;
         }
-        ub_list_insert_after(dev_list, &sysfs_dev->node);
-        urma_get_dev_name_list(&dev_name_list, sysfs_dev);
+        ub_list_insert_after(dev_list, &internal->node);
+        urma_get_dev_name_list(&dev_name_list, internal);
         cnt++;
     }
     if (closedir(class_dir) < 0) {
@@ -551,22 +564,22 @@ uint32_t urma_discover_devices(struct ub_list *dev_list, struct ub_list *driver_
     }
 
     /* remove unloaded urma_device in dev_list */
-    urma_sysfs_dev_t *next;
-    UB_LIST_FOR_EACH_SAFE (sysfs_dev, next, node, dev_list) {
-        if ((sysfs_dev->flag & URMA_SYSFS_DEV_FLAG_DRIVER_CREATED) != 0) {
+    urma_sysfs_dev_internal_t *next;
+    UB_LIST_FOR_EACH_SAFE (internal, next, node, dev_list) {
+        if ((internal->flag & URMA_SYSFS_DEV_FLAG_DRIVER_CREATED) != 0) {
             // sysfs_dev created by driver.
             continue;
         }
-        if (urma_check_loaded_devices(sysfs_dev, &dev_name_list) == 0) {
+        if (urma_check_loaded_devices(internal, &dev_name_list) == 0) {
             continue;
         }
-        ub_list_remove(&sysfs_dev->node);
-        sysfs_dev->driver = NULL;
-        if (sysfs_dev->urma_device != NULL) {
-            free(sysfs_dev->urma_device);
-            sysfs_dev->urma_device = NULL;
+        ub_list_remove(&internal->node);
+        internal->public_dev.driver = NULL;
+        if (internal->public_dev.urma_device != NULL) {
+            free(internal->public_dev.urma_device);
+            internal->public_dev.urma_device = NULL;
         }
-        free(sysfs_dev);
+        free(internal);
         cnt--;
     }
 
@@ -580,6 +593,7 @@ void urma_scan_sysfs_devices(struct ub_list *candidate_list, struct ub_list *dev
 {
     DIR *class_dir = NULL;
     struct dirent *dent = NULL;
+    urma_sysfs_dev_internal_t *internal = NULL;
     urma_sysfs_dev_t *sysfs_dev = NULL;
 
     class_dir = opendir(g_urma_class_path);
@@ -593,16 +607,17 @@ void urma_scan_sysfs_devices(struct ub_list *candidate_list, struct ub_list *dev
         if (sysfs_dev == NULL) {
             continue;
         }
-        urma_get_dev_name_list(dev_name_list, sysfs_dev);
+        internal = urma_sysfs_dev_to_internal(sysfs_dev);
+        urma_get_dev_name_list(dev_name_list, internal);
         if (!urma_match_driver(sysfs_dev, driver_list)) {
-            free(sysfs_dev);
+            free(internal);
             continue;
         }
         if (urma_alloc_device(sysfs_dev) == NULL) {
-            free(sysfs_dev);
+            free(internal);
             continue;
         }
-        ub_list_insert_after(candidate_list, &sysfs_dev->node);
+        ub_list_insert_after(candidate_list, &internal->node);
     }
     if (closedir(class_dir) < 0) {
         URMA_LOG_ERR("Failed close dir=%s, errno=%d.\n", g_urma_class_path, errno);
@@ -613,17 +628,19 @@ uint32_t urma_merge_sysfs_devices(struct ub_list *dev_list, struct ub_list *cand
     struct ub_list *dev_name_list)
 {
     uint32_t cnt = (uint32_t)ub_list_size(dev_list);
-    urma_sysfs_dev_t *sysfs_dev, *next;
+    urma_sysfs_dev_internal_t *sysfs_dev, *next;
 
     /* Merge candidates into dev_list, skip duplicates */
     UB_LIST_FOR_EACH_SAFE (sysfs_dev, next, node, candidate_list) {
-        urma_device_t *device = urma_find_dev_by_name(dev_list, sysfs_dev->dev_name);
-        if (device != NULL && urma_time_cmp_eq(&device->sysfs_dev->time_created, &sysfs_dev->time_created)) {
+        urma_device_t *device = urma_find_dev_by_name(dev_list, sysfs_dev->public_dev.dev_name);
+        if (device != NULL &&
+            urma_time_cmp_eq(&urma_sysfs_dev_to_internal(device->sysfs_dev)->time_created,
+                &sysfs_dev->time_created)) {
             /* Device already exists, skip */
             ub_list_remove(&sysfs_dev->node);
-            if (sysfs_dev->urma_device != NULL) {
-                free(sysfs_dev->urma_device);
-                sysfs_dev->urma_device = NULL;
+            if (sysfs_dev->public_dev.urma_device != NULL) {
+                free(sysfs_dev->public_dev.urma_device);
+                sysfs_dev->public_dev.urma_device = NULL;
             }
             free(sysfs_dev);
             continue;
@@ -642,10 +659,10 @@ uint32_t urma_merge_sysfs_devices(struct ub_list *dev_list, struct ub_list *cand
             continue;
         }
         ub_list_remove(&sysfs_dev->node);
-        sysfs_dev->driver = NULL;
-        if (sysfs_dev->urma_device != NULL) {
-            free(sysfs_dev->urma_device);
-            sysfs_dev->urma_device = NULL;
+        sysfs_dev->public_dev.driver = NULL;
+        if (sysfs_dev->public_dev.urma_device != NULL) {
+            free(sysfs_dev->public_dev.urma_device);
+            sysfs_dev->public_dev.urma_device = NULL;
         }
         free(sysfs_dev);
         cnt--;
@@ -657,11 +674,11 @@ uint32_t urma_merge_sysfs_devices(struct ub_list *dev_list, struct ub_list *cand
 
 urma_device_t *urma_find_dev_by_name(struct ub_list *dev_list, const char *dev_name)
 {
-    urma_sysfs_dev_t *sysfs_dev;
+    urma_sysfs_dev_internal_t *sysfs_dev;
 
     UB_LIST_FOR_EACH (sysfs_dev, node, dev_list) {
-        if (strcmp(sysfs_dev->dev_name, dev_name) == 0) {
-            return sysfs_dev->urma_device;
+        if (strcmp(sysfs_dev->public_dev.dev_name, dev_name) == 0) {
+            return sysfs_dev->public_dev.urma_device;
         }
     }
     return NULL;
@@ -669,17 +686,17 @@ urma_device_t *urma_find_dev_by_name(struct ub_list *dev_list, const char *dev_n
 
 void urma_free_devices(struct ub_list *dev_list)
 {
-    urma_sysfs_dev_t *sysfs_dev, *next;
+    urma_sysfs_dev_internal_t *sysfs_dev, *next;
 
     UB_LIST_FOR_EACH_SAFE (sysfs_dev, next, node, dev_list) {
         if (sysfs_dev == NULL) {
             continue;
         }
         ub_list_remove(&sysfs_dev->node);
-        sysfs_dev->driver = NULL;
-        if (sysfs_dev->urma_device != NULL) {
-            free(sysfs_dev->urma_device);
-            sysfs_dev->urma_device = NULL;
+        sysfs_dev->public_dev.driver = NULL;
+        if (sysfs_dev->public_dev.urma_device != NULL) {
+            free(sysfs_dev->public_dev.urma_device);
+            sysfs_dev->public_dev.urma_device = NULL;
         }
         free(sysfs_dev);
     }
