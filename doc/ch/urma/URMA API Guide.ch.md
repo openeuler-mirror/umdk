@@ -45,6 +45,8 @@
                 - [2.2.2.1.4 urma_get_device_by_eid](#22214-urma_get_device_by_eid)
                 - [2.2.2.1.5 urma_query_device](#22215-urma_query_device)
                 - [2.2.2.1.6 urma_get_cached_device_attr](#22216-urma_get_cached_device_attr)
+                - [2.2.2.1.7 urma_cmd_query_device_attr](#22217-urma_cmd_query_device_attr)
+                - [2.2.2.1.8 urma_register_sysfs_dev](#22218-urma_register_sysfs_dev)
             - [2.2.2.2 eid](#2222-eid)
                 - [2.2.2.2.1 urma_get_eid_list](#22221-urma_get_eid_list)
                 - [2.2.2.2.2 urma_free_eid_list](#22222-urma_free_eid_list)
@@ -1217,8 +1219,8 @@ typedef struct urma_device {
     in different transport modes are different. */
     char path[URMA_MAX_PATH]; /* [Public] urma device's path in sysfs. */
     urma_transport_type_t type; /* [Public] urma device's transport type. */
-    struct urma_provider_ops_t *ops; /* [Private] urma device driver's ops. */
-    struct urma_sysfs_dev_t *sysfs_dev; /* [Private] internal device corresponding to the urma device */
+    struct urma_provider_ops *ops; /* [Private] urma device driver's ops. */
+    struct urma_sysfs_dev *sysfs_dev; /* [Private] internal device corresponding to the urma device */
 } urma_device_t;
 ```
 
@@ -1269,24 +1271,22 @@ typedef struct urma_match_entry {
 
 11. [urma_sysfs_dev_t](#_ZH-CN_TOPIC_0000002521992509-chtext)<a id="_ZH-CN_TOPIC_0000002521992509-chtext"></a>
 
-定义文件: [urma_private.h](../../../src/urma/lib/urma/core/urma_private.h)
+定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
 
 ```c
 typedef struct urma_sysfs_dev {
     char dev_name[URMA_MAX_NAME];
     char sysfs_path[URMA_MAX_SYSFS_PATH];
     char driver_name[URMA_MAX_NAME];
-    urma_transport_type_t transport_type; /* transport type */
-    urma_driver_t *driver;
+    urma_transport_type_t transport_type;
+    struct urma_driver *driver;
     urma_device_t *urma_device;
     urma_device_attr_t dev_attr;
-    uint16_t device_id;
-    uint16_t vendor_id;
-    struct ub_list node; /* Add to device list */
-    uint32_t flag; /* URMA_SYSFS_DEV_FLAG_* 标志位按位或，宏定义见 urma_provider.h */
-    struct timespec time_created;
 } urma_sysfs_dev_t;
 ```
+
+截至 `dev_attr` 的字段构成 provider 可见前缀；`dev_attr` 之后的字段为
+liburma 私有字段。
 
 12. [urma_driver_t](#_ZH-CN_TOPIC_0000002496570596-chtext)<a id="_ZH-CN_TOPIC_0000002496570596-chtext"></a>
 
@@ -1731,6 +1731,74 @@ typedef enum urma_speed {
 6.  返回值
 
 Return: URMA_SUCCESS on success, URMA_EINVAL for invalid parameters, or URMA_FAIL if the cached attributes have not been initialized.
+
+##### 2.2.2.1.7 urma_cmd_query_device_attr
+
+1.  头文件
+
+#include "urma_provider.h"
+
+2.  原型
+
+int urma_cmd_query_device_attr(int dev_fd, struct [urma_sysfs_dev](#_ZH-CN_TOPIC_0000002521992509-chtext) *sysfs_dev);
+
+定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+
+3.  描述
+
+查询设备属性并更新 liburma 内部的设备属性缓存。该接口仅面向 provider，不是应用侧设备查询接口。
+
+4.  约束
+
+- `sysfs_dev` 必须直接使用 liburma 管理的 `urma_device_t::sysfs_dev` 指针，即调用方只能将 `dev->sysfs_dev` 传入该接口。
+- 调用方不得自行分配、复制、内嵌、在栈上构造或通过其它方式生成 `urma_sysfs_dev_t` 后再传入。`urma_sysfs_dev_t` 只是 liburma 内部完整对象的 provider 可见前缀，接口实现可能访问该前缀之后的私有字段。
+- `dev_fd` 必须是同一个 `urma_device_t` 对应的有效设备命令 fd。
+- 调用期间 `sysfs_dev` 及其对应的设备对象必须有效；不得与设备移除或 `urma_uninit()` 并发调用。
+- 本接口可能更新设备属性缓存，调用方不得并发修改 `sysfs_dev->dev_attr`。
+
+5.  参数
+
+@param[in] [Required] dev_fd: 同一设备对应的有效设备命令 fd。
+
+@param[in] [Required] sysfs_dev: 必须为 liburma 管理的 `urma_device_t::sysfs_dev`。
+
+6.  返回值
+
+Return: 0 on success, URMA_EINVAL for invalid parameters, or another URMA error code on failure.
+
+##### 2.2.2.1.8 urma_register_sysfs_dev
+
+1.  头文件
+
+#include "urma_provider.h"
+
+2.  原型
+
+int urma_register_sysfs_dev(struct [urma_sysfs_dev](#_ZH-CN_TOPIC_0000002521992509-chtext) *dev);
+
+定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+
+3.  描述
+
+驱动向 liburma 注册其管理的设备。liburma 会复制 provider 可见的注册信息和 `dev->urma_device`，并将副本加入 liburma 的设备管理链表。该接口仅面向 provider，不是应用侧设备注册接口。
+
+4.  约束
+
+- `dev` 和 `dev->urma_device` 不能为空，`dev_name` 和 `driver_name` 不能为空字符串，并且对应的 provider 必须已经注册。
+- liburma 不保存 `dev` 或原始 `dev->urma_device` 的指针。调用方如果拥有原始 `dev->urma_device`，必须在调用前保存该指针，并在接口返回后释放；栈对象也可以在执行完该接口后结束生命周期。
+- 注册成功后，`dev->urma_device` 会被替换为 liburma 管理的设备对象指针。调用方不得释放替换后的指针；如果需要继续保存设备句柄，必须在释放 `dev` 前保存该指针。
+- 注册成功后的设备对象不得由调用方释放，其生命周期由 liburma 管理，在设备移除或 `urma_uninit()` 完成后结束。
+- 注册失败时 liburma 不修改输入对象，调用方仍保有输入内存的所有权。
+- 接口会复制 `dev_attr`，并将驱动注册设备标记为设备属性缓存有效。
+- 本接口不支持与 `urma_init()`、`urma_uninit()` 或其它设备注册操作并发调用。
+
+5.  参数
+
+@param[in,out] [Required] dev: 驱动提供的设备注册信息；成功后 `dev->urma_device` 更新为 liburma 管理的设备指针。
+
+6.  返回值
+
+Return: 0 on success, -1 on invalid input, allocation failure, unmatched driver, or duplicate device.
 
 #### 2.2.2.2 eid
 

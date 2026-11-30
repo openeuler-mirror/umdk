@@ -11,7 +11,9 @@
 #ifndef URMA_PRIVATE_H
 #define URMA_PRIVATE_H
 
+#include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #include "ub_list.h"
 #include "urma_provider.h"
@@ -21,7 +23,6 @@
 extern "C" {
 #endif
 
-#define URMA_MAX_SYSFS_PATH 256
 #define URMA_UBAGG_DEV_PREFIX "bonding_dev"
 #define URMA_JFCE_CNT_MAX_DEV_NUM 64
 
@@ -35,20 +36,26 @@ typedef struct urma_driver {
     struct ub_list node; /* Add to driver list */
 } urma_driver_t;
 
-typedef struct urma_sysfs_dev {
-    char dev_name[URMA_MAX_NAME];
-    char sysfs_path[URMA_MAX_SYSFS_PATH];
-    char driver_name[URMA_MAX_NAME];
-    urma_transport_type_t transport_type; /* transport type */
-    urma_driver_t *driver;
-    urma_device_t *urma_device;
-    urma_device_attr_t dev_attr;
+typedef struct urma_sysfs_dev_internal {
+    urma_sysfs_dev_t public_dev;
     uint16_t device_id;
     uint16_t vendor_id;
     struct ub_list node; /* Add to device list */
     uint32_t flag; /* bitwise OR of URMA_SYSFS_DEV_FLAG_* defined in urma_provider.h */
     struct timespec time_created;
-} urma_sysfs_dev_t;
+} urma_sysfs_dev_internal_t;
+
+static inline urma_sysfs_dev_internal_t *urma_sysfs_dev_to_internal(urma_sysfs_dev_t *dev)
+{
+    return CONTAINER_OF_FIELD(dev, urma_sysfs_dev_internal_t, public_dev);
+}
+
+static inline const urma_sysfs_dev_internal_t *urma_sysfs_dev_to_internal_const(
+    const urma_sysfs_dev_t *dev)
+{
+    return (const urma_sysfs_dev_internal_t *)
+        ((const char *)dev - offsetof(urma_sysfs_dev_internal_t, public_dev));
+}
 
 typedef struct urma_sysfs_dev_name {
     char dev_name[URMA_MAX_NAME];

@@ -8,6 +8,32 @@
 
 using namespace urma_test_core;
 
+struct LegacySysfsDev {
+    char dev_name[URMA_MAX_NAME];
+    char sysfs_path[URMA_MAX_SYSFS_PATH];
+    char driver_name[URMA_MAX_NAME];
+    urma_transport_type_t transport_type;
+    urma_driver_t *driver;
+    urma_device_t *urma_device;
+    urma_device_attr_t dev_attr;
+    uint16_t device_id;
+    uint16_t vendor_id;
+    struct ub_list node;
+    uint32_t flag;
+    struct timespec time_created;
+};
+
+TEST(UrmaCoreTest, ProviderSysfsLayoutMatchesLegacyLayout)
+{
+    EXPECT_EQ(offsetof(LegacySysfsDev, dev_attr),
+        offsetof(urma_sysfs_dev_t, dev_attr));
+    EXPECT_EQ(offsetof(LegacySysfsDev, node),
+        offsetof(urma_sysfs_dev_internal_t, node));
+    EXPECT_EQ(offsetof(LegacySysfsDev, flag),
+        offsetof(urma_sysfs_dev_internal_t, flag));
+    EXPECT_EQ(sizeof(LegacySysfsDev), sizeof(urma_sysfs_dev_internal_t));
+}
+
 TEST(UrmaCoreTest, DpApiWrappersValidateInputsAndDispatchOps)
 {
     CoreApiFixture fixture;
@@ -171,7 +197,7 @@ TEST(UrmaCoreTest, MainApisValidateProviderContextAndDeviceContracts)
     char normalName[URMA_MAX_NAME] = "core_ut";
     urma_device_t noSysfsDev = fixture.dev;
     urma_device_t noEidDev = fixture.dev;
-    urma_sysfs_dev_t noEidSysfs = fixture.sysfsDev;
+    urma_sysfs_dev_t noEidSysfs = fixture.sysfsDev.public_dev;
 
     EXPECT_EQ(URMA_SUCCESS, urma_uninit());
     urma_status_t initRet = urma_init(nullptr);
@@ -196,9 +222,9 @@ TEST(UrmaCoreTest, MainApisValidateProviderContextAndDeviceContracts)
     noEidDev.sysfs_dev = &noEidSysfs;
     EXPECT_EQ(nullptr, urma_get_eid_list(&noEidDev, &uasid));
     urma_free_eid_list(nullptr);
-    EXPECT_EQ(URMA_EINVAL, urma_query_device(nullptr, &fixture.sysfsDev.dev_attr));
+    EXPECT_EQ(URMA_EINVAL, urma_query_device(nullptr, &fixture.sysfsDev.public_dev.dev_attr));
     EXPECT_EQ(URMA_EINVAL, urma_query_device(&fixture.dev, nullptr));
-    EXPECT_EQ(URMA_EINVAL, urma_query_device(&noSysfsDev, &fixture.sysfsDev.dev_attr));
+    EXPECT_EQ(URMA_EINVAL, urma_query_device(&noSysfsDev, &fixture.sysfsDev.public_dev.dev_attr));
     EXPECT_EQ(nullptr, urma_get_device_by_name(nullptr));
     (void)memset(longName, 'a', sizeof(longName));
     EXPECT_EQ(nullptr, urma_get_device_by_name(longName));
@@ -209,7 +235,7 @@ TEST(UrmaCoreTest, MainApisValidateProviderContextAndDeviceContracts)
     EXPECT_EQ(URMA_EINVAL, urma_set_context_opt(nullptr, URMA_OPT_AGGR_MODE, &aggrMode, sizeof(aggrMode)));
     EXPECT_EQ(URMA_EINVAL, urma_get_uasid(nullptr));
     EXPECT_EQ(-1, urma_register_sysfs_dev(nullptr));
-    EXPECT_EQ(-1, urma_register_sysfs_dev(&fixture.sysfsDev));
+    EXPECT_EQ(-1, urma_register_sysfs_dev(&fixture.sysfsDev.public_dev));
     EXPECT_TRUE(urma_is_bonding_dev(bondingName));
     EXPECT_FALSE(urma_is_bonding_dev(normalName));
 
@@ -272,11 +298,11 @@ TEST(UrmaCoreTest, CachedDeviceAttrValidatesInputsAndCacheState)
     EXPECT_EQ(URMA_FAIL, urma_get_cached_device_attr(&fixture.dev, &devAttr));
     EXPECT_EQ(nullptr, devAttr);
 
-    fixture.sysfsDev.dev_attr.dev_cap.max_jfs_depth = 32;
+    fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_depth = 32;
     fixture.sysfsDev.flag |= URMA_SYSFS_DEV_FLAG_DEV_ATTR_VALID;
     EXPECT_EQ(URMA_SUCCESS, urma_get_cached_device_attr(&fixture.dev, &devAttr));
     ASSERT_NE(nullptr, devAttr);
-    EXPECT_EQ(&fixture.sysfsDev.dev_attr, devAttr);
+    EXPECT_EQ(&fixture.sysfsDev.public_dev.dev_attr, devAttr);
     EXPECT_EQ(32U, devAttr->dev_cap.max_jfs_depth);
 }
 
@@ -299,8 +325,9 @@ TEST(UrmaCoreTest, MainCreateContextReadsEidAndOpensLocalCdev)
     EXPECT_EQ(0, urma_register_provider_ops(&provider));
     fixture.dev.ops = &provider;
     fixture.sysfsDev.flag = 0;
-    fixture.sysfsDev.dev_attr.dev_cap.max_eid_cnt = 1;
-    std::snprintf(fixture.sysfsDev.sysfs_path, sizeof(fixture.sysfsDev.sysfs_path), "%s", sysfs.root.c_str());
+    fixture.sysfsDev.public_dev.dev_attr.dev_cap.max_eid_cnt = 1;
+    std::snprintf(fixture.sysfsDev.public_dev.sysfs_path, sizeof(fixture.sysfsDev.public_dev.sysfs_path),
+        "%s", sysfs.root.c_str());
     std::snprintf(fixture.dev.path, sizeof(fixture.dev.path), "%s/mock_cdev", sysfs.root.c_str());
 
     urma_context_t *ctx = urma_create_context(&fixture.dev, 0);
@@ -321,8 +348,10 @@ TEST(UrmaCoreTest, MainProviderLoaderUsesLocalDlopenMocks)
 {
     TempSysfsTree providerRoot;
     urma_provider_ops_t provider = {};
-    auto *sysfsDev = static_cast<urma_sysfs_dev_t *>(std::calloc(1, sizeof(urma_sysfs_dev_t)));
-    auto *dev = static_cast<urma_device_t *>(std::calloc(1, sizeof(urma_device_t)));
+    auto *sysfsDev = static_cast<urma_sysfs_dev_t *>(
+        std::calloc(1, sizeof(urma_sysfs_dev_t)));
+    auto *inputDev = static_cast<urma_device_t *>(std::calloc(1, sizeof(urma_device_t)));
+    urma_device_t *registeredDev = nullptr;
     urma_eid_t eid = {};
     int deviceNum = 0;
     urma_device_t **deviceList = nullptr;
@@ -337,7 +366,7 @@ TEST(UrmaCoreTest, MainProviderLoaderUsesLocalDlopenMocks)
     ASSERT_TRUE(providerRoot.WriteFile("eids/eid0", "192.168.20.1\n"));
     ASSERT_EQ(0, chmod((providerRoot.root + "/urma/liburma_mock.so").c_str(), 0700));
     ASSERT_NE(nullptr, sysfsDev);
-    ASSERT_NE(nullptr, dev);
+    ASSERT_NE(nullptr, inputDev);
     ASSERT_EQ(0, urma_str_to_eid("192.168.20.1", &eid));
 
     CoreProviderRedirectGuard redirect(providerRoot.root + "/liburma.so");
@@ -349,27 +378,32 @@ TEST(UrmaCoreTest, MainProviderLoaderUsesLocalDlopenMocks)
     EXPECT_EQ(0, urma_register_provider_ops(&provider));
     std::snprintf(sysfsDev->dev_name, sizeof(sysfsDev->dev_name), "core_global_dev");
     std::snprintf(sysfsDev->driver_name, sizeof(sysfsDev->driver_name), "core_driver");
-    std::snprintf(sysfsDev->sysfs_path, sizeof(sysfsDev->sysfs_path), "%s", providerRoot.root.c_str());
-    sysfsDev->flag = URMA_SYSFS_DEV_FLAG_DRIVER_CREATED;
+    std::snprintf(sysfsDev->sysfs_path, sizeof(sysfsDev->sysfs_path),
+        "%s", providerRoot.root.c_str());
     sysfsDev->dev_attr.dev_cap.max_eid_cnt = 1;
-    sysfsDev->urma_device = dev;
-    std::snprintf(dev->name, sizeof(dev->name), "core_global_dev");
-    dev->sysfs_dev = sysfsDev;
-    dev->type = URMA_TRANSPORT_UB;
+    sysfsDev->urma_device = inputDev;
+    std::snprintf(inputDev->name, sizeof(inputDev->name), "core_global_dev");
+    inputDev->sysfs_dev = sysfsDev;
+    inputDev->type = URMA_TRANSPORT_UB;
     EXPECT_EQ(0, urma_register_sysfs_dev(sysfsDev));
-    EXPECT_EQ(0U, sysfsDev->flag & URMA_SYSFS_DEV_FLAG_DEV_ATTR_VALID);
+    registeredDev = sysfsDev->urma_device;
+    ASSERT_NE(nullptr, registeredDev);
+    EXPECT_NE(inputDev, registeredDev);
     const urma_device_attr_t *cachedAttr = nullptr;
-    EXPECT_EQ(URMA_FAIL, urma_get_cached_device_attr(dev, &cachedAttr));
-    EXPECT_EQ(nullptr, cachedAttr);
+    EXPECT_EQ(URMA_SUCCESS, urma_get_cached_device_attr(registeredDev, &cachedAttr));
+    ASSERT_NE(nullptr, cachedAttr);
+    EXPECT_EQ(1U, cachedAttr->dev_cap.max_eid_cnt);
     EXPECT_EQ(-1, urma_register_sysfs_dev(sysfsDev));
+    std::free(inputDev);
+    std::free(sysfsDev);
     deviceList = urma_get_device_list(&deviceNum);
     ASSERT_NE(nullptr, deviceList);
     EXPECT_EQ(1, deviceNum);
-    EXPECT_EQ(dev, deviceList[0]);
+    EXPECT_EQ(registeredDev, deviceList[0]);
     urma_free_device_list(deviceList);
-    EXPECT_EQ(dev, urma_get_device_by_name(foundName));
+    EXPECT_EQ(registeredDev, urma_get_device_by_name(foundName));
     EXPECT_EQ(nullptr, urma_get_device_by_name(missingName));
-    EXPECT_EQ(dev, urma_get_device_by_eid(eid, URMA_TRANSPORT_UB));
+    EXPECT_EQ(registeredDev, urma_get_device_by_eid(eid, URMA_TRANSPORT_UB));
     EXPECT_EQ(nullptr, urma_get_device_by_eid(eid, URMA_TRANSPORT_MAX));
     EXPECT_EQ(0, urma_unregister_provider_ops(&provider));
 
@@ -380,7 +414,8 @@ TEST(UrmaCoreTest, MainProviderLoaderUsesLocalDlopenMocks)
 TEST(UrmaCoreTest, DeviceSysfsApisParseTemporaryFilesAndFallbackEids)
 {
     TempSysfsTree sysfs;
-    urma_sysfs_dev_t sysfsDev = {};
+    urma_sysfs_dev_internal_t sysfsInternal = {};
+    urma_sysfs_dev_t &sysfsDev = sysfsInternal.public_dev;
     urma_device_t dev = {};
     urma_device_attr_t attr = {};
     urma_eid_t eid = {};
@@ -448,9 +483,9 @@ TEST(UrmaCoreTest, DeviceMergeSkipsDuplicateAndRemovesStaleMemoryDevices)
     struct ub_list devList;
     struct ub_list candidateList;
     struct ub_list devNameList;
-    urma_sysfs_dev_t *existing = nullptr;
-    urma_sysfs_dev_t *duplicate = nullptr;
-    urma_sysfs_dev_t *stale = nullptr;
+    urma_sysfs_dev_internal_t *existing = nullptr;
+    urma_sysfs_dev_internal_t *duplicate = nullptr;
+    urma_sysfs_dev_internal_t *stale = nullptr;
 
     ub_list_init(&devList);
     ub_list_init(&candidateList);
@@ -514,17 +549,17 @@ TEST(UrmaCoreTest, DeviceDiscoveryParsesRedirectedSysfsTree)
     EXPECT_EQ(4096ULL, readDev->dev_attr.dev_cap.max_msg_size);
     EXPECT_EQ(17U, readDev->dev_attr.reserved_jetty_id_min);
     EXPECT_EQ(19U, readDev->dev_attr.reserved_jetty_id_max);
-    std::free(readDev);
+    std::free(urma_sysfs_dev_to_internal(readDev));
 
     std::snprintf(dent.d_name, sizeof(dent.d_name), "bonding_dev0");
     readDev = urma_read_sysfs_device(&dent);
     ASSERT_NE(nullptr, readDev);
     EXPECT_STREQ("bonding_dev0", readDev->dev_name);
-    EXPECT_EQ(0U, readDev->vendor_id);
-    EXPECT_EQ(0U, readDev->device_id);
+    EXPECT_EQ(0U, urma_sysfs_dev_to_internal(readDev)->vendor_id);
+    EXPECT_EQ(0U, urma_sysfs_dev_to_internal(readDev)->device_id);
     EXPECT_EQ(UINT32_MAX, readDev->dev_attr.reserved_jetty_id_min);
     EXPECT_EQ(UINT32_MAX, readDev->dev_attr.reserved_jetty_id_max);
-    std::free(readDev);
+    std::free(urma_sysfs_dev_to_internal(readDev));
 
     ub_list_init(&driverList);
     ub_list_init(&devList);
@@ -544,7 +579,7 @@ TEST(UrmaCoreTest, DeviceDiscoverySkipsExistingAndUnmatchedDevices)
     urma_provider_ops_t mismatchProvider = {};
     urma_driver_t driver = {};
     urma_driver_t mismatchDriver = {};
-    urma_sysfs_dev_t *existing = nullptr;
+    urma_sysfs_dev_internal_t *existing = nullptr;
     struct ub_list driverList;
     struct ub_list devList;
     struct ub_list candidateList;
@@ -599,60 +634,68 @@ TEST(UrmaCoreTest, DeviceListAndDriverHelpersUseMemoryObjects)
     driver.ops = &provider;
     ub_list_insert_after(&driverList, &driver.node);
 
-    urma_sysfs_dev_t sysfsDev = {};
+    urma_sysfs_dev_internal_t sysfsInternal = {};
+    urma_sysfs_dev_t &sysfsDev = sysfsInternal.public_dev;
     std::snprintf(sysfsDev.dev_name, sizeof(sysfsDev.dev_name), "core_list_dev");
     std::snprintf(sysfsDev.driver_name, sizeof(sysfsDev.driver_name), "core_driver");
     EXPECT_TRUE(urma_match_driver(&sysfsDev, &driverList));
     EXPECT_EQ(&driver, sysfsDev.driver);
 
-    urma_sysfs_dev_t noMatchDev = {};
+    urma_sysfs_dev_internal_t noMatchInternal = {};
+    urma_sysfs_dev_t &noMatchDev = noMatchInternal.public_dev;
     std::snprintf(noMatchDev.driver_name, sizeof(noMatchDev.driver_name), "missing_driver");
     EXPECT_FALSE(urma_match_driver(&noMatchDev, &driverList));
 
     matchTable[0].vendor_id = 0x19e5;
     matchTable[0].device_id = 0x1001;
     provider.match_table = matchTable;
-    noMatchDev.vendor_id = 0x19e5;
-    noMatchDev.device_id = 0x1001;
+    noMatchInternal.vendor_id = 0x19e5;
+    noMatchInternal.device_id = 0x1001;
     EXPECT_TRUE(urma_match_driver(&noMatchDev, &driverList));
     provider.match_table = nullptr;
 
-    urma_sysfs_dev_t *listedSysfsDev = static_cast<urma_sysfs_dev_t *>(calloc(1, sizeof(*listedSysfsDev)));
+    auto *listedSysfsDev = static_cast<urma_sysfs_dev_internal_t *>(
+        calloc(1, sizeof(urma_sysfs_dev_internal_t)));
     ASSERT_NE(nullptr, listedSysfsDev);
     urma_device_t *listedDev = static_cast<urma_device_t *>(calloc(1, sizeof(*listedDev)));
     ASSERT_NE(nullptr, listedDev);
-    std::snprintf(listedSysfsDev->dev_name, sizeof(listedSysfsDev->dev_name), "core_list_dev");
-    listedSysfsDev->urma_device = listedDev;
+    std::snprintf(listedSysfsDev->public_dev.dev_name, sizeof(listedSysfsDev->public_dev.dev_name),
+        "core_list_dev");
+    listedSysfsDev->public_dev.urma_device = listedDev;
     ub_list_insert_after(&devList, &listedSysfsDev->node);
     EXPECT_EQ(listedDev, urma_find_dev_by_name(&devList, "core_list_dev"));
     EXPECT_EQ(nullptr, urma_find_dev_by_name(&devList, "absent"));
     urma_free_devices(&devList);
 
-    urma_sysfs_dev_t *candidate = static_cast<urma_sysfs_dev_t *>(calloc(1, sizeof(*candidate)));
+    auto *candidate = static_cast<urma_sysfs_dev_internal_t *>(
+        calloc(1, sizeof(urma_sysfs_dev_internal_t)));
     ASSERT_NE(nullptr, candidate);
     candidate->flag = URMA_SYSFS_DEV_FLAG_DRIVER_CREATED;
-    candidate->urma_device = static_cast<urma_device_t *>(calloc(1, sizeof(urma_device_t)));
-    ASSERT_NE(nullptr, candidate->urma_device);
-    std::snprintf(candidate->dev_name, sizeof(candidate->dev_name), "driver_created_dev");
+    candidate->public_dev.urma_device = static_cast<urma_device_t *>(calloc(1, sizeof(urma_device_t)));
+    ASSERT_NE(nullptr, candidate->public_dev.urma_device);
+    std::snprintf(candidate->public_dev.dev_name, sizeof(candidate->public_dev.dev_name),
+        "driver_created_dev");
     ub_list_insert_after(&candidateList, &candidate->node);
     EXPECT_EQ(1U, urma_merge_sysfs_devices(&devList, &candidateList, &devNameList));
-    EXPECT_EQ(candidate->urma_device, urma_find_dev_by_name(&devList, "driver_created_dev"));
+    EXPECT_EQ(candidate->public_dev.urma_device, urma_find_dev_by_name(&devList, "driver_created_dev"));
     urma_free_devices(&devList);
 
-    urma_sysfs_dev_t *unloaded = static_cast<urma_sysfs_dev_t *>(calloc(1, sizeof(*unloaded)));
+    auto *unloaded = static_cast<urma_sysfs_dev_internal_t *>(
+        calloc(1, sizeof(urma_sysfs_dev_internal_t)));
     ASSERT_NE(nullptr, unloaded);
-    unloaded->urma_device = static_cast<urma_device_t *>(calloc(1, sizeof(urma_device_t)));
-    ASSERT_NE(nullptr, unloaded->urma_device);
-    std::snprintf(unloaded->dev_name, sizeof(unloaded->dev_name), "unloaded_dev");
+    unloaded->public_dev.urma_device = static_cast<urma_device_t *>(calloc(1, sizeof(urma_device_t)));
+    ASSERT_NE(nullptr, unloaded->public_dev.urma_device);
+    std::snprintf(unloaded->public_dev.dev_name, sizeof(unloaded->public_dev.dev_name), "unloaded_dev");
     ub_list_insert_after(&devList, &unloaded->node);
     EXPECT_EQ(0U, urma_merge_sysfs_devices(&devList, &candidateList, &devNameList));
     EXPECT_EQ(nullptr, urma_find_dev_by_name(&devList, "unloaded_dev"));
 
-    urma_sysfs_dev_t *loaded = static_cast<urma_sysfs_dev_t *>(calloc(1, sizeof(*loaded)));
+    auto *loaded = static_cast<urma_sysfs_dev_internal_t *>(
+        calloc(1, sizeof(urma_sysfs_dev_internal_t)));
     ASSERT_NE(nullptr, loaded);
-    loaded->urma_device = static_cast<urma_device_t *>(calloc(1, sizeof(urma_device_t)));
-    ASSERT_NE(nullptr, loaded->urma_device);
-    std::snprintf(loaded->dev_name, sizeof(loaded->dev_name), "loaded_dev");
+    loaded->public_dev.urma_device = static_cast<urma_device_t *>(calloc(1, sizeof(urma_device_t)));
+    ASSERT_NE(nullptr, loaded->public_dev.urma_device);
+    std::snprintf(loaded->public_dev.dev_name, sizeof(loaded->public_dev.dev_name), "loaded_dev");
     ub_list_insert_after(&devList, &loaded->node);
     auto *loadedName = static_cast<urma_sysfs_dev_name_t *>(calloc(1, sizeof(urma_sysfs_dev_name_t)));
     ASSERT_NE(nullptr, loadedName);
