@@ -18,6 +18,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #include "urma_cmd_tlv.h"
@@ -423,9 +424,9 @@ static urma_device_t **get_urma_device_list(int *num_devices)
     }
 
     int tmp_num = 0;
-    urma_sysfs_dev_t *sysfs_dev;
+    urma_sysfs_dev_internal_t *sysfs_dev;
     UB_LIST_FOR_EACH (sysfs_dev, node, &g_dev_list) {
-        device_list[tmp_num] = sysfs_dev->urma_device;
+        device_list[tmp_num] = sysfs_dev->public_dev.urma_device;
         tmp_num++;
     }
     if (tmp_num == 0 || tmp_num != *num_devices) {
@@ -559,7 +560,8 @@ urma_status_t urma_get_cached_device_attr(const urma_device_t *dev, const urma_d
         return URMA_EINVAL;
     }
 
-    if ((dev->sysfs_dev->flag & URMA_SYSFS_DEV_FLAG_DEV_ATTR_VALID) == 0) {
+    if ((urma_sysfs_dev_to_internal_const(dev->sysfs_dev)->flag &
+        URMA_SYSFS_DEV_FLAG_DEV_ATTR_VALID) == 0) {
         URMA_LOG_ERR("Cached device attributes are not initialized, dev_name=%s.\n", dev->name);
         return URMA_FAIL;
     }
@@ -665,7 +667,8 @@ urma_context_t *urma_create_context(urma_device_t *dev, uint32_t eid_index)
     urma_eid_t eid;
     (void)memset(&eid, 0, sizeof(urma_eid_t));
     int dev_fd = -1;
-    if ((dev->sysfs_dev->flag & URMA_SYSFS_DEV_FLAG_DRIVER_CREATED) == 0) {
+    if ((urma_sysfs_dev_to_internal(dev->sysfs_dev)->flag &
+        URMA_SYSFS_DEV_FLAG_DRIVER_CREATED) == 0) {
         // The sysfs_dev was not created by driver. Then query its eid.
         if (urma_query_eid(dev, eid_index, &eid) != 0) {
             URMA_LOG_ERR("Failed to query eid.\n");
@@ -857,30 +860,82 @@ urma_status_t urma_get_uasid(uint32_t *uasid)
     return URMA_FAIL;
 }
 
+/* Copy registration data so the caller no longer owns the lifetime of the device. */
+static urma_sysfs_dev_internal_t *urma_copy_sysfs_dev(const urma_sysfs_dev_t *dev)
+{
+    urma_sysfs_dev_internal_t *internal = NULL;
+    urma_device_t *device = NULL;
+
+    internal = calloc(1, sizeof(urma_sysfs_dev_internal_t));
+    device = calloc(1, sizeof(urma_device_t));
+    if (internal == NULL || device == NULL) {
+        URMA_LOG_ERR("Register device failed. Failed to allocate device object.\n");
+        free(device);
+        free(internal);
+        return NULL;
+    }
+
+    internal->public_dev = *dev;
+    internal->public_dev.dev_name[URMA_MAX_NAME - 1] = '\0';
+    internal->public_dev.sysfs_path[URMA_MAX_SYSFS_PATH - 1] = '\0';
+    internal->public_dev.driver_name[URMA_MAX_NAME - 1] = '\0';
+    internal->public_dev.driver = NULL;
+
+    *device = *dev->urma_device;
+    device->name[URMA_MAX_NAME - 1] = '\0';
+    device->path[URMA_MAX_PATH - 1] = '\0';
+    device->sysfs_dev = &internal->public_dev;
+    internal->public_dev.urma_device = device;
+    internal->flag = URMA_SYSFS_DEV_FLAG_DRIVER_CREATED |
+        URMA_SYSFS_DEV_FLAG_DEV_ATTR_VALID;
+    return internal;
+}
+
 int urma_register_sysfs_dev(struct urma_sysfs_dev *dev)
 {
-    if (dev == NULL) {
+    urma_sysfs_dev_internal_t *internal = NULL;
+
+    if (dev == NULL || dev->urma_device == NULL) {
         URMA_LOG_DEBUG("Register device failed. Invalid input.\n");
         return -1;
     }
-    /* Match driver outside the lock (read-only traversal of g_driver_list) */
-    if (!urma_match_driver(dev, &g_driver_list)) {
-        URMA_LOG_ERR("Register device failed. Failed to match driver for device %s.\n", dev->dev_name);
+    if (dev->dev_name[0] == '\0' || dev->driver_name[0] == '\0') {
+        URMA_LOG_ERR("Register device failed. Device or driver name is empty.\n");
         return -1;
     }
-    dev->urma_device->ops = dev->driver->ops;
+
+    internal = urma_copy_sysfs_dev(dev);
+    if (internal == NULL) {
+        return -1;
+    }
+
+    /* Match driver outside the lock (read-only traversal of g_driver_list) */
+    if (!urma_match_driver(&internal->public_dev, &g_driver_list)) {
+        URMA_LOG_ERR("Register device failed. Failed to match driver for device %s.\n",
+            internal->public_dev.dev_name);
+        goto out_free;
+    }
+    internal->public_dev.urma_device->ops = internal->public_dev.driver->ops;
 
     /* Only hold the lock for dev_list lookup and insertion */
     (void)pthread_spin_lock(&g_dev_list_lock);
-    if (urma_find_dev_by_name(&g_dev_list, dev->dev_name) != NULL) {
+    if (urma_find_dev_by_name(&g_dev_list, internal->public_dev.dev_name) != NULL) {
         (void)pthread_spin_unlock(&g_dev_list_lock);
-        URMA_LOG_DEBUG("Register device failed. %s device already existed.\n", dev->dev_name);
-        return -1;
+        URMA_LOG_DEBUG("Register device failed. %s device already existed.\n",
+            internal->public_dev.dev_name);
+        goto out_free;
     }
-    ub_list_insert_after(&g_dev_list, &dev->node);
+    ub_list_insert_after(&g_dev_list, &internal->node);
     (void)pthread_spin_unlock(&g_dev_list_lock);
-    URMA_LOG_DEBUG("Successfully registered the %s device.\n", dev->dev_name);
+
+    dev->urma_device = internal->public_dev.urma_device;
+    URMA_LOG_DEBUG("Successfully registered the %s device.\n", internal->public_dev.dev_name);
     return 0;
+
+out_free:
+    free(internal->public_dev.urma_device);
+    free(internal);
+    return -1;
 }
 
 static __attribute__((constructor)) void liburma_init(void)
