@@ -406,6 +406,16 @@ static ge::graphStatus CheckAttrs(const gert::TilingContext &context, const char
     OPS_ERR_IF(*globalBsPtr <= 0,
         OPS_LOG_E(nodeName, "globalBS is invalid, should be positive, but got globalBS=%ld.", *globalBsPtr),
         return ge::GRAPH_FAILED);
+    // Window demand uses globalBs / ep as the per-rank capacity. Require that capacity to cover
+    // this rank's bs, and reject values that would truncate when stored as uint32.
+    const int64_t minGlobalBs = static_cast<int64_t>(epWorldSize) * xDim0;
+    OPS_ERR_IF(*globalBsPtr < minGlobalBs || ((*globalBsPtr) % static_cast<int64_t>(epWorldSize)) != 0 ||
+        static_cast<uint64_t>(*globalBsPtr) > UINT32_MAX,
+        OPS_LOG_E(nodeName,
+            "globalBS is invalid, only support maxBs * epWorldSize in (0, %u], "
+            "but got globalBS=%ld, bs=%ld, epWorldSize=%u.",
+            UINT32_MAX, *globalBsPtr, xDim0, epWorldSize),
+        return ge::GRAPH_FAILED);
 
     tilingData.moeDispatchNormalInfo.globalBs = static_cast<uint32_t>(*globalBsPtr);
 
