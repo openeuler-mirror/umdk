@@ -470,6 +470,7 @@ urma_context_t *bondp_create_context(urma_device_t *dev, uint32_t eid_index, int
         return NULL;
     }
     atomic_init(&bdp_ctx->coldhot_canceling, false);
+    atomic_init(&bdp_ctx->coldhot_enable, false);
 
     bdp_ctx->msn_enable = false;
     bdp_ctx->seg_cache_enable = false;

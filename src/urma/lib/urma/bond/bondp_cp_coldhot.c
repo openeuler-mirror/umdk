@@ -440,7 +440,10 @@ OUT:
 static void process_reconcile(bondp_coldhot_event_t *ev)
 {
     bondp_comp_t *comp = get_comp_ref(ev->bdp_ctx, ev->vjetty_id);
-    if (comp == NULL) {
+    /* The per-jetty HOT count only applies while cold/hot is enabled on the
+     * context. Drop stale reconcile events otherwise. */
+    if (comp == NULL || !bondp_coldhot_active(comp)) {
+        put_comp_ref(comp);
         return;
     }
 
