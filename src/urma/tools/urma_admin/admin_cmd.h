@@ -225,6 +225,7 @@ enum {
     UBCORE_ATTR_TPID,              /* u64: tpid to query (valid with QUERY_FLAG) */
     UBCORE_ATTR_NPU_ID,
     UBCORE_ATTR_LOG_LEVEL,
+    UBCORE_ATTR_RATELIMIT_BURST,
     UBCORE_ATTR_AFTER_LAST
 };
 
