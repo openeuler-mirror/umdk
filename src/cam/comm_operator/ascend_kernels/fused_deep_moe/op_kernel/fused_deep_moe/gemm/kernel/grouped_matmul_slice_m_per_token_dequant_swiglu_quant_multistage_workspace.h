@@ -1302,16 +1302,23 @@ public:
 
         AscendC::GlobalTensor<bool> xActiveMaskGMTensor;
         xActiveMaskGMTensor.SetGlobalBuffer((__gm__ bool *)gmXActiveMask);
-        uint32_t axisBsAlignSize = CEIL_UP(axisBS * sizeof(bool));
 
         AscendC::DataCopyExtParams maskParams = {1U, static_cast<uint32_t>(axisBS * sizeof(bool)), 0U, 0U, 0U};
         AscendC::DataCopyPadExtParams<bool> maskCopyPadParams{false, 0U, 0U, 0U};
         AscendC::DataCopyPad(maskInputTensor, xActiveMaskGMTensor, maskParams, maskCopyPadParams);
         AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
+        // Sum scans a 16-aligned half count. The tail past bs is not a cast of the mask,
+        // so clear it from the buffer base. A 16-aligned batch has no tail.
+        constexpr uint32_t halfPerBlock = UB_ALIGN / sizeof(half);
+        uint32_t inner = (axisBS + halfPerBlock - 1) / halfPerBlock * halfPerBlock;
+        if (inner > axisBS) {
+            AscendC::Duplicate<half>(maskTmpTensor, static_cast<half>(0), inner);
+            AscendC::PipeBarrier<PIPE_V>();
+        }
         AscendC::Cast(maskTmpTensor, maskInputInt8Tensor, AscendC::RoundMode::CAST_NONE, axisBS);
         AscendC::PipeBarrier<PIPE_V>();
-        AscendC::SumParams params{1, axisBsAlignSize, axisBS};
+        AscendC::SumParams params{1, inner, axisBS};
         AscendC::Sum(sumOutTensor, maskTmpTensor, sharedTmpBuffer, params);
         AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
