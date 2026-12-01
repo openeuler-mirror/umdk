@@ -122,8 +122,6 @@ urma_status_t bondp_init(urma_init_attr_t *conf)
     }
 
     bondp_env_init();
-
-    URMA_LOG_INFO("Bond provider initialized successfully.\n");
     return URMA_SUCCESS;
 }
 

@@ -201,23 +201,6 @@ static void read_all_env(bondp_env_t *env)
     }
 }
 
-static void print_all_env(const bondp_env_t *env)
-{
-    URMA_LOG_INFO("Health check config: enable_failover=%s, enable_failback=%s, enable_health_check=%s, "
-                  "enable_rnr_retry=%s, interval=%lums, batch_node_num=%u, "
-                  "rnr_retry_sleep=%lums, rnr_retry_max=%lu, "
-                  "rnr_retry_jitter_ratio=%u\n",
-                  env->enable_failover ? "true" : "false",
-                  env->enable_failback ? "true" : "false",
-                  env->enable_health_check ? "true" : "false",
-                  env->enable_rnr_retry ? "true" : "false",
-                  env->health_check_interval_ms,
-                  env->health_check_batch_node_num,
-                  env->rnr_retry_sleep_ms,
-                  env->rnr_retry_max,
-                  env->rnr_retry_jitter_ratio);
-}
-
 static void init_path(bondp_env_t *env)
 {
     bondp_path_t *path = env->path;
@@ -238,6 +221,5 @@ void bondp_env_init(void)
 {
     (void)memset(&g_bondp_env, 0, sizeof(g_bondp_env));
     read_all_env(&g_bondp_env);
-    print_all_env(&g_bondp_env);
     init_path(&g_bondp_env);
 }
