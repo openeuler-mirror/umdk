@@ -456,6 +456,9 @@ void print_cfg(const perftest_config_t *cfg)
     if (cfg->api_type != PERFTEST_READ && cfg->api_type != PERFTEST_ATOMIC) {
         LOG_QUIET(" Max inline size     : %u[B]\n", cfg->inline_size);
     }
+    if (cfg->api_type == PERFTEST_WRITE) {
+        LOG_QUIET(" Direct URMA         : %s\n", cfg->du ? "yes" : "no");
+    }
     LOG_QUIET(PERFTEST_RESULT_LINE);
 }
 
