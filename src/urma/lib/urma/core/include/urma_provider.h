@@ -21,7 +21,27 @@ extern "C" {
 
 #define URMA_SYSFS_DEV_FLAG_DRIVER_CREATED (0x1)
 #define URMA_SYSFS_DEV_FLAG_DEV_ATTR_VALID (0x2)
+#define URMA_MAX_SYSFS_PATH 256
 #define URMA_CFG_MASK 0
+
+struct urma_driver;
+
+/*
+ * Provider-visible device fields. When referenced by urma_device_t::sysfs_dev,
+ * this structure is a read-only prefix of the larger internal object. UDMA
+ * relies on the layout through dev_attr for backward compatibility.
+ * urma_register_sysfs_dev() accepts a standalone copy and copies it into
+ * liburma-managed storage.
+ */
+typedef struct urma_sysfs_dev {
+    char dev_name[URMA_MAX_NAME];
+    char sysfs_path[URMA_MAX_SYSFS_PATH];
+    char driver_name[URMA_MAX_NAME];
+    urma_transport_type_t transport_type;
+    struct urma_driver *driver;
+    urma_device_t *urma_device;
+    urma_device_attr_t dev_attr;
+} urma_sysfs_dev_t;
 
 typedef enum {
     TARGET_CFG,
@@ -394,8 +414,21 @@ int urma_cmd_get_net_addr_list(urma_context_t *ctx, uint32_t max_netaddr_cnt, ur
                                uint32_t *cnt);
 int urma_cmd_modify_tp(urma_context_t *ctx, uint32_t tpn, urma_tp_cfg_t *cfg, urma_tp_attr_t *attr,
     urma_tp_attr_mask_t mask);
-struct urma_sysfs_dev;
+/**
+ * Query and cache device attributes.
+ * @param[in] dev_fd: command fd of the same device.
+ * @param[in] sysfs_dev: must be dev->sysfs_dev; do not pass a copied or
+ * caller-allocated urma_sysfs_dev_t.
+ * Return: 0 on success, otherwise a URMA error code.
+ */
 int urma_cmd_query_device_attr(int dev_fd, struct urma_sysfs_dev *sysfs_dev);
+/**
+ * Register a driver-provided device.
+ * @param[in,out] dev: registration input. liburma copies it, and the caller may
+ * release the input after return. On success, dev->urma_device becomes the
+ * liburma-managed device pointer.
+ * Return: 0 on success, -1 on failure.
+ */
 int urma_register_sysfs_dev(struct urma_sysfs_dev *dev);
 
 int urma_cmd_import_jetty_async(urma_notifier_t *notifier, urma_target_jetty_t *tjetty, urma_tjetty_cfg_t *cfg,

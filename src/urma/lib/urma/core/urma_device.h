@@ -14,7 +14,6 @@
 #include <dirent.h>
 
 #include "ub_list.h"
-#include "urma_private.h"
 #include "urma_provider.h"
 
 #ifdef __cplusplus

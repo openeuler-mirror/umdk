@@ -39,6 +39,8 @@
                 - [2.2.2.1.4 urma_get_device_by_eid](#22214-urma_get_device_by_eid)
                 - [2.2.2.1.5 urma_query_device](#22215-urma_query_device)
                 - [2.2.2.1.6 urma_get_cached_device_attr](#22216-urma_get_cached_device_attr)
+                - [2.2.2.1.7 urma_cmd_query_device_attr](#22217-urma_cmd_query_device_attr)
+                - [2.2.2.1.8 urma_register_sysfs_dev](#22218-urma_register_sysfs_dev)
             - [2.2.2.2 eid](#2222-eid)
                 - [2.2.2.2.1 urma_get_eid_list](#22221-urma_get_eid_list)
                 - [2.2.2.2.2 urma_free_eid_list](#22222-urma_free_eid_list)
@@ -1189,8 +1191,8 @@ typedef struct urma_device {
     in different transport modes are different. */
     char path[URMA_MAX_PATH]; /* [Public] urma device's path in sysfs. */
     urma_transport_type_t type; /* [Public] urma device's transport type. */
-    struct urma_provider_ops_t *ops; /* [Private] urma device driver's ops. */
-    struct urma_sysfs_dev_t *sysfs_dev; /* [Private] internal device corresponding to the urma device */
+    struct urma_provider_ops *ops; /* [Private] urma device driver's ops. */
+    struct urma_sysfs_dev *sysfs_dev; /* [Private] internal device corresponding to the urma device */
 } urma_device_t;
 \`\`\`
 
@@ -1238,30 +1240,28 @@ typedef struct urma_match_entry {
 
 11. urma_sysfs_dev_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
 
 \`\`\`c
 typedef struct urma_sysfs_dev {
     char dev_name[URMA_MAX_NAME];
     char sysfs_path[URMA_MAX_SYSFS_PATH];
     char driver_name[URMA_MAX_NAME];
-    urma_transport_type_t transport_type; /* transport type */
-    urma_driver_t *driver;
+    urma_transport_type_t transport_type;
+    struct urma_driver *driver;
     urma_device_t *urma_device;
     urma_device_attr_t dev_attr;
-    uint16_t device_id;
-    uint16_t vendor_id;
-    struct ub_list node; /* Add to device list */
-    uint32_t flag; /* bitwise OR of URMA_SYSFS_DEV_FLAG_* defined in urma_provider.h */
-    struct timespec time_created;
 } urma_sysfs_dev_t;
 \`\`\`
+
+The fields through `dev_attr` form the provider-visible prefix. Fields after
+`dev_attr` are private to liburma.
 
 12. urma_driver_t
 
 \`\`\`c
 typedef struct urma_driver {
-    struct urma_provider_ops_t *ops;
+    struct urma_provider_ops *ops;
     struct ub_list node; /* Add to driver list */
 } urma_driver_t;
 \`\`\`
@@ -1697,6 +1697,74 @@ Get a read-only view of the cached device attributes without triggering a device
 6. Return Value
 
 Return: URMA_SUCCESS on success, URMA_EINVAL for invalid parameters, or URMA_FAIL if the cached attributes have not been initialized.
+
+##### 2.2.2.1.7 urma_cmd_query_device_attr
+
+1. Header File
+
+#include "urma_provider.h"
+
+2. Prototype
+
+int urma_cmd_query_device_attr(int dev_fd, struct urma_sysfs_dev *sysfs_dev);
+
+Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+
+3. Description
+
+Query device attributes and update the device attribute cache internal to liburma. This interface is reserved for providers and is not an application-facing device query interface.
+
+4. Constraints
+
+- `sysfs_dev` must be the liburma-managed pointer stored in `urma_device_t::sysfs_dev`; callers must pass only `dev->sysfs_dev`.
+- Callers must not allocate, copy, embed, stack-initialize, or otherwise construct an `urma_sysfs_dev_t` and pass it to this interface. `urma_sysfs_dev_t` is only the provider-visible prefix of a larger liburma internal object, and the implementation may access private fields beyond that prefix.
+- `dev_fd` must be a valid device command fd for the same `urma_device_t`.
+- `sysfs_dev` and its corresponding device object must remain valid for the duration of the call. Do not call this interface concurrently with device removal or `urma_uninit()`.
+- This interface may update the device attribute cache. Callers must not concurrently modify `sysfs_dev->dev_attr`.
+
+5. Parameters
+
+@param[in] [Required] dev_fd: valid device command fd for the same device.
+
+@param[in] [Required] sysfs_dev: the liburma-managed `urma_device_t::sysfs_dev`.
+
+6. Return Value
+
+Return: 0 on success, URMA_EINVAL for invalid parameters, or another URMA error code on failure.
+
+##### 2.2.2.1.8 urma_register_sysfs_dev
+
+1. Header File
+
+#include "urma_provider.h"
+
+2. Prototype
+
+int urma_register_sysfs_dev(struct urma_sysfs_dev *dev);
+
+Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+
+3. Description
+
+Register a driver-managed device with liburma. liburma copies the provider-visible registration information and `dev->urma_device`, then adds the copies to its device management list. This interface is reserved for providers and is not an application-facing device registration interface.
+
+4. Constraints
+
+- `dev` and `dev->urma_device` must not be NULL. `dev_name` and `driver_name` must not be empty, and the corresponding provider must already be registered.
+- liburma does not retain pointers to `dev` or the original `dev->urma_device`. If the caller owns the original `dev->urma_device`, it must save that pointer before the call and release it after the call returns. Stack objects may also go out of scope.
+- On success, `dev->urma_device` is replaced with a device pointer owned by liburma. The caller must not release the replacement pointer. A caller that needs to retain the device handle must save this pointer before releasing `dev`.
+- A successfully registered device object must not be released by the caller. liburma owns it until the device is removed or `urma_uninit()` completes.
+- On failure, liburma does not modify the input object, and the caller retains ownership of the input memory.
+- The interface copies `dev_attr` and marks the driver-registered device attribute cache as valid.
+- Do not call this interface concurrently with `urma_init()`, `urma_uninit()`, or other device registration operations.
+
+5. Parameters
+
+@param[in,out] [Required] dev: driver-provided device registration information. On success, `dev->urma_device` is updated to the liburma-managed device pointer.
+
+6. Return Value
+
+Return: 0 on success, -1 on invalid input, allocation failure, unmatched driver, or duplicate device.
 
 #### 2.2.2.2 eid
 

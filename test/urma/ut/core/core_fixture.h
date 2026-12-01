@@ -133,7 +133,7 @@ inline urma_status_t MockProviderUninit()
 
 struct CoreApiFixture {
     urma_device_t dev = {};
-    urma_sysfs_dev_t sysfsDev = {};
+    urma_sysfs_dev_internal_t sysfsDev = {};
     urma_ops_t ops = {};
     urma_provider_ops_t provider = {};
     urma_context_t ctx = {};
@@ -161,15 +161,15 @@ struct CoreApiFixture {
         provider.uninit = MockProviderUninit;
         (void)urma_register_provider_ops(&provider);
         dev.ops = &provider;
-        sysfsDev.dev_attr.dev_cap.max_jfc_depth = 16;
-        sysfsDev.dev_attr.dev_cap.max_jfs_depth = 16;
-        sysfsDev.dev_attr.dev_cap.max_jfr_depth = 16;
-        sysfsDev.dev_attr.dev_cap.max_jfs_inline_len = 64;
-        sysfsDev.dev_attr.dev_cap.max_jfs_sge = 4;
-        sysfsDev.dev_attr.dev_cap.max_jfs_rsge = 4;
-        sysfsDev.dev_attr.dev_cap.max_jfr_sge = 4;
-        sysfsDev.dev_attr.dev_cap.max_jetty_in_jetty_grp = 4;
-        dev.sysfs_dev = &sysfsDev;
+        sysfsDev.public_dev.dev_attr.dev_cap.max_jfc_depth = 16;
+        sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_depth = 16;
+        sysfsDev.public_dev.dev_attr.dev_cap.max_jfr_depth = 16;
+        sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_inline_len = 64;
+        sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_sge = 4;
+        sysfsDev.public_dev.dev_attr.dev_cap.max_jfs_rsge = 4;
+        sysfsDev.public_dev.dev_attr.dev_cap.max_jfr_sge = 4;
+        sysfsDev.public_dev.dev_attr.dev_cap.max_jetty_in_jetty_grp = 4;
+        dev.sysfs_dev = &sysfsDev.public_dev;
         ctx.dev = &dev;
         ctx.ops = &ops;
         ctx.ref.atomic_cnt.store(1);
@@ -443,12 +443,12 @@ inline void PopulateReadableSysfsDevice(TempSysfsTree *sysfs, const char *devNam
 
 inline void CleanupSysfsDeviceList(struct ub_list *devList)
 {
-    urma_sysfs_dev_t *sysfsDev = nullptr;
-    urma_sysfs_dev_t *next = nullptr;
+    urma_sysfs_dev_internal_t *sysfsDev = nullptr;
+    urma_sysfs_dev_internal_t *next = nullptr;
 
     UB_LIST_FOR_EACH_SAFE (sysfsDev, next, node, devList) {
         ub_list_remove(&sysfsDev->node);
-        std::free(sysfsDev->urma_device);
+        std::free(sysfsDev->public_dev.urma_device);
         std::free(sysfsDev);
     }
 }
@@ -464,9 +464,10 @@ inline void CleanupSysfsDevNameList(struct ub_list *devNameList)
     }
 }
 
-inline urma_sysfs_dev_t *AllocMemorySysfsDevice(const char *devName, uint32_t flags)
+inline urma_sysfs_dev_internal_t *AllocMemorySysfsDevice(const char *devName, uint32_t flags)
 {
-    auto *sysfsDev = static_cast<urma_sysfs_dev_t *>(std::calloc(1, sizeof(urma_sysfs_dev_t)));
+    auto *sysfsDev = static_cast<urma_sysfs_dev_internal_t *>(
+        std::calloc(1, sizeof(urma_sysfs_dev_internal_t)));
     auto *dev = static_cast<urma_device_t *>(std::calloc(1, sizeof(urma_device_t)));
     if (sysfsDev == nullptr || dev == nullptr) {
         std::free(dev);
@@ -474,11 +475,11 @@ inline urma_sysfs_dev_t *AllocMemorySysfsDevice(const char *devName, uint32_t fl
         return nullptr;
     }
 
-    std::snprintf(sysfsDev->dev_name, sizeof(sysfsDev->dev_name), "%s", devName);
+    std::snprintf(sysfsDev->public_dev.dev_name, sizeof(sysfsDev->public_dev.dev_name), "%s", devName);
     std::snprintf(dev->name, sizeof(dev->name), "%s", devName);
     sysfsDev->flag = flags;
-    sysfsDev->urma_device = dev;
-    dev->sysfs_dev = sysfsDev;
+    sysfsDev->public_dev.urma_device = dev;
+    dev->sysfs_dev = &sysfsDev->public_dev;
     return sysfsDev;
 }
 
