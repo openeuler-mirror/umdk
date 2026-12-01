@@ -650,6 +650,7 @@ stage_payload()
 
     copy_private_file "${WORKSPACE_DIR}/lib/urma/config/urma.conf" "${rootfs}/etc/rsyslog.d/urma.conf"
     copy_private_file "${WORKSPACE_DIR}/lib/urma/config/urma" "${rootfs}/etc/logrotate.d/urma"
+    copy_exec "${WORKSPACE_DIR}/lib/urma/config/urma-logrotate" "${rootfs}/etc/cron.hourly/urma-logrotate"
     copy_private_file "${WORKSPACE_DIR}/lib/uvs/config/tpsa.conf" "${rootfs}/etc/rsyslog.d/tpsa.conf"
     copy_file "${WORKSPACE_DIR}/lib/uvs/config/tpsa" "${rootfs}/etc/logrotate.d/tpsa"
     copy_private_file "${WORKSPACE_DIR}/tools/urma_admin/config/urma_admin.conf" "${rootfs}/etc/rsyslog.d/urma_admin.conf"

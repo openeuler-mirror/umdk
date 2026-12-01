@@ -7,3 +7,6 @@ install(FILES "${CMAKE_SOURCE_DIR}/urma/lib/urma/config/urma.conf"
 install(FILES "${CMAKE_SOURCE_DIR}/urma/lib/urma/config/urma"
     DESTINATION /etc/logrotate.d/
     PERMISSIONS OWNER_WRITE OWNER_READ)
+install(PROGRAMS "${CMAKE_SOURCE_DIR}/urma/lib/urma/config/urma-logrotate"
+    DESTINATION /etc/cron.hourly/
+    PERMISSIONS OWNER_WRITE OWNER_READ OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
