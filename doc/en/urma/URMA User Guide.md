@@ -42,7 +42,6 @@
         - [5.2.2 Jetty Management](#522-jetty-management)
         - [5.2.3 Segment Management](#523-segment-management)
         - [5.2.4 Asynchronous Events](#524-asynchronous-events)
-            - [5.2.4.1 flush jetty](#5241-flush-jetty)
         - [5.2.5 Device Attributes](#525-device-attributes)
         - [5.2.6 Token Secure Transport](#526-token-secure-transport)
     - [5.3 Data Plane](#53-data-plane)
@@ -97,6 +96,7 @@ The Unified Memory Development Kit (UMDK) is a distributed communication softwar
 4.  **USOCK (Unified Socket)**: UnifiedBus communication ecosystem builder, compatible with standard Socket programming interfaces, enabling TCP applications to improve network communication performance with zero code modifications.
 
 ---
+
 # 2 URMA Introduction
 
 URMA (Unified Remote Memory Access) is the core foundational communication library of UMDK. Its design philosophy is to achieve efficient and flexible distributed memory operations through unified memory access semantics. URMA provides upper-layer applications with a unified programming interface that supports multiple methods of accessing remote memory — including one-sided operations, two-sided messaging, and atomic operations — while abstracting away the differences in underlying hardware drivers.
@@ -152,6 +152,7 @@ UB over Ethernet (UBoE) refers to the packet format in which UB transaction laye
 ![](figures/urma-intro-03.png)
 
 ---
+
 # 3 Compilation and Installation
 
 ## 3.1 RPM Package Compilation
@@ -162,15 +163,15 @@ UB over Ethernet (UBoE) refers to the packet format in which UB transaction laye
 
 2. Package the source code:
 
-```bash
-tar -czf /root/rpmbuild/SOURCES/umdk-26.06.0.tar.gz --exclude=.git `ls -A`
-```
+   ```bash
+   tar -czf /root/rpmbuild/SOURCES/umdk-26.06.0.tar.gz --exclude=.git `ls -A`
+   ```
 
 3. Compile the RPM package:
 
-```bash
-rpmbuild -ba umdk.spec --with urma
-```
+   ```bash
+   rpmbuild -ba umdk.spec --with urma
+   ```
 
 **Method 2: Build and Install Using make install**
 
@@ -178,17 +179,17 @@ rpmbuild -ba umdk.spec --with urma
 
 2. Create and enter the build directory:
 
-```bash
-mkdir build
-cd build
-```
+   ```bash
+   mkdir build
+   cd build
+   ```
 
 3. Configure, compile, and install:
 
-```bash
-cmake .. -D BUILD_ALL=disable -D BUILD_URMA=enable
-make install -j
-```
+   ```bash
+   cmake .. -D BUILD_ALL=disable -D BUILD_URMA=enable
+   make install -j
+   ```
 
 ## 3.2 URMA RPM Installation
 
@@ -199,6 +200,7 @@ rpm -ivh /root/rpmbuild/RPMS/aarch64/umdk-urma-*.rpm
 ```
 
 ---
+
 # 4 Quick Start
 
 This chapter introduces the basic flow of URMA communication. To help readers build an overall understanding before diving into details, this chapter uses a client-server model to illustrate the four core phases of URMA communication: resource preparation, connection establishment, data transfer, and resource release.
@@ -229,9 +231,10 @@ Using a simple client-server model as an example, the application flow is as fol
 
 ![](figures/urma-quickstart-01.png)
 
-See the URMA user-mode programming examples for sample programs.
+See the [URMA user-mode programming examples](https://atomgit.com/openeuler/umdk/blob/master/src/urma/examples/README.md) for sample programs.
 
 ---
+
 # 5 URMA Architecture
 
 The URMA architecture consists of three main parts: the Management Plane, Control Plane, and Data Plane.
@@ -250,15 +253,15 @@ UMMU is the UB Memory Management Unit.
 
 The Management Plane refers to the plane that manages the mapping and management between the transaction layer and the transport layer.
 
-The URMA protocol stack supports both distributed control and centralized control, depending on the underlying hardware. The differences are illustrated below.
+The URMA protocol stack supports both distributed control and centralized control, depending on the underlying hardware.
+
+The following figure shows the distributed control.
 
 ![](figures/urma-arch-mgmt-02.png)
 
-Distributed Control
+The following figure shows the centralized control.
 
 ![](figures/urma-arch-mgmt-03.png)
-
-Centralized Control
 
 ### 5.1.1 Distributed Control
 
@@ -302,27 +305,27 @@ Additionally, the Management Plane also provides a connection rejection protocol
 
 - **Connection Rejection Protocol**
 
-The figure below shows the connection rejection behavior for this scenario. The protocol interaction flow is as follows:
+  The figure below shows the connection rejection behavior for this scenario. The protocol interaction flow is as follows:
 
-(1) The initiator node initiates connection setup. The connection management module on this node sends a connection request to the target node's connection management module, as shown by CONN_REQ in the figure below.
+  (1) The initiator node initiates connection setup. The connection management module on this node sends a connection request to the target node's connection management module, as shown by CONN_REQ in the figure below.
 
-(2) The target node's connection management module receives the connection request and checks it locally, including necessary transaction layer and transport layer configuration permission checks. In the scenario described in this flow, the target node's check fails, and its connection management module replies with a connection rejection message, as shown by CONN_REJ in the figure below.
+  (2) The target node's connection management module receives the connection request and checks it locally, including necessary transaction layer and transport layer configuration permission checks. In the scenario described in this flow, the target node's check fails, and its connection management module replies with a connection rejection message, as shown by CONN_REJ in the figure below.
 
-(3) After receiving the connection rejection message, the initiator node's connection management module executes an error rollback flow, including selective destruction of local transport layer resources (not destroyed in transport layer reuse scenarios) and destruction of transaction layer resources, and returns a connection setup failure result. The flow ends.
+  (3) After receiving the connection rejection message, the initiator node's connection management module executes an error rollback flow, including selective destruction of local transport layer resources (not destroyed in transport layer reuse scenarios) and destruction of transaction layer resources, and returns a connection setup failure result. The flow ends.
 
-![](figures/urma-arch-mgmt-dist-04.png)
+  ![](figures/urma-arch-mgmt-dist-04.png)
 
 - **Disconnection Notification Protocol**
 
-This flow describes the behavior of each node in a disconnection scenario. A characteristic of this flow is that the peer node sends only a single disconnection notification. The protocol interaction flow is as follows:
+  This flow describes the behavior of each node in a disconnection scenario. A characteristic of this flow is that the peer node sends only a single disconnection notification. The protocol interaction flow is as follows:
 
-(1) The initiator node's user process initiates disconnection, or the protocol framework automatically initiates disconnection in scenarios such as process exit. If both ends are in a shared peer transport layer scenario, after the user triggers disconnection, this node's connection management module sends a disconnection notification to the target's connection management module, as shown by DCONN_NOTIFY in the figure below. After the disconnection message is sent, this node automatically transitions to the connection setup state as the target node (refer to the connection state machine management in the next section), waiting for the target node's disconnection notification.
+  (1) The initiator node's user process initiates disconnection, or the protocol framework automatically initiates disconnection in scenarios such as process exit. If both ends are in a shared peer transport layer scenario, after the user triggers disconnection, this node's connection management module sends a disconnection notification to the target's connection management module, as shown by DCONN_NOTIFY in the figure below. After the disconnection message is sent, this node automatically transitions to the connection setup state as the target node (refer to the connection state machine management in the next section), waiting for the target node's disconnection notification.
 
-(2) After receiving the disconnection notification, the target node's connection management module notifies the protocol framework and protocol driver to enter the disconnection flow. This node automatically transitions to the initiator connection setup state. When this node initiates a disconnection operation, it transitions from the initiator connection setup state to the REST state and destroys local transport layer resources. At the same time, the target node's connection management module sends a disconnection notification to the initiator node's connection management module, as shown by DCONN_NOTIFY in the figure below.
+  (2) After receiving the disconnection notification, the target node's connection management module notifies the protocol framework and protocol driver to enter the disconnection flow. This node automatically transitions to the initiator connection setup state. When this node initiates a disconnection operation, it transitions from the initiator connection setup state to the REST state and destroys local transport layer resources. At the same time, the target node's connection management module sends a disconnection notification to the initiator node's connection management module, as shown by DCONN_NOTIFY in the figure below.
 
-(3) After receiving the disconnection notification, the initiator node's connection management module notifies the protocol framework and protocol driver to enter the disconnection flow. This node, having transitioned to the target connection setup state in step (1), then transitions to the disconnection complete state, destroys local transport layer resources, and the disconnection flow ends.
+  (3) After receiving the disconnection notification, the initiator node's connection management module notifies the protocol framework and protocol driver to enter the disconnection flow. This node, having transitioned to the target connection setup state in step (1), then transitions to the disconnection complete state, destroys local transport layer resources, and the disconnection flow ends.
 
-![](figures/urma-arch-mgmt-dist-05.png)
+  ![](figures/urma-arch-mgmt-dist-05.png)
 
 #### 5.1.1.3 Frontend-Backend Separated Connection Setup
 
@@ -352,9 +355,7 @@ The backend management module adopts flexible deployment methods — such as cro
 
 #### 5.1.1.4 Connection State Machine Management
 
-The figure below is an example of connection state machine management. The connection state machine management flow is as follows:
-
-The state machine transitions for connection setup, disconnection, shared peer transport layer, and connection rejection flows are described with reference to Figure 14:
+The figure below is an example of connection state machine management, which is about connection setup, disconnection, shared peer transport layer, and connection rejection flows.
 
 (1) The initiator user triggers connection setup. Local transport layer resources are created. The initiator is in the reset state, sends a connection request to the target (1401), and transitions to the REQ sent state.
 
@@ -376,7 +377,7 @@ The state machine transitions for connection setup, disconnection, shared peer t
 
 (10) For any node in the reused state: if the user triggers disconnection first and this node sends a disconnection notification (1420), this node transitions to the NOTIFY sent on reuse transient state and automatically transitions (1423) to the Target established state. If this node receives a disconnection notification (1424), it transitions to the NOTIFY received transient state, destroys transport layer resources, and automatically transitions (1407) to the reset state.
 
-(10) For any node in the reused state: if a disconnection notification is received first (1421), this node transitions to the NOTIFY received on reuse transient state and automatically transitions (1422) to the Initiator established state. If the user on this node triggers disconnection and sends a disconnection notification (1424), this node transitions to the NOTIFY sent transient state and initiates a transition (1425) to the reset state. The disconnection flow ends here.
+(11) For any node in the reused state: if a disconnection notification is received first (1421), this node transitions to the NOTIFY received on reuse transient state and automatically transitions (1422) to the Initiator established state. If the user on this node triggers disconnection and sends a disconnection notification (1424), this node transitions to the NOTIFY sent transient state and initiates a transition (1425) to the reset state. The disconnection flow ends here.
 
 State descriptions:
 
@@ -416,7 +417,7 @@ State descriptions:
 
 ### 5.1.2 Centralized Control
 
-Centralized control refers to a deployment where the Management Plane is separated from the transaction layer and transport layer protocol software: the Management Plane is deployed on a control node, while the protocol software is deployed on endpoint nodes. This form is called out-of-band deployment. Within the centralized control paradigm, there is also a deployment mode different from the out-of-band form — namely, similar to distributed control, where both the Management Plane and the protocol software are deployed on endpoint nodes without an additional control node. This form is called in-band deployment. Current hardware form factors such as KunPeng CPU and NPU support centralized control.
+Centralized control refers to a deployment where the Management Plane is separated from the transaction layer and transport layer protocol software: the Management Plane is deployed on a control node, while the protocol software is deployed on endpoint nodes. This form is called out-of-band deployment. Within the centralized control paradigm, there is also a deployment mode different from the out-of-band form — namely, similar to distributed control, where both the Management Plane and the protocol software are deployed on endpoint nodes without an additional control node. This form is called in-band deployment. Current hardware form factors such as Kunpeng CPU and NPU support centralized control.
 
 #### 5.1.2.1 Endpoint-Management Plane Connection Setup
 
@@ -520,23 +521,21 @@ Users should focus on the URMA API usage flow based on transport-layer-unaware c
 
 ### 5.2.1 Context Management
 
-1.  Overview
+#### Overview
 
 URMA supports different hardware platforms. During initialization, the corresponding provider must be configured, and the device to be used must be specified, thereby creating a context.
 
-2.  Application Scenario
+#### Application Scenario
 
 URMA context management must be executed at the initial stage of application runtime. Subsequent Jetty, Segment management, and data plane operations all depend on this operation.
 
-3.  Instructions for Use
+#### Instructions for Use
 
-    1.  Call the *urma_init* function to configure the platform and set the uasid. If the uasid is not specified, the system will randomly assign one. Specifying a uasid may cause the function to fail.
+1.  Call the *urma_init* function to configure the platform and set the uasid. If the uasid is not specified, the system will randomly assign one. Specifying a uasid may cause the function to fail.
 
-    2.  Call the *urma_query_device* function to query the device's attributes and obtain information such as the eid. If the application has already obtained the device's eid, this step can be skipped.
+2.  Call the *urma_query_device* function to query the device's attributes and obtain information such as the eid. If the application has already obtained the device's eid, this step can be skipped.
 
-    3.  Call the *urma_create_context* function to create a device context. The sum of resources created by one process (including hardware doorbell registers, Jetty, Segment, etc.) is isolated from other processes.
-
-\-\-\--End
+3.  Call the *urma_create_context* function to create a device context. The sum of resources created by one process (including hardware doorbell registers, Jetty, Segment, etc.) is isolated from other processes.
 
 ![](figures/urma-arch-ctrl-ctx-01.png)
 
@@ -577,51 +576,45 @@ typedef struct urma_context {
 
 ### 5.2.2 Jetty Management
 
-1.  Overview
+#### Overview
 
 URMA execution resource management is performed through Jetty. Jetty is a URMA software operation object; with the help of Jetty, UBEP and software implement message interaction. Jetty is primarily used for message-semantic receive and send operations, as well as command submission for memory semantics. Jetty is exclusive to a process. According to their purpose, Jetty can be subdivided into Jetty, Jetty For Send (JFS), Jetty For Receive (JFR), and Jetty For Complete (JFC).
 
-1.  **Jetty**: Jetty is a full-featured communication object in URMA. It supports both sending (sending data to other Jetties) and receiving (receiving data from other Jetties). A Jetty object contains a Send Queue (SQ, Send Queue Buffer) for submitting Work Queue Entries (WQE), and it is also associated with a JFC (Jetty for Complete) to manage the completion status of data transfers. Jetty can be used independently, or in the unidirectional model, as a combination of JFS and JFR.
+1.  **Jetty**: Jetty is a full-featured communication object in URMA. It supports both sending (sending data to other Jetties) and receiving (receiving data from other Jetties). A Jetty object contains a Send Queue (SQ) for submitting Work Queue Elements (WQE), and it is also associated with a JFC (Jetty for completion) to manage the completion status of data transfers. Jetty can be used independently, or in the unidirectional model, as a combination of JFS and JFR.
 
 2.  **JFS (Jetty for Sending)**: JFS is a variant of Jetty dedicated to send operations. In the unidirectional model, on the Initiator side, JFS is used to submit DMA tasks or send messages. JFS contains only an SQ, does not support receive operations, and only performs Send operations or one-sided UDMA operations. JFS is typically used in conjunction with JFR to conserve receive buffer resources.
 
-3.  **JFR (Jetty for Receiving)**: JFR is another variant of Jetty, dedicated to receive operations. In the unidirectional model, on the Target side, JFR is used to prepare resources for receiving messages; it contains a Receive Queue (RQ, Receive Queue Buffer). JFR only performs Recv operations and does not support sending. JFR typically works together with JFS to provide the receive endpoint for unidirectional communication.
+3.  **JFR (Jetty for Receiving)**: JFR is another variant of Jetty, dedicated to receive operations. In the unidirectional model, on the Target side, JFR is used to prepare resources for receiving messages; it contains a Receive Queue (RQ). JFR only performs Recv operations and does not support sending. JFR typically works together with JFS to provide the receive endpoint for unidirectional communication.
 
-4.  **JFC (Jetty for Complete)**: JFC is an auxiliary entity of Jetty. It does not directly participate in data transfer but manages the completion status of Jetty, JFS, and JFR. Each Jetty, JFS, or JFR requires a JFC to record the completion status of data transfers. JFC contains a Completion Queue (CQ, Complete Queue Buffer) for polling completion events (CQE, Complete Queue Entry).
+4.  **JFC (Jetty for Complete)**: JFC is an auxiliary entity of Jetty. It does not directly participate in data transfer but manages the completion status of Jetty, JFS, and JFR. Each Jetty, JFS, or JFR requires a JFC to record the completion status of data transfers. JFC contains a Completion Queue (CQ) for polling completion events (CQE, Completion Queue Element).
 
-    1.  Application Scenario
+#### Application Scenario
 
 Before performing specific read, write, send, receive, etc. operations, the relevant Jetty resources must be created. All subsequent read, write, send, receive, etc. operations depend on the created Jetty resources.
 
-2.  Precautions
+#### Precautions
 
 When creating a JFC, specify the associated JFCE in order to wait for completion events and obtain completion records in interrupt mode. JFCE: the channel for receiving completion events. In kernel mode, JFCE is implemented as a file; in user mode, it is implemented as an opened JFCE file handle.
 
-3.  Instructions for Use
+#### Instructions for Use
 
-1.  The programming framework for implementing message semantics using Jetty is shown in the figure below, where JFC is in polling mode without a bound JFCE:
+1. The programming framework for implementing message semantics using Jetty is shown in the figure below, where JFC is in polling mode without a bound JFCE:
 
-1.  Message Semantics Usage Example
+    ![](figures/urma-arch-ctrl-jetty-01.png)
 
-![](figures/urma-arch-ctrl-jetty-01.png)
+    ![](figures/urma-arch-ctrl-jetty-02.png)
 
-![](figures/urma-arch-ctrl-jetty-02.png)
+2. The programming framework for interrupt mode using JFCE is shown below:
 
-2.  The programming framework for interrupt mode using JFCE is shown below:
-
-2.  JFC Interrupt Mode Programming Example
-
-![](figures/urma-arch-ctrl-jetty-03.png)
+    ![](figures/urma-arch-ctrl-jetty-03.png)
 
 ### 5.2.3 Segment Management
 
-1.  Overview
+#### Overview
 
 Segment is the abstract data structure through which URMA manages and accesses memory accessed by memory transaction instructions. A Segment is a contiguous block of UBA address space, with physical memory allocated to correspond to the segment. In the URMA one-sided memory access programming model, Segment is the fundamental memory management object. The Target side creates and registers a Segment, and the Initiator side applies to use the remote Segment, constructing a Target Segment (containing TokenId, ubva, etc.), after which it can proceed to access remote memory.
 
-**UBVA Address Model**
-
-2.  Application Scenario
+#### Application Scenario
 
 URMA-semantic memory management.
 
@@ -641,7 +634,7 @@ URMA-semantic memory management.
 
 - When using a bond device for import_segment, the eid in the seg must not be empty; otherwise, it cannot be sent to the peer. There is no such restriction when using a bare udma device, and udma does not check the content of seg for emptiness.
 
-  1.  Precautions
+#### Precautions
 
 (1) When a local user reads from or writes to remote memory, both the local buffer and the remote memory must be registered with the device by calling urma_register_seg in advance. If not in use, urma_unregister_seg must be called to deregister.
 
@@ -649,15 +642,15 @@ URMA-semantic memory management.
 
 (3) When registering a segment, if the remote write or remote atomic permission is declared, the application must also declare the local write permission; otherwise, the registration fails.
 
-2.  Instructions for Use
+#### Instructions for Use
 
 (1) Using local memory: allocate a VA, call urma_register_seg to register the segment.
 
 (2) Freeing local memory: call urma_unregister_seg to deregister the segment.
 
-(3) Using remote memory: urma_import_segment to obtain targ_segment and mva.
+(3) Using remote memory: call urma_import_seg to obtain target_segment and mva.
 
-(4) Freeing remote memory: unimport_segment to deregister the segment.
+(4) Freeing remote memory: call urma_unimport_seg to deregister the segment.
 
 ```c
 typedef struct urma_seg {
@@ -680,8 +673,6 @@ The object returned by register and import is urma_target_seg_t.
 
 The programming framework for implementing memory semantics based on Segment is shown below:
 
-1.  Memory Semantics Programming Example
-
 ![](figures/urma-arch-ctrl-seg-01.png)
 
 ![](figures/urma-arch-ctrl-seg-02.png)
@@ -696,13 +687,11 @@ The programming framework for implementing memory semantics based on Segment is 
 
 ### 5.2.4 Asynchronous Events
 
-1.  Overview
+#### Overview
 
 The hardware reports asynchronous events in the following situations: the application sends a WR that the hardware cannot process; access exceeds the permissions of local or remote memory; driver-side cq, sq, or rq queue overflow; driver unload; driver ELR reset; abnormal port status; etc.
 
 The application obtains the type of the exception that occurred and the specific exception object: the exception context, port, JFS, JFC, JFR, etc. Asynchronous event handling is implemented through two interfaces: urma_get_async_event and urma_ack_async_event. These two interfaces are primarily used to handle asynchronous event notifications from kernel mode in user mode.
-
-![](figures/urma_info.png)
 
 ```c
 /* softub currently only report URMA_EVENT_JFC_ERR and URMA_EVENT_JETTY_ERR; other events are not handled in softub;*/
@@ -718,19 +707,18 @@ URMA_EVENT_PORT_DOWN, /* The port status is currently down */
 URMA_EVENT_DEV_FATAL,
 URMA_EVENT_EID_CHANGE, /* eid change, HNM and other management roles will be modified */
 URMA_EVENT_ELR_ERR, /* ELR Reset,Entity level error */
+URMA_EVENT_ELR_DONE /* Entity flush done */
 ```
 
-URMA_EVENT_ELR_DONE /* Entity flush done */
-
-2.  Application Scenario
+#### Application Scenario
 
 URMA exception scenarios.
 
-3.  Precautions
+#### Precautions
 
 Before an application deletes an object (e.g., JFS, JFR, JFC, Jetty), if it has obtained an exception event generated by that object, it must call the acknowledge exception interface (urma_ack_async_event) before it can delete the object.
 
-4.  Instructions for Use
+#### Instructions for Use
 
 (1) The user calls the urma_get_async_event interface to obtain the exception event.
 
@@ -740,59 +728,59 @@ Before an application deletes an object (e.g., JFS, JFR, JFC, Jetty), if it has 
 
 1.  **urma_get_async_event:**
 
-*  Function: This interface is used to obtain events from the URMA asynchronous event queue. When the kernel detects an exception or state change related to URMA resources (such as Jetty, JFC, JFS, etc.), it records these events into the asynchronous event queue. The user-mode driver polls this queue by calling urma_get_async_event to obtain the latest exception events.
+    *  Function: This interface is used to obtain events from the URMA asynchronous event queue. When the kernel detects an exception or state change related to URMA resources (such as Jetty, JFC, JFS, etc.), it records these events into the asynchronous event queue. The user-mode driver polls this queue by calling urma_get_async_event to obtain the latest exception events.
 
-*  Parameters: Typically requires a context pointer of type urma_context_t, which was created during urma_create_context and is used to communicate with the kernel.
+    *  Parameters: Typically requires a context pointer of type urma_context_t, which was created during urma_create_context and is used to communicate with the kernel.
 
-*  Return Value: `urma_get_async_event` returns `urma_status_t`. A return value of 0 indicates success and a valid `event`; a provider may return `URMA_EAGAIN` when no application-visible event is currently available, including for a bond context after consuming an internal physical `URMA_EVENT_EID_CHANGE` event or when its event queue is empty. On `URMA_EAGAIN`, `event` is invalid and the caller must not acknowledge it; wait for the asynchronous event fd to become readable and retry. Other values indicate failure, and `event` must not be read or acknowledged on failure.
+    *  Return Value: `urma_get_async_event` returns `urma_status_t`. A return value of 0 indicates success and a valid `event`; a provider may return `URMA_EAGAIN` when no application-visible event is currently available, including for a bond context after consuming an internal physical `URMA_EVENT_EID_CHANGE` event or when its event queue is empty. On `URMA_EAGAIN`, `event` is invalid and the caller must not acknowledge it; wait for the asynchronous event fd to become readable and retry. Other values indicate failure, and `event` must not be read or acknowledged on failure.
 
 2.  **urma_ack_async_event:**
 
-*  Function: urma_ack_async_event is used to acknowledge to the kernel that an exception event has been processed. After the user-mode driver obtains an event through urma_get_async_event and processes the relevant logic, it typically needs to call urma_ack_async_event to tell the kernel that this event has been processed and can be cleaned up or further handled.
+    *  Function: urma_ack_async_event is used to acknowledge to the kernel that an exception event has been processed. After the user-mode driver obtains an event through urma_get_async_event and processes the relevant logic, it typically needs to call urma_ack_async_event to tell the kernel that this event has been processed and can be cleaned up or further handled.
 
-*  Parameters: Typically requires the urma_async_event_t structure previously obtained from urma_get_async_event, so the kernel knows which event has been acknowledged.
+    *  Parameters: Typically requires the urma_async_event_t structure previously obtained from urma_get_async_event, so the kernel knows which event has been acknowledged.
 
-#### 5.2.4.1 flush jetty
+#### flush jetty
 
 URMA supports flushing WRs in Jetty queues. The specific usage is divided into the following four scenarios:
 
 1.  TP error causes the jetty to transition to the suspended state, with outstanding WRs.
 
-![](figures/urma-arch-ctrl-event-02.png)(1) When there is an ordering requirement, the application needs to flush in order to retry WRs based on order.
+    ![](figures/urma-arch-ctrl-event-02.png)
 
-(2) In JFS unordered mode, the application can go directly from suspend done to ready and continue sending.
+    (1) When there is an ordering requirement, the application needs to flush in order to retry WRs based on order.
 
-(3) For SO-type WQEs, due to waiting, although the WQE has been taken to the TP but not yet processed, an ERR is reported at this time.
+    (2) In JFS unordered mode, the application can go directly from suspend done to ready and continue sending.
+
+    (3) For SO-type WQEs, due to waiting, although the WQE has been taken to the TP but not yet processed, an ERR is reported at this time.
 
 2.  TP error causes the jetty to transition to the suspended state; the hardware has no outstanding WRs, and the hardware constructs suspend done.
 
-![](figures/urma-arch-ctrl-event-03.png)
+    ![](figures/urma-arch-ctrl-event-03.png)
 
-Scenarios where the hardware constructs suspend done:
-
-(1) The application completes modifying the jetty to the suspend state.
+    Scenarios where the hardware constructs suspend done, the application completes modifying the jetty to the suspend state.
 
 3.  The hardware transitions the jetty to the error state, with outstanding WRs.
 
-![](figures/urma-arch-ctrl-event-04.png)
+    ![](figures/urma-arch-ctrl-event-04.png)
 
-All outstanding TX and RX RQEs of the jetty must be completed and CQEs reported before flush err done can be reported, for the following reasons:
+    All outstanding TX and RX RQEs of the jetty must be completed and CQEs reported before flush err done can be reported, for the following reasons:
 
-(1) If a packet is designated to the jetty and the hardware has already fetched an RQE from the JFR, it is considered an outstanding RQE.
+    (1) If a packet is designated to the jetty and the hardware has already fetched an RQE from the JFR, it is considered an outstanding RQE.
 
-(2) If the application does not wait for outstanding RQEs to complete, the software cannot safely release the RQE memory, as the hardware may still be accessing this memory.
+    (2) If the application does not wait for outstanding RQEs to complete, the software cannot safely release the RQE memory, as the hardware may still be accessing this memory.
 
-(3) If the hardware reports flush done without waiting for outstanding RQEs to complete, there are two additional consequences: (a) the software may delete the jetty, in which case the hardware cannot report the RX CQE when the RQE completes; (b) the software may also create a new jetty with exactly the same jetty ID, in which case the hardware will report an incorrect RX CQE, leading to a serious error.
+    (3) If the hardware reports flush done without waiting for outstanding RQEs to complete, there are two additional consequences: (a) the software may delete the jetty, in which case the hardware cannot report the RX CQE when the RQE completes; (b) the software may also create a new jetty with exactly the same jetty ID, in which case the hardware will report an incorrect RX CQE, leading to a serious error.
 
 4.  The hardware or application transitions the jetty to the error state; the hardware constructs flush_err_done; the hardware has no outstanding WRs.
 
-![](figures/urma-arch-ctrl-event-05.png)
+    ![](figures/urma-arch-ctrl-event-05.png)
 
-Scenarios where the hardware constructs flush_err_done:
+    Scenarios where the hardware constructs flush_err_done:
 
-(1) The application completes modifying the jetty to err.
+    (1) The application completes modifying the jetty to err.
 
-(2) The hardware actively places the jetty into error state, but there are no outstanding WRs.
+    (2) The hardware actively places the jetty into error state, but there are no outstanding WRs.
 
 ### 5.2.5 Device Attributes
 
@@ -801,12 +789,6 @@ UB device attributes can be roughly divided into three categories: read-only and
 ![](figures/urma-arch-ctrl-dev-01.png)
 
 Details of device attributes are as follows:
-
-![](figures/urma_info.png)
-
-The device attributes of the UB transport layer depend on the UB driver implementation.
-
-1.  URMA Device Attributes
 
 | Attribute | Readable | Writable | Variable | Remarks | UB | IB | IP |
 |---|---|---|---|---|---|---|---|
@@ -831,13 +813,13 @@ The device attributes of the UB transport layer depend on the UB driver implemen
 | active_speed | √ | x | √ | Active speed of the port, enumeration values: SP_10M, SP_100M, SP_1G, SP_10G, SP_25G, SP_40G, SP_100G, etc. | √ | √ | x |
 | active_mtu | √ | x | √ | Active MTU value of the NIC device port, enumeration values: MTU_256, MTU_512, MTU_1024, etc. | √ | √ | √ |
 
-URMA device attributes can be queried and configured using the urma_admin tool. See the tool demonstration chapter for specific usage.
+Notes: The device attributes of the UB transport layer depend on the UB driver implementation.
 
-### 5.2.6 Token Secure Transport
+URMA device attributes can be queried and configured using the urma_admin tool. See the [Tool Manual chapter](#64-tool-manual) for specific usage.
 
 ## 5.3 Data Plane
 
-**Transport Modes — RM, RC, UM**
+### Transport Modes — RM, RC, UM
 
 **URMA_TM_RC: Reliable Connection**
 
@@ -863,7 +845,7 @@ URMA device attributes can be queried and configured using the urma_admin tool. 
 
 - Without a connection, ordering cannot be enforced, and the underlying layer does not guarantee reliability.
 
-**Introduction to Reliability and Ordering**
+### Introduction to Reliability and Ordering
 
 **URMA_TM_RC: Reliable Connection**
 
@@ -895,6 +877,8 @@ URMA device attributes can be queried and configured using the urma_admin tool. 
 
   - Multiple QP connections are created from the same jetty/JFS to the target process; ordered execution of WRs cannot be guaranteed.
 
+### Others
+
 The different transport modes are illustrated below:
 
 ![](figures/urma-arch-data-01.png)
@@ -909,7 +893,7 @@ URMA over IP supports sending messages up to 1G in size — i.e., the sum of the
 
 ### 5.3.1 One-sided Operations
 
-1.  Overview
+#### Overview
 
 UMDK one-sided operations provide read and write semantics, similar to IB's read/write interfaces. They require knowledge of the local address and the peer address. During one-sided operations, only the local process is operating; no awareness from the peer application is needed.
 
@@ -923,11 +907,11 @@ In one-sided write operations, the fence flag in urma_jfs_wr_flag must be set to
 
 ![](figures/urma-arch-data-one-sided-01.png)
 
-2.  Application Scenario
+#### Application Scenario
 
 UMDK one-sided operations do not require the peer CPU's involvement. Unlike two-sided send/recv operations, which are generally used for transmitting control information, one-sided read/write operations are suitable for large-scale data transfers.
 
-3.  Precautions
+#### Precautions
 
 (1) The user's local send and receive buffers must be registered with the device by calling urma_register_seg in advance.
 
@@ -941,7 +925,7 @@ UMDK one-sided operations do not require the peer CPU's involvement. Unlike two-
 
 URMA's one-sided semantic packets follow the general RDMA implementation in the industry and present security risks similar to RDMA, limited to use within trusted data center networks.
 
-4.  Instructions for Use
+#### Instructions for Use
 
 The process for UMDK one-sided read/write is:
 
@@ -955,11 +939,11 @@ The process for UMDK one-sided read/write is:
 
 - **urma_write**: This function allows the application to write data to remote memory, also without requiring a response from the remote process. Note: URMA's one-sided write operation does not support notifying the remote side, but does support carrying IMM (Immediate) data — a small block of data that can be appended to a message for conveying additional information.
 
-- ![](figures/urma-arch-data-one-sided-03.png)
+![](figures/urma-arch-data-one-sided-03.png)
 
 ### 5.3.2 Two-sided Operations
 
-1.  Overview
+#### Overview
 
 Message semantics provide two-sided Messaging services, similar to UDP/TCP socket interfaces or IB's send/receive interfaces. UMDK's message semantics are asynchronous and non-blocking. The message receiver must explicitly receive messages, and after receiving, read the message before proceeding with other processing.
 
@@ -971,11 +955,11 @@ UMDK two-sided operations support both contiguous and non-contiguous memory for 
 
 UMDK supports sending immediate data to the receiver (see the urma_post_jfs_wr interface). The sent immediate data will appear in the receiver's completion record.
 
-2.  Application Scenario
+#### Application Scenario
 
 Message semantics are widely applicable — for example, implementing MPI send/recv message passing, RPC semantics, implementing UCX AM message semantics, etc.
 
-3.  Precautions
+#### Precautions
 
 (1) The user's local send and receive buffers must be registered with the device by calling urma_register_seg in advance.
 
@@ -983,7 +967,7 @@ Message semantics are widely applicable — for example, implementing MPI send/r
 
 (3) The maximum send message size varies between different transport layers and can be obtained by querying the device attributes.
 
-4.  Instructions for Use
+#### Instructions for Use
 
 The message receive process is:
 
@@ -1011,17 +995,17 @@ The message send process is:
 
 ### 5.3.3 Completion Records
 
-1.  Overview
+#### Overview
 
 The one-sided, two-sided, and atomic operations described above are all non-blocking. A successful return only indicates that the command has been added to the send or receive queue; it does not mean that it has fully completed. UMDK supports learning whether a one-sided, two-sided, or atomic operation has completed through polling or interrupt mode. The completion record is used to describe the operation completion information. Once the operation completes, the hardware writes the completion record to the JFC Completion Queue. When the user polls the JFC, UMDK reads the completion records from the Completion Queue and returns them to the user.
 
 Completion records for one-sided, two-sided, atomic, etc. operations will by default be written to the JFC associated with the JFS or JFR. UB devices support specifying the JFC ID to which the completion record should be written in the JFS command (i.e., WQE).
 
-2.  Application Scenario
+#### Application Scenario
 
 The polling mode is used in low-latency scenarios. The user continuously queries completion records to obtain the execution status of operations for the next step. Continuous polling increases CPU utilization. The interrupt mode is used in scenarios where communication is less frequent. The user thread waits for completion events in a sleep state, incurring low CPU overhead. When a completion event occurs, UMDK wakes the waiting thread.
 
-3.  Precautions
+#### Precautions
 
 (1) When the user calls urma_recv, a completion record is always generated upon receive completion. When the user calls urma_read/write/cas/fao/send, the default operation generates a completion record. If the JFC is in the event-enabled (armed) state, it will also by default generate a completion event.
 
@@ -1033,7 +1017,7 @@ The polling mode is used in low-latency scenarios. The user continuously queries
 
 (5) When urma_modify_jetty/jfs transitions to the ERROR/SUSPEND state, a completion record is generated. The user must ensure themselves that the JFC to which the completion record is to be written will not overflow.
 
-4.  Instructions for Use
+#### Instructions for Use
 
 The flow for waiting for completion events in interrupt mode is as follows:
 
@@ -1071,7 +1055,7 @@ The user calls urma_poll_jfc to query completion records in polling mode. Pollin
 
 ![](figures/urma-arch-data-comp-01.png)
 
-5.  Triggering Scenarios
+#### Triggering Scenarios
 
 The following scenarios trigger the JFC to generate a completion record:
 
@@ -1084,11 +1068,12 @@ The following scenarios trigger the JFC to generate a completion record:
 4. Jetty/JFS successfully transitions to the ERROR state.
 
 ---
+
 # 6 Key Features
 
 ## 6.1 Feature Tree
 
-#### Management Interface
+### Management Interface
 
 | Feature L1 | Feature L2 | Feature L3 | Feature L4 | Feature L5 | Feature Description | KP950 | ST910D |
 |---|---|---|---|---|---|---|---|
@@ -1207,7 +1192,7 @@ The following scenarios trigger the JFC to generate a completion record:
 
 > Note: The `modify_jfc`, `modify_jfs`, `modify_jfr`, `modify_jetty`, and `modify_tp` entries indicate single-call capability only; they do not indicate support for concurrent modification of the same object. The caller must serialize modification operations on the same object. In the current UDMA path, concurrent modification of the same JFC, JFS, JFR, or Jetty may return `URMA_FAIL`; `urma_modify_tp` has no dedicated concurrency error code.
 
-#### Data Plane Interface
+### Data Plane Interface
 
 | Feature L1 | Feature L2 | Feature L3 | Feature L4 | Feature L5 | Feature Description | KP950 | ST910D |
 |---|---|---|---|---|---|---|---|
@@ -1253,7 +1238,7 @@ The following scenarios trigger the JFC to generate a completion record:
 | Data Plane Interface | Completion Operations | wait_jfc | — | — | Wait for events from multiple JFCs | √ | √ |
 | Data Plane Interface | Completion Operations | ack_jfc | — | — | Acknowledge events processed | √ | √ |
 
-#### DFX Interface
+### DFX Interface
 
 | Feature L1 | Feature L2 | Feature L3 | Feature L4 | Feature L5 | Feature Description | KP950 | ST910D |
 |---|---|---|---|---|---|---|---|
@@ -1341,8 +1326,8 @@ The following scenarios trigger the JFC to generate a completion record:
 | DFX Interface | urma_perftest | Run param config | priority | — | Jetty scheduling priority | √ | √ |
 | DFX Interface | urma_perftest | Run param config | trans_mode | — | Transport mode: RC/RM/UM | √ | √ |
 | DFX Interface | urma_perftest | Run param config | port | — | Port number | √ | √ |
-| DFX Interface | urma_perftest | Run param config | cq_num | — | CR generation per N WRs | √ | √ |
-| DFX Interface | urma_perftest | Run param config | jfs_post_list | — | Receiver WR list chain count | √ | √ |
+| DFX Interface | urma_perftest | Run param config | cq_mod | — | CR generation per N WRs | √ | √ |
+| DFX Interface | urma_perftest | Run param config | jfr_post_list | — | Receiver WR list chain count | √ | √ |
 | DFX Interface | urma_perftest | Run param config | jfr_depth | — | JFR depth | √ | √ |
 | DFX Interface | urma_perftest | Run param config | size | — | Transfer byte size | √ | √ |
 | DFX Interface | urma_perftest | Run param config | server | — | Server IP address | √ | √ |
@@ -1374,7 +1359,7 @@ The following scenarios trigger the JFC to generate a completion record:
 | DFX Interface | urma_perftest | Run param config | jetty_id | — | Specify jetty id | √ | √ |
 | DFX Interface | urma_perftest | Run param config | wait_jfc_timeout | — | Interrupt mode wait timeout | √ | √ |
 
-#### Runtime Environment
+### Runtime Environment
 
 | Feature L1 | Feature L2 | Feature L3 | Feature L4 | Feature L5 | Feature Description | KP950 | ST910D |
 |---|---|---|---|---|---|---|---|
@@ -1442,11 +1427,13 @@ Execute `urma_admin show topo` on node2:
 
 The above output indicates the following between node2 and node4:
 
-IODIE0:
+IODie0:
+
 - (node4, port4) ↔ (node2, port4) connected
 - :::40:10:00:dfdf:8c5 and :::40:10:00:dfdf:845 connected
 
-IODIE1:
+IODie1:
+
 - (node4, port4) and (node2, port4) connected
 - :::40:10:00:dfdf:8c5 and :::40:10:00:dfdf:845 connected
 
@@ -1456,37 +1443,37 @@ In Active-Backup and Balance modes, the receiver must pre-post RQEs according to
 
 - **Bootstrapping Connection Setup Scenario**
 
-Bootstrapping connection setup refers to the connection method that uses a URMA well-known jetty as the channel for exchanging connection setup information. The overall flow is shown below:
+  Bootstrapping connection setup refers to the connection method that uses a URMA well-known jetty as the channel for exchanging connection setup information. The overall flow is shown below:
 
-![](figures/urma-feat-aggr-flow-01.png)
+  ![](figures/urma-feat-aggr-flow-01.png)
 
-The bootstrapping connection setup scenario requires the use of a well-known jetty. The well-known jetty must be configured with trans_mode = URMA_TM_RM and the multi-path option enabled. In scenarios where data send/receive ordering is required, it is recommended to set place_order = URMA_STRONG_ORDER in jfs_wr.
+  The bootstrapping connection setup scenario requires the use of a well-known jetty. The well-known jetty must be configured with trans_mode = URMA_TM_RM and the multi-path option enabled. In scenarios where data send/receive ordering is required, it is recommended to set place_order = URMA_STRONG_ORDER in jfs_wr.
 
 - **General Data Transfer Scenario**
 
-For general data transfer scenarios, it is recommended to use non-well-known jetties with single-path RC mode.
+  For general data transfer scenarios, it is recommended to use non-well-known jetties with single-path RC mode.
 
-Note that in this transfer scenario, both sides must complete the bind_jetty operation before two-sided communication can occur.
+  Note that in this transfer scenario, both sides must complete the bind_jetty operation before two-sided communication can occur.
 
-The overall code is the same as above. The figure below shows the urma_bind_jetty flow:
+  The overall code is the same as above. The figure below shows the urma_bind_jetty flow:
 
-![](figures/urma-feat-aggr-flow-02.png)
+  ![](figures/urma-feat-aggr-flow-02.png)
 
-UB adopts an architecture where the transaction layer and transport layer are separated. The protocol defines transport layer types: RTP (Reliable Transport Protocol), CTP (Compact Transport Protocol), and UTP (Unreliable Transport Protocol).
+  UB adopts an architecture where the transaction layer and transport layer are separated. The protocol defines transport layer types: RTP (Reliable Transport Protocol), CTP (Compact Transport Protocol), and UTP (Unreliable Transport Protocol).
 
-Single-path is RC mode based on RTP; multi-path is RM mode based on CTP.
+  Single-path is RC mode based on RTP; multi-path is RM mode based on CTP.
 
-In single-path RM mode, the interface only knows the peer jetty information but does not know which jetty the local side is bound to. The user uses RQE for dual-end operations, and RQE cannot determine which JFR to receive data from.
+  In single-path RM mode, the interface only knows the peer jetty information but does not know which jetty the local side is bound to. The user uses RQE for dual-end operations, and RQE cannot determine which JFR to receive data from.
 
-The bind operation in RC mode can bind both ends' jetties.
+  The bind operation in RC mode can bind both ends' jetties.
 
-The bonding device is TP-unaware.
+  The bonding device is TP-unaware.
 
 ### 6.2.3 Aggregation Device Feature List and Constraints
 
-- **Usage Constraints**
+#### Usage Constraints
 
-1. In the KunPeng 950 scenario, there is only one aggregation device, and its name is always bonding_dev_0.
+1. In the Kunpeng 950 scenario, there is only one aggregation device, and its name is always bonding_dev_0.
 
 2. Single-path mode jetties and multi-path mode jetties cannot communicate with each other. Communication is only possible when both ends' jetties have the same single-path/multi-path option parameters.
 
@@ -1500,9 +1487,7 @@ The bonding device is TP-unaware.
 
 7. Aggregation devices do not support deleting a Segment while traffic is active. Wait for traffic to stop, or delete the associated Jetty, before unregistering the Segment with `urma_unregister_seg`.
 
-- **Aggregation Device Feature List**
-
-  1.  Aggregation Device Feature List
+#### Aggregation Device Feature List
 
 | Device Name | EID Count | Mode | RTP/CTP | Transport Mode | Loopback | Max Send Pkt Size | Reliability | Reachable EID |
 |---|---|---|---|---|---|---|---|---|
@@ -1512,11 +1497,10 @@ The bonding device is TP-unaware.
 | bonding_dev_0 | 1 | jetty single-path | RTP | RC (ROL order) | Yes | 64kB | Same as single dev RC | Any node's agg EID |
 | bonding_dev_0 | 1 | jfs/jfr multi-path | CTP | RM (ROI order) | No | 4kB | TA ACK | Any node's agg EID |
 | bonding_dev_0 | 1 | jfs/jfr multi-path | CTP | RM (ROI order) | No | 4kB | No retransmit | Any node's agg EID |
-- **Aggregation Device URMA Feature API Summary**
+
+#### Aggregation Device URMA Feature API Summary
 
 The aggregation device already supports most URMA APIs. The following lists the unsupported URMA APIs and their impact:
-
-1.  Unsupported URMA APIs on Aggregation Device
 
 | Unsupported URMA API | Function and Impact |
 |---|---|
@@ -1529,6 +1513,7 @@ The aggregation device already supports most URMA APIs. The following lists the 
 | urma_create_jetty_grp/urma_delete_jetty_grp | Create/delete jetty group; functional interface |
 | urma_get_tpn | Current control plane does not support this capability |
 | urma_modify_tp | Current control plane does not support this capability |
+
 ## 6.3 Virtualization
 
 A UB physical device may contain one or more sets of device resources (UE, UB Entity) and may also have one or more physical ports. When the Host accesses device resources, access requests can enter from any port and reach the corresponding device resources, meaning that these ports are shared by multiple sets of device resources. When the system allocates multiple sets of device resources to different users, a certain degree of isolation is required between these resources.
@@ -1551,21 +1536,21 @@ URMA provides a set of commands to configure devices and EIDs.
 
 Enable or disable device sharing:
 
-urma_admin system set dev_sharing {on|off}
+`urma_admin system set dev_sharing {on|off}`
 
 Set the namespace of a physical device:
 
-urma_admin dev set <dev_name\> ns <netns\>
+`urma_admin dev set <dev_name> ns <netns>`
 
 Expose or unexpose a device in a namespace:
 
-urma_admin dev expose <dev_name\> <netns\>
+`urma_admin dev expose <dev_name> <netns>`
 
-urma_admin dev unexpose <dev_name\> <netns\>
+`urma_admin dev unexpose <dev_name> <netns>`
 
 Set the namespace of an EID:
 
-urma_admin eid set <dev_name\> <eid_idx\> ns <netns\>
+`urma_admin eid set <dev_name> <eid_idx> ns <netns>`
 
 ### 6.3.2 Virtual Machines
 
@@ -1583,7 +1568,7 @@ Command-line parameters are divided into required and optional categories. Requi
 
 A performance tool for URMA latency and bandwidth testing. It covers four semantic categories — send/receive, read, write, and atomic operations — with each category supporting both latency and bandwidth tests. Separate urma_perftest processes are started on the server side and client side to conduct tests and output results.
 
-1.  Command Format
+#### Command Format
 
 ```
 Usage: urma_perftest command [command options]
@@ -1599,7 +1584,7 @@ send_bw Test for send bandwidth.
 atomic_bw Test for atomic bandwidth.
 ```
 
-2.  Function Description
+#### Function Description
 
 ```
 Send/recv latency test (server): urma_perftest send_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
@@ -1620,7 +1605,7 @@ Atomic bandwidth test (server): urma_perftest atomic_bw -d <DEV_NAME\> -s [SIZE]
 Atomic bandwidth test (client): urma_perftest atomic_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\> -A cas
 ```
 
-3.  Parameter Description
+#### Parameter Description
 
 urma_perftest parameters:
 
@@ -1861,47 +1846,51 @@ urma_perftest parameter values are generally not validated; users should configu
 - When allocating huge pages, anonymous pages are used. If the environment does not support anonymous pages of corresponding size, the --hugepage_size option will cause the memory allocation to fail.
 - send_imm tests are not supported on some chips such as DPU smart NICs.
 
-1.  Example
+#### Example
 
-    1.  Use hiroce gids or show_gids to query dev_name and server_ip. Example: dev_name: mlx5_0, server_ip: X.X.X.X
+1.  Use hiroce gids or show_gids to query dev_name and server_ip. Example: dev_name: mlx5_0, server_ip: X.X.X.X
 
-![](figures/urma-tool-perftest-02.png)
+    ![](figures/urma-tool-perftest-02.png)
 
-1.  Execute urma_perftest -h to view the command line.
+2.  Execute urma_perftest -h to view the command line.
 
-![](figures/urma-tool-perftest-03.png)
+    ![](figures/urma-tool-perftest-03.png)
 
-2.  On server X.X.X.X, execute:
+3.  On server X.X.X.X, execute:
 
-urma_perftest write_lat -d hrn0_0 -n 100000 -a -I 128
+    ```bash
+    urma_perftest write_lat -d hrn0_0 -n 100000 -a -I 128
+    ```
 
-3.  On client Y.Y.Y.Y, execute:
+4.  On client Y.Y.Y.Y, execute:
 
-urma_perftest write_lat -d hrn0_0 -S 10.151.151.77 -n 100000 -a -I 128
+    ```bash
+    urma_perftest write_lat -d hrn0_0 -S 10.151.151.77 -n 100000 -a -I 128
+    ```
 
-4.  Check results
+5.  Check results
 
-![](figures/urma-tool-perftest-04.png)
+    ![](figures/urma-tool-perftest-04.png)
 
-![](figures/urma-tool-perftest-05.png)
+    ![](figures/urma-tool-perftest-05.png)
 
-5.  Configure rate limiting
+6.  Configure rate limiting
 
-```c
-urma_perftest write_bw -d hrn0_0 -a \--rate_limit 0.1 \--rate_units G \--burst_size 1
-```
+    ```bash
+    urma_perftest write_bw -d hrn0_0 -a --rate_limit 0.1 --rate_units G --burst_size 1
+    ```
 
-urma_perftest write_bw -d hrn0_0 -a -S 10.151.151.77 \--rate_limit 0.1 \--rate_units G \--burst_size 1
+    ```bash
+    urma_perftest write_bw -d hrn0_0 -a -S 10.151.151.77 --rate_limit 0.1 --rate_units G --burst_size 1
+    ```
 
-![](figures/urma-tool-perftest-06.png)
-
-\-\-\--End
+    ![](figures/urma-tool-perftest-06.png)
 
 ### 6.4.2 urma_admin
 
 The URMA framework presents the attributes of resources at different granularities through sysfs, including various attributes of jetty resources, port status, etc. The urma_admin tool can query device attributes and status via the command line, and can configure some attributes — such as updating the EID, switching the EID update mode, querying device attributes, etc.
 
-1.  Command Format
+#### Command Format
 
 ```
 Usage: urma_admin <command> [options]
@@ -1920,7 +1909,7 @@ Options:
   -V, --version  Show version and exit
 ```
 
-2.  Function Description
+#### Function Description
 
 ```
 urma_admin show [--dev <dev>] [--brief|--all] [--whole]          Show URMA devices information
@@ -1957,7 +1946,7 @@ urma_admin perf stop                                             Stop DFX collec
 urma_admin perf show                                             Show DFX statistics results
 ```
 
-3.  Parameter Description
+#### Parameter Description
 
 | Command Element | Description | Required | Valid Range | Default |
 |---|---|---|---|---|
@@ -2008,7 +1997,7 @@ urma_admin show -w parameter notes:
     - ACC = 256
     - Example: congestion_ctrl_alg = 0x13 means [NONE(1) | DCQCN(2) | LDCP_AND_CAQM(16)]
 
-Example:
+#### Example
 
 ```
 # urma_admin add_eid --dev ubep_beta --idx 1
@@ -2062,9 +2051,9 @@ User-mode log headers use the following formats:
 
 3.  The user group and permissions of log files can also be configured by modifying the /etc/rsyslog.d/*.conf file. See the example below.
 
-![](figures/urma-dfx-01.png)
+    ![](figures/urma-dfx-01.png)
 
-1.  Log Redirection
+#### Log Redirection
 
 URMA supports user-mode log redirection, allowing logs to be uniformly directed to an application-specified framework for printing by registering a callback function.
 
@@ -2075,6 +2064,7 @@ urma_status_t **urma_unregister_log_func**(void);
 ```
 
 ---
+
 # 7 Ecosystem Compatibility
 
 ## 7.1 RoUB
@@ -2085,7 +2075,7 @@ The Verbs interface is currently the core of RDMA programming and is widely used
 
 RDMA over UB dynamically creates corresponding IB devices based on the existing UB devices in the system. Therefore, the operational capabilities on these IB devices are limited by the actual functionality and specifications of the underlying UB devices.
 
-1.  Context View
+### Context View
 
 ![](figures/urma-eco-roub-01.png)
 
@@ -2094,7 +2084,7 @@ RDMA over UB dynamically creates corresponding IB devices based on the existing 
 - **RoUB kernel driver** registers an ib_device with the Linux RDMA subsystem and maps resource requests to **UBcore**.
 - **UBcore** serves as the unified entry point for underlying hardware discovery and resource allocation.
 
-1.  Overall Architecture
+### Overall Architecture
 
 ![](figures/urma-eco-roub-02.png)
 
@@ -2112,7 +2102,7 @@ RDMA over UB dynamically creates corresponding IB devices based on the existing 
 3. Creates an IB device bound to the UB device, supporting user-mode creation of the corresponding Verbs device context.
 4. Enables UB hardware through ubcore API calls to support RDMA event mechanisms with UB hardware.
 
-2.  Specifications and Constraints
+### Specifications and Constraints
 
 1.  When performing IBV_WR_SEND operations, the total data length of all Scatter-Gather Entries (SGEs) in a single work request must not exceed 64 KB.
 
@@ -2138,9 +2128,7 @@ RDMA over UB dynamically creates corresponding IB devices based on the existing 
 
 The Socket interface is currently the core of network programming and is widely used in high-performance networking. To maintain compatibility with the standard TCP/IP protocol stack and avoid directly modifying upper-layer applications, we have introduced an intermediate adaptation layer: **IPoURMA** (IP over URMA). IPoURMA implements transparent mapping from URMA capabilities to standard Socket interfaces, allowing existing Socket-based applications to use URMA capabilities without any code changes.
 
-1.  Context View
-
-    1.  IPoURMA Context View
+### Context View
 
 ![](figures/urma-eco-ipourma-01.png)
 
@@ -2148,7 +2136,7 @@ The Socket interface is currently the core of network programming and is widely 
 - **IPoURMA adaptation layer** registers a net_device with the Linux kernel, passes IP datagrams obtained from the protocol stack down to the hardware through Ubcore, and passes IP datagrams uploaded from the hardware up to the protocol stack.
 - **Ubcore** provides a unified entry point for hardware discovery and resource allocation.
 
-1.  Overall Architecture
+### Overall Architecture
 
 ![](figures/urma-eco-ipourma-02.png)
 
@@ -2158,7 +2146,7 @@ The Socket interface is currently the core of network programming and is widely 
 2.  Southbound: interfaces with ubcore.ko through API calls.
 3.  Creates a net_device bound to the UB device context, enabling users to use UB device capabilities through standard Socket interfaces.
 
-    1.  Specifications and Constraints
+### Specifications and Constraints
 
 1.  After the module is loaded, IP addresses are automatically configured for the corresponding ipourma devices based on the EIDs on the UB devices, with the default IP matching the EID. Manual IP configuration by users is not supported, nor is configuring IPs by modifying the EID online.
 
@@ -2178,11 +2166,11 @@ The Socket interface is currently the core of network programming and is widely 
 
 UB Memory based Socket (UMS) is a kernel protocol stack developed based on the open-source SMC-R protocol. It is upward-compatible with TCP sockets and calls the URMA API downward. Upper-layer applications using TCP sockets can enjoy the benefits of UB without any modifications. UMS is more lightweight than the TCP protocol stack, is based on UB transport underneath, offers high bandwidth and low latency (though still requiring one user-to-kernel data copy), is scalable (peer-to-peer RC connections similar to SRM), provides efficient and reliable direct remote ring buffer access, and supports automatic protocol negotiation and safe fallback to TCP.
 
-1.  UMS Overall Architecture
+### UMS Overall Architecture
 
 ![](figures/urma-eco-ums-01.png)
 
-2.  Management Plane
+### Management Plane
 
 Connection setup between two UMS nodes is used to confirm the UMS communication capability between the two nodes. If one end does not support UMS, a fallback mechanism is triggered to fall back to a TCP connection. If both ends support UMS communication, a UB connection is established.
 
@@ -2192,27 +2180,27 @@ Connection setup between two UMS nodes is used to confirm the UMS communication 
 
 1. TCP handshake
 
-- The SYN/ACK sent by the client carries a special TCP option (Kind = 254, Magic Number = 0xe2d4) to indicate that it supports UMS.
-- By inspecting the SYN/ACK sent by the peer, the communicating node learns the peer's UMS capability and decides whether to continue using UMS communication or fall back to TCP (using clcsocket).
+    - The SYN/ACK sent by the client carries a special TCP option (Kind = 254, Magic Number = 0xe2d4) to indicate that it supports UMS.
+    - By inspecting the SYN/ACK sent by the peer, the communicating node learns the peer's UMS capability and decides whether to continue using UMS communication or fall back to TCP (using clcsocket).
 
-![](figures/urma-eco-ums-03.png)
+    ![](figures/urma-eco-ums-03.png)
 
 2. CLC
 
-- Proposal: Links are managed by the server, and the client is not aware of them beforehand. The client first sends a CLC proposal to inform the server of necessary information, such as the client's Peer ID, MAC, EID, and IP subnet.
-- Accept: After receiving the CLC proposal, the server looks up whether the corresponding link exists. If it does not exist, the server creates the Jetty resources required for the link and the buffer resources required for the connection, then returns a CLC accept message to the client, containing information such as whether it is the first contact and the RMB index.
-- Confirm: After receiving the CLC accept, if it is not the first contact and the client can find the corresponding link based on the server's information, it directly returns a UMS confirm; otherwise, it needs to create the corresponding Jetty and buffer, then return the UMS Confirm.
+    - Proposal: Links are managed by the server, and the client is not aware of them beforehand. The client first sends a CLC proposal to inform the server of necessary information, such as the client's Peer ID, MAC, EID, and IP subnet.
+    - Accept: After receiving the CLC proposal, the server looks up whether the corresponding link exists. If it does not exist, the server creates the Jetty resources required for the link and the buffer resources required for the connection, then returns a CLC accept message to the client, containing information such as whether it is the first contact and the RMB index.
+    - Confirm: After receiving the CLC accept, if it is not the first contact and the client can find the corresponding link based on the server's information, it directly returns a UMS confirm; otherwise, it needs to create the corresponding Jetty and buffer, then return the UMS Confirm.
 
-![](figures/urma-eco-ums-04.png)
+    ![](figures/urma-eco-ums-04.png)
 
 3. LLC
 
-- Confirm Link: After receiving the client's CLC confirm, the server sends an LLC message (via SEND) to verify whether the RC connection is reliable. The LLC message must contain the Link group's maximum capacity, the link's number within the link group (linknum), and the link's user ID on the server side.
-- Confirm link rsp: After receiving the confirm link LLC, the client replies with an LLC message of the same format.
+    - Confirm Link: After receiving the client's CLC confirm, the server sends an LLC message (via SEND) to verify whether the RC connection is reliable. The LLC message must contain the Link group's maximum capacity, the link's number within the link group (linknum), and the link's user ID on the server side.
+    - Confirm link rsp: After receiving the confirm link LLC, the client replies with an LLC message of the same format.
 
-![](figures/urma-eco-ums-05.png)
+    ![](figures/urma-eco-ums-05.png)
 
-1.  Data Plane
+### Data Plane
 
 The data plane is used to forward messages sent and received (write/read) by upper-layer applications through TCP socket interface calls.
 
@@ -2230,15 +2218,13 @@ The data plane is used to forward messages sent and received (write/read) by upp
 
 5.  CDC reply: After the receiver has read all the data, it can update local.cons = cdc.prod, and then check the change in the cons pointer since the last CDC reply. If the change is greater than the configured rmbe_update_limit, it replies with a CDC to synchronize the sender's cons pointer. (Frequent CDC replies are unnecessary and can cause problems similar to TCP silly window syndrome.)
 
-    1.  Module Installation
+### Module Installation
 
 The UMS kernel module is included in the umdk-ums RPM package, and user-mode tools are in the umdk-ums-tools RPM package. Before installation, ensure that URMA is already installed. After installing the UMS RPM package, you can use the command `modprobe ums` to load the UMS kernel module. After executing the modprobe command, you can use the `dmesg` command to view the kernel log. Output like the following indicates that the UMS kernel module has been successfully loaded:
 
 ![](figures/urma-eco-ums-07.png)
 
 UMS supports dynamically adjusting various configurations through module parameters when loading the module with `modprobe ums`, e.g., `modprobe ums jfc_work_mode=x`. The currently supported module parameters are as follows:
-
-1.  UMS Supported Module Parameters
 
 | Parameter Name | Description | Type | Values | Configuration Notes |
 |---|---|---|---|---|
@@ -2252,11 +2238,11 @@ After the UMS kernel module is loaded, AF_SMC-type sockets created in applicatio
 
 1) For manual UMS module loading scenarios (modprobe ums), ensure that smc.ko is not currently loaded (check with `lsmod | grep smc`). If loaded, unload it first (`rmmod smc`).
 
-2) Due to the kernel socket framework's built-in protocol family module auto-loading feature: when a user calls the socket interface specifying an AF protocol family that is not currently registered, the system attempts to find and load the module corresponding to that protocol family from the indexed ko modules under the system path. Therefore, using AF_SMC to create a socket before UMS is loaded may accidentally load the smc module. It is recommended that users expecting to load UMS this way first remove the smc module from the system index.
+2) Due to the kernel socket framework's built-in protocol family module auto-loading feature: when a user calls the socket interface specifying an AF protocol family that is not currently registered, the system attempts to find and load the module corresponding to that protocol family from the indexed ko modules under the system path. Therefore, using AF_SMC to create a socket before UMS is loaded may accidentally load the SMC module. It is recommended that users expecting to load UMS this way first remove the SMC module from the system index.
 
 ② UMS does not currently support hot upgrades.
 
-2.  Specifications and Constraints
+### Specifications and Constraints
 
 1. sysctl configuration is not supported in multi-namespace scenarios.
 
@@ -2270,9 +2256,8 @@ After the UMS kernel module is loaded, AF_SMC-type sockets created in applicatio
    - Sockets with the same source and destination share a link (32:1). Each link creates 1 jetty. The supported jetty upper limit is 64k.
 
 ---
-# 8 Performance Specifications
 
-1.  URMA Performance Specifications
+# 8 Performance Specifications
 
 | Domain | Performance Specification Item | Specification Description | Specification Value | Notes |
 |---|---|---|---|---|
@@ -2285,9 +2270,9 @@ After the UMS kernel module is loaded, AF_SMC-type sockets created in applicatio
 | DLock | Distributed object CAS/FAA E2E latency | E2E latency at 200K TPS | 5us | — |
 | UMS | Single-flow performance | Typical 8KB/16KB avg latency ~30% lower than TCP | — | — |
 | UMS | Multi-flow performance | 10 connections, typical 8KB/16KB avg latency ~30% lower than TCP | — | — |
-// TODO: connection setup concurrency \ ubagg bonding bandwidth
 
 ---
+
 # 9 Network Security
 
 The security objectives of UB are to protect the security of data assets accessed through the UB protocol stack, including but not limited to:
@@ -2304,8 +2289,6 @@ The security objectives of UB are to protect the security of data assets accesse
 ### 9.1.1 Application Scenarios
 
 UB provides transaction-layer access control functionality. The application scenarios for access control are shown in the table below, covering two scenarios: memory access and Jetty access. The implementation of access control for memory access scenarios depends on the UMMU permission control table. The UMMU permission control table is independent of the address translation table. During memory access, permission verification and address translation are processed separately; when both succeed, memory access is permitted; otherwise, memory access is denied.
-
-1.  Access Control Application Scenarios
 
 | Application Scenario | Whether TokenValue is Introduced | Access Credential Identifier | Whether UMMU Assistance is Introduced |
 |---|---|---|---|
@@ -2324,33 +2307,35 @@ Taking memory access as an example, the functional principles of UB access contr
 
 1.  When the Home registers a segment, the application must specify the TokenValue. The software stack can allocate and return the TokenID in two ways:
 
-- Call urma_register_seg with the following configuration to let the software stack auto-allocate:
+    - Call urma_register_seg with the following configuration to let the software stack auto-allocate:
 
-urma_seg_cfg_t.urma_reg_seg_flag_t.token_id_valid = 0;
+    ```c
+    urma_seg_cfg_t.urma_reg_seg_flag_t.token_id_valid = 0;
+    ```
 
-- First call urma_alloc_token_id to allocate a TokenID, then specify that TokenID when calling urma_register_seg:
+    - First call urma_alloc_token_id to allocate a TokenID, then specify that TokenID when calling urma_register_seg:
 
-```c
-urma_seg_cfg_t.token_id = token_id;
-urma_seg_cfg_t.urma_reg_seg_flag_t.token_id_valid = 1;
-```
+    ```c
+    urma_seg_cfg_t.token_id = token_id;
+    urma_seg_cfg_t.urma_reg_seg_flag_t.token_id_valid = 1;
+    ```
 
 2.  The token verification policy can be specified when registering a segment:
 
-urma_seg_cfg_t.urma_reg_seg_flag_t.token_policy = 0;
+    ```c
+    urma_seg_cfg_t.urma_reg_seg_flag_t.token_policy = 0;
+    ```
 
-1.  Token Verification Policies
+    | Value | URMA Definition | Policy |
+    |---|---|---|
+    | 0 | URMA_TOKEN_NONE | Only the TokenID or TCID is transmitted without the TokenValue. This approach has the highest performance but carries the risk of unauthorized access. |
+    | 1 | URMA_TOKEN_PLAIN_TEXT | The TokenID or TCID and TokenValue are transmitted in plain text. This provides some security but carries the risk that intermediate network nodes may illegally obtain the TokenValue. |
+    | 2 | URMA_TOKEN_SIGNED | The TokenID or TCID and TokenValue are transmitted with encryption protection, while the PLD is in plain text. Intermediate network nodes cannot obtain the TokenValue, but can see the PLD content. |
+    | 3 | URMA_TOKEN_ALL_ENCRYPTED | The TokenID or TCID and TokenValue are transmitted with encryption protection, and the PLD is also encrypted. This is the most secure approach but incurs significant hardware overhead. |
 
-| Value | URMA Definition | Policy |
-|---|---|---|
-| 0 | URMA_TOKEN_NONE | Only the TokenID or TCID is transmitted without the TokenValue. This approach has the highest performance but carries the risk of unauthorized access. |
-| 1 | URMA_TOKEN_PLAIN_TEXT | The TokenID or TCID and TokenValue are transmitted in plain text. This provides some security but carries the risk that intermediate network nodes may illegally obtain the TokenValue. |
-| 2 | URMA_TOKEN_SIGNED | The TokenID or TCID and TokenValue are transmitted with encryption protection, while the PLD is in plain text. Intermediate network nodes cannot obtain the TokenValue, but can see the PLD content. |
-| 3 | URMA_TOKEN_ALL_ENCRYPTED | The TokenID or TCID and TokenValue are transmitted with encryption protection, and the PLD is also encrypted. This is the most secure approach but incurs significant hardware overhead. |
+    ![](figures/urma_warning.png)
 
-![](figures/urma_warning.png)
-
-The above verification policy capabilities require hardware support.
+    The above verification policy capabilities require hardware support.
 
 3.  The application can distribute the Home's Token information to the User using an out-of-band channel (e.g., TLS/IP channel) or the well-known jetty channel provided by URMA.
 
@@ -2370,9 +2355,9 @@ The above verification policy capabilities require hardware support.
 
     b.  **Token Lookup and Use**:
 
-    3.  When using a Token, the Target side indexes and finds the Token Value using the Token ID in the packet.
+    1.  When using a Token, the Target side indexes and finds the Token Value using the Token ID in the packet.
 
-    4.  The Initiator side has three ways to look up and use a Token:
+    2.  The Initiator side has three ways to look up and use a Token:
 
         - Distributed network programming scenario: Find the Token through the TargetJetty or TargetSeg object.
 
@@ -2382,23 +2367,23 @@ The above verification policy capabilities require hardware support.
 
     c.  **Token Security Levels**:
 
-    5.  Different performance requirements correspond to different security policies:
+    Different performance requirements correspond to different security policies:
 
-        - Transmit only the Token ID, without the Token Value: highest performance.
+    - Transmit only the Token ID, without the Token Value: highest performance.
 
-        - Transmit Token ID and Token Value in plain text: provides some security, but carries the risk of attacks from intermediate network nodes.
+    - Transmit Token ID and Token Value in plain text: provides some security, but carries the risk of attacks from intermediate network nodes.
 
-        - Transmit Token ID and signed value, with payload in plain text: intermediate network nodes cannot obtain the Token Value, but can see the payload content.
+    - Transmit Token ID and signed value, with payload in plain text: intermediate network nodes cannot obtain the Token Value, but can see the payload content.
 
-        - Transmit Token ID and signed value, with encrypted payload: most secure, but incurs significant hardware overhead.
+    - Transmit Token ID and signed value, with encrypted payload: most secure, but incurs significant hardware overhead.
 
     d.  **Token Initiator Isolation Strategy**:
 
-    6.  To differentiate the permissions of different Initiators, two strategies can be adopted during Token distribution:
+    To differentiate the permissions of different Initiators, two strategies can be adopted during Token distribution:
 
-        - Compute-instead-of-store: The Target side stores only the original Token Value and derives a value based on the Initiator's EID and other information at distribution time. The Initiator carries the derived Token Value and derivation materials when accessing. The Target side verifies the correctness of the derived Token.
+    - Compute-instead-of-store: The Target side stores only the original Token Value and derives a value based on the Initiator's EID and other information at distribution time. The Initiator carries the derived Token Value and derivation materials when accessing. The Target side verifies the correctness of the derived Token.
 
-        - Store-instead-of-compute: The Target side stores a different Token Value for each Initiator. The Initiator carries the Token Value when accessing. The Target side directly compares the Token Value in the packet.
+    - Store-instead-of-compute: The Target side stores a different Token Value for each Initiator. The Initiator carries the Token Value when accessing. The Target side directly compares the Token Value in the packet.
 
 ### 9.1.4 Permission Invalidation Flow
 
@@ -2406,17 +2391,17 @@ UB access control provides two granularities of access permission invalidation m
 
 - Permission-group granularity invalidation:
 
-Permission-group granularity invalidation is initiated by the Home side and specifically executed by the Home-side UMMU-related software and hardware. It invalidates the TokenID and corresponding TokenValue in the Home-side UMMU. At this point, the access permissions of all Users within the permission group holding that TokenID and TokenValue are invalidated.
+    Permission-group granularity invalidation is initiated by the Home side and specifically executed by the Home-side UMMU-related software and hardware. It invalidates the TokenID and corresponding TokenValue in the Home-side UMMU. At this point, the access permissions of all Users within the permission group holding that TokenID and TokenValue are invalidated.
 
 - User granularity invalidation:
 
-User granularity invalidation refers to invalidating the access permissions of a specific User within a permission group while minimizing the impact on Users whose permissions should remain valid. It is initiated by the User. The steps are as follows:
+    User granularity invalidation refers to invalidating the access permissions of a specific User within a permission group while minimizing the impact on Users whose permissions should remain valid. It is initiated by the User. The steps are as follows:
 
-(1) Multiple Users all apply for and obtain the Home's memory access credentials (either by applying to the Home individually or by sharing among multiple Users), including the TokenID and the corresponding TokenValue.
+    (1) Multiple Users all apply for and obtain the Home's memory access credentials (either by applying to the Home individually or by sharing among multiple Users), including the TokenID and the corresponding TokenValue.
 
-(2) The Home updates the TokenValue and distributes the updated TokenValue to Users whose permissions should remain valid. Users whose permissions are to be invalidated will not receive the updated TokenValue.
+    (2) The Home updates the TokenValue and distributes the updated TokenValue to Users whose permissions should remain valid. Users whose permissions are to be invalidated will not receive the updated TokenValue.
 
-(3) The Home only accepts memory access requests based on the updated TokenValue, thereby invalidating the memory access permissions of Users who did not receive the updated TokenValue.
+    (3) The Home only accepts memory access requests based on the updated TokenValue, thereby invalidating the memory access permissions of Users who did not receive the updated TokenValue.
 
 ## 9.2 Memory Access Control
 
@@ -2439,4 +2424,4 @@ URMA's northbound interface memory permission configuration is consistent with t
 
 # 10 URMA Ecosystem Migration Skill
 
-**verbs-to-urma-converter** is used to systematically refactor source code of projects based on RDMA verbs (libibverbs) and convert it to URMA API implementation. The refactoring includes API replacement, struct field updates, connection establishment process redesign, and more, with dual-layer verification at both file and project levels to ensure complete resource lifecycle and semantic correctness. For details, see [/skills/verbs-to-urma-converter](../../../skills/verbs-to-urma-converter/SKILL.md).
+**verbs-to-urma-converter** is used to systematically refactor source code of projects based on RDMA verbs (libibverbs) and convert it to URMA API implementation. The refactoring includes API replacement, struct field updates, connection establishment process redesign, and more, with dual-layer verification at both file and project levels to ensure complete resource lifecycle and semantic correctness. For details, see [/skills/verbs-to-urma-converter](https://atomgit.com/openeuler/umdk/blob/master/skills/verbs-to-urma-converter/SKILL.md).

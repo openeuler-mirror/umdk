@@ -3,6 +3,7 @@
 | 修订时间 | 修订章节 | 修订内容简介 | 修复问题单连接或问题背景 | 修订人员 |
 |----|----|----|----|----|
 | 2026.2.12 | ALL | 文档基线 |  | @qianguoxin、@jerry_lilijun、@guguguo0127 |
+
 ---
 
 # 目 录
@@ -35,7 +36,7 @@ URMA组件是一个高性能通信组件，分为用户态和内核态两部分�
 
 - 用户态：提供应用程序接口，有独立的源码仓库：https://gitcode.com/openeuler/umdk
 
-- 内核态：位于OpenEuler内核源码的 drivers/ub/urma 目录中：https://gitcode.com/openeuler/kernel
+- 内核态：位于 openEuler 内核源码的 `drivers/ub/urma` 目录中：https://gitcode.com/openeuler/kernel
 
 ## 1.2 用户态组件单独编译
 
@@ -43,30 +44,30 @@ URMA组件是一个高性能通信组件，分为用户态和内核态两部分�
 
 1. 安装编译工具和软件包
 
-```bash
-yum install -y git rpm-build make cmake gcc gcc-c++ glibc-devel kernel-devel libnl3-devel openssl-devel
-```
+   ```bash
+   yum install -y git rpm-build make cmake gcc gcc-c++ glibc-devel kernel-devel libnl3-devel openssl-devel
+   ```
 
-2. 下载源码，进入源码src/路径下，创建并进入build构建目录
+2. 下载源码，进入源码 `src/` 路径下，创建并进入 `build` 构建目录
 
-```bash
-cd src
-mkdir build
-cd build
-```
+   ```bash
+   cd src
+   mkdir build
+   cd build
+   ```
 
 3. 执行配置与编译
 
-```bash
-cmake -DCMAKE_VERBOSE_MAKEFILE=on \
--DCMAKE_INSTALL_PREFIX=/usr \
--DBUILD_ALL=disable \
--DBUILD_URMA=enable \
--DBUILD_UDMA=disable \
--DBUILD_UMS=disable \
-..
-make -j$(nproc)
-```
+   ```bash
+   cmake -DCMAKE_VERBOSE_MAKEFILE=on \
+   -DCMAKE_INSTALL_PREFIX=/usr \
+   -DBUILD_ALL=disable \
+   -DBUILD_URMA=enable \
+   -DBUILD_UDMA=disable \
+   -DBUILD_UMS=disable \
+   ..
+   make -j$(nproc)
+   ```
 
 **参数说明**
 
@@ -74,11 +75,15 @@ make -j$(nproc)
 
 - `-DCMAKE_INSTALL_PREFIX=/usr`：保持与当前脚本/RPM布局一致；URMA部分安装目标在CMake中已固定到 `/usr`、`/etc` 等系统路径
 
+- `-DBUILD_ALL=disable`：关闭全量构建，仅编译明确启用的模块
+
 - `-DBUILD_URMA=enable`：明确启用URMA模块编译
+
+- `-DBUILD_UDMA=disable`：仅构建URMA时关闭UDMA构建
 
 - `-DBUILD_UMS=disable`：仅构建URMA时关闭UMS构建
 
-- `-DURMA_PERF_USE_CNTVCT=on`：URMA perf时间戳使用AArch64 `CNTVCT_EL0`寄存器；非AArch64构建或需要使用`clock_gettime`时间戳时设置为`off`
+- `-DURMA_PERF_USE_CNTVCT=on`（可选参数，按需添加）：URMA perf时间戳使用aarch64 `CNTVCT_EL0`寄存器；非aarch64构建或需要使用`clock_gettime`时间戳时设置为`off`
 
 ## 1.3 内核态组件单独编译
 
@@ -90,32 +95,32 @@ make -j$(nproc)
 
 1. 安装编译工具
 
-```bash
-yum install -y dpkg dpkg-devel openssl openssl-devel
-yum install -y ncurses ncurses-devel bison flex bc libdrm build elfutils-libelf-devel
-```
+   ```bash
+   yum install -y dpkg dpkg-devel openssl openssl-devel
+   yum install -y ncurses ncurses-devel bison flex bc libdrm build elfutils-libelf-devel
+   ```
 
 2. 进入内核源码目录
 
-```bash
-cd kernel
-```
+   ```bash
+   cd kernel
+   ```
 
 3. 配置内核（如果尚未配置）
 
-```bash
-make openeuler_defconfig
-```
+   ```bash
+   make openeuler_defconfig
+   ```
 
 4. 单独编译URMA内核模块
 
-```bash
-make M=drivers/ub/urma -j$(nproc)
-```
+   ```bash
+   make M=drivers/ub/urma -j$(nproc)
+   ```
 
 **编译结果**
 
-编译完成后，会在 drivers/ub/urma 目录下生成 .ko 内核模块文件，包括 ubcore.ko、ubagg.ko、uburma.ko。可通过如下命令验证：
+编译完成后，会在 `drivers/ub/urma` 目录下生成 `.ko` 内核模块文件，包括 `ubcore.ko`、`ubagg.ko`、`uburma.ko`。可通过如下命令验证：
 
 ```bash
 cd drivers/ub/urma
@@ -126,11 +131,12 @@ find . -type f -name "*.ko"
 ```
 
 ---
+
 # 2 安装指南
 
 ## 2.1 安装包概述
 
-URMA安装包分为aarch64和x86_64两种，分别支持ARM平台和X86平台。详细RPM包内容见下表：
+URMA安装包分为aarch64和x86_64两种，分别支持ARM平台和x86平台。详细RPM包内容见下表：
 
 **UMDK安装包描述**
 
@@ -174,9 +180,11 @@ URMA安装包分为aarch64和x86_64两种，分别支持ARM平台和X86平台。
 
 ![](figures/urma_caution.png)
 
-> urma组件间暂不支持跨发布版本单独升级
+> URMA组件间暂不支持跨发布版本单独升级。
 
 ## 2.2 安装依赖
+
+本文档中的安装命令均以 aarch64 平台为例，x86_64 平台请将路径与RPM包名中的 aarch64 替换为 x86_64。
 
 ```bash
 yum install -y rpm-build
@@ -188,7 +196,7 @@ yum install -y glibc-devel
 yum install -y openssl-devel
 yum install -y glib2-devel
 yum install -y libnl3-devel
-# 如需同时构建 UMS 内核模块，再安装与目标内核匹配的开发包
+# 如果同时构建 UMS 内核模块，需额外安装与目标内核匹配的开发包
 # yum install -y kernel-devel
 # 以下依赖用于默认启用 UDMA 的 RPM 构建及运行
 yum install -y libummu-devel libummu
@@ -208,11 +216,11 @@ make install -j
 
 ### 方法2：单独编译RPM包
 
-RPM包生成在路径 `/root/rpmbuild/RPMS/aarch64` 下：
+RPM包生成在路径 `/root/rpmbuild/RPMS/aarch64` 下（x86_64 平台对应路径为 `/root/rpmbuild/RPMS/x86_64`）：
 
 ```bash
 mkdir -p /root/rpmbuild/SOURCES/
-cd /UMDK
+cd /UMDK  # 需替换为实际的UMDK源码根目录
 tar -czf /root/rpmbuild/SOURCES/umdk-26.06.0.tar.gz --exclude=.git `ls -A`
 rpmbuild -ba umdk.spec --with urma
 cd /root/rpmbuild/RPMS/aarch64
@@ -237,7 +245,7 @@ yum install -y umdk-urma-devel-26.06.0-0.aarch64
 
 URMA子系统在UBUS系统中提供高带宽低时延的数据服务，支持在UBUS原生硬件平台上运行，UBUS原生硬件的驱动需要由海思提供。
 
-**URMA支持平台组件图**
+**URMA支持的平台架构图**
 
 ![](figures/urma-platform-arch.png)
 
@@ -249,15 +257,15 @@ URMA的安装通过RPM的方式，安装需要root权限。
 
 **安装要点：**
 
-1. URMA组件包含ubcore等内核模块，liburma-udma.so等各驱动版本需要强配套使用。
+1. URMA组件包含ubcore等内核模块，liburma-udma.so等各驱动版本需要与对应的内核版本强配套使用。
 
 2. URMA推荐使用rpm包的方式安装，用户态组件（包含liburma.so、liburma_common.so等）默认安装在 `/usr/lib64/` 下，用户态驱动（liburma-udma.so）默认安装在 `/usr/lib64/urma/` 目录下。
 
-3. 由于URMA子系统的组件liburma.so会打开安装同级目录的urma子目录上的驱动，如果应用需要指定urma安装目录，驱动需要按照以下格式安装：
+3. 由于URMA子系统的组件liburma.so会从安装路径同级的 `urma` 子目录加载驱动，如果应用需要指定URMA安装目录，驱动需要按照以下格式安装：
 
    `/XXX/YYY/urma/liburma-udma.so`
 
-URMA子系统对外提供的统一运行组件为 umdk-urma-lib 和 umdk-urma-bin 两个RPM包，umdk-urma-tools 包提供了URMA运行时管理工具。如果需要基于URMA进行开发，需要进一步安装 umdk-urma-devel 包。
+URMA子系统对外提供的统一运行组件为 umdk-urma-lib 和 umdk-urma-bin 两个RPM包，umdk-urma-tools 包提供了URMA运行时管理工具。如果基于URMA进行开发，需要额外安装 umdk-urma-devel 包。
 
 **RPM安装命令：**
 
@@ -279,7 +287,7 @@ cd src/urma
 
 ## 2.5 内核态ko安装
 
-安装URMA用户态RPM包后，还需要加载与当前内核/厂商驱动配套提供的内核模块。ubcore、ubagg和uburma模块为必选加载，另外需要加载海思内核模块udma.ko（通过modprobe或insmod加载udma.ko，具体加载命令以海思提供为准）。
+安装URMA用户态RPM包后，还需要加载与当前内核/厂商驱动配套提供的内核模块。ubcore、ubagg和uburma模块为必选加载，另外需要加载海思内核模块 `udma.ko`（通过modprobe或insmod加载 `udma.ko`，具体加载命令以海思提供为准）。
 
 ```bash
 modprobe ubcore
@@ -305,11 +313,12 @@ modprobe ubagg
 > ```
 
 ---
+
 # 3 功能依赖
 
-- **系统要求**：OpenEuler 24.03 SP3 或更高版本
+- **系统要求**：openEuler 24.03 SP3 或更高版本
 
-- **内核版本**：与编译所用内核一致。举例：编译 OpenEuler 6.6.0 需使用对应 Linux-6.6.0 主线版本的 Linux 内核。
+- **内核版本**：与编译所用内核一致。举例：编译 openEuler 6.6.0 需使用对应 Linux-6.6.0 主线版本的 Linux 内核。
 
 - **运行时依赖**：
   - liburma.so、liburma_common.so、liburma_ubagg.so（用户态库）
@@ -317,11 +326,12 @@ modprobe ubagg
   - ubcore.ko、ubagg.ko、uburma.ko（内核模块）
 
 ---
+
 # 4 验证与运行示例
 
 ## 4.1 设备验证
 
-使用 urma_admin 工具检查设备是否正常扫描：
+使用 `urma_admin` 工具检查设备是否正常识别：
 
 ```bash
 urma_admin show --all
@@ -353,4 +363,4 @@ urma_perftest send_bw -d bonding_dev_0 -s 2 -n 10 -I 128 -p 1
 urma_perftest send_bw -d bonding_dev_0 -s 2 -n 10 -I 128 -p 1 -S <server_ip>
 ```
 
-> `-p 1` 表示传输模式为 RC；如需指定端口，请使用 `-P <port>`，默认端口为 21115。
+> `-p 1` 表示传输模式为 RC；如需指定端口，请使用 `-P <port>`，默认端口为 21115。更多参数说明请参考 `urma_perftest --help`。
