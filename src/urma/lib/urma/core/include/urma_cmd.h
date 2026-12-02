@@ -61,6 +61,7 @@ typedef enum urma_core_cmd {
     URMA_CORE_H2D_SHOW_TPID_LIST,
     URMA_CORE_H2D_SHOW_TPID_REUSE,
     URMA_CORE_H2D_SET_LOG_LEVEL,
+    URMA_CORE_H2D_SET_RATELIMIT_BURST,
 } urma_core_cmd_t;
 
 /* only for uburma device ioctl */

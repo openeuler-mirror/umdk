@@ -31,6 +31,7 @@ static int cmd_npu_usage(admin_config_t *cfg)
                  "  urma_admin npu <NPU_ID> show dev <DEV> tp    [TP_ID]\n"
                  "  urma_admin npu <NPU_ID> show dev <DEV> tpreuse\n"
                  "  urma_admin npu <NPU_ID> set log_level <0-%u>\n"
+                 "  urma_admin npu <NPU_ID> set ratelimit_burst <0-%u>\n"
                  "\n"
                  "Options:\n"
                  "  <NPU_ID>   NPU id of the remote device\n"
@@ -41,9 +42,12 @@ static int cmd_npu_usage(admin_config_t *cfg)
                  "  <JETTY_ID> Jetty id, optional; omit to list all Jettys\n"
                  "  <RC_ID>    RC id, optional; omit to list all RCs\n"
                  "  <TP_ID>    TP id, optional; omit to list the tpid table\n"
-                 "  <0-%u>      NPU log level\n",
+                 "  <0-%u>      NPU log level\n"
+                 "  <0-%u>      NPU ratelimit burst for logs\n",
                  (uint32_t)URMA_VLOG_LEVEL_DEBUG,
-                 (uint32_t)URMA_VLOG_LEVEL_DEBUG);
+                 (uint32_t)INT32_MAX,
+                 (uint32_t)URMA_VLOG_LEVEL_DEBUG,
+                 (uint32_t)INT32_MAX);
     return 0;
 }
 
@@ -172,16 +176,9 @@ static int cmd_npu_show(admin_config_t *cfg)
     return 0;
 }
 
-static int cmd_npu_set(admin_config_t *cfg)
+static int cmd_npu_set_log_level(admin_config_t *cfg)
 {
     char *arg = pop_arg(cfg);
-    if (arg == NULL || strcmp(arg, "log_level") != 0) {
-        (void)printf("Usage: urma_admin npu <NPU_ID> set log_level <0-%u>\n",
-                     (uint32_t)URMA_VLOG_LEVEL_DEBUG);
-        return -EINVAL;
-    }
-
-    arg = pop_arg(cfg);
     if (arg == NULL) {
         (void)printf("Missing log level.\n");
         return -EINVAL;
@@ -220,6 +217,70 @@ static int cmd_npu_set(admin_config_t *cfg)
 
     return 0;
 }
+
+static int cmd_npu_set_ratelimit_burst(admin_config_t *cfg)
+{
+    char *arg = pop_arg(cfg);
+    if (arg == NULL) {
+        (void)printf("Missing ratelimit burst.\n");
+        return -EINVAL;
+    }
+
+    uint32_t burst;
+    if (ub_str_to_u32(arg, &burst) != 0 || burst > (uint32_t)INT32_MAX) {
+        (void)printf("Invalid ratelimit burst: %s, expected 0-%u.\n", arg,
+                     (uint32_t)INT32_MAX);
+        return -EINVAL;
+    }
+
+    if (cfg->argc != 0) {
+        (void)printf("Too many arguments.\n");
+        return -EINVAL;
+    }
+
+    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_H2D_SET_RATELIMIT_BURST, 0, UBCORE_GENL);
+    if (msg == NULL) {
+        return -ENOMEM;
+    }
+
+    int ret = admin_nl_put_u32(msg, UBCORE_ATTR_NPU_ID, cfg->npu_id);
+    if (ret == 0) {
+        ret = admin_nl_put_u32(msg, UBCORE_ATTR_RATELIMIT_BURST, burst);
+    }
+    if (ret == 0) {
+        ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
+    }
+    admin_nl_free_msg(msg);
+    if (ret < 0) {
+        (void)printf("Failed to set NPU ratelimit burst, npu: %u, burst: %u, ret: %d.\n",
+                     cfg->npu_id, burst, ret);
+        return ret;
+    }
+    (void)printf("Success to set NPU log ratelimit burst\n");
+
+    return 0;
+}
+
+static int cmd_npu_set(admin_config_t *cfg)
+{
+    char *arg = pop_arg(cfg);
+    if (arg == NULL) {
+        (void)printf("Usage: urma_admin npu <NPU_ID> set log_level <0-%u>\n"
+                     "             urma_admin npu <NPU_ID> set ratelimit_burst <0-%u>\n",
+                     (uint32_t)URMA_VLOG_LEVEL_DEBUG, (uint32_t)INT32_MAX);
+        return -EINVAL;
+    }
+
+    if (strcmp(arg, "log_level") == 0) {
+        return cmd_npu_set_log_level(cfg);
+    }
+    if (strcmp(arg, "ratelimit_burst") == 0) {
+        return cmd_npu_set_ratelimit_burst(cfg);
+    }
+
+    return -EINVAL;
+}
+
 
 int admin_cmd_npu(admin_config_t *cfg)
 {
