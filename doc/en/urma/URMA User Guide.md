@@ -43,7 +43,6 @@
         - [5.2.3 Segment Management](#523-segment-management)
         - [5.2.4 Asynchronous Events](#524-asynchronous-events)
         - [5.2.5 Device Attributes](#525-device-attributes)
-        - [5.2.6 Token Secure Transport](#526-token-secure-transport)
     - [5.3 Data Plane](#53-data-plane)
         - [5.3.1 One-sided Operations](#531-one-sided-operations)
         - [5.3.2 Two-sided Operations](#532-two-sided-operations)
@@ -61,6 +60,7 @@
     - [6.4 Tool Manual](#64-tool-manual)
         - [6.4.1 urma_perftest](#641-urma_perftest)
         - [6.4.2 urma_admin](#642-urma_admin)
+        - [6.4.3 urma_ping](#643-urma_ping)
     - [6.5 DFX Diagnostics](#65-dfx-diagnostics)
         - [6.5.1 URMA Logging](#651-urma-logging)
 
@@ -1584,6 +1584,8 @@ send_bw Test for send bandwidth.
 atomic_bw Test for atomic bandwidth.
 ```
 
+A test command must be specified before options. `-h`/`--help` prints the help information and `-V`/`--version` prints the version information; neither requires a test command.
+
 #### Function Description
 
 ```
@@ -1605,9 +1607,28 @@ Atomic bandwidth test (server): urma_perftest atomic_bw -d <DEV_NAME\> -s [SIZE]
 Atomic bandwidth test (client): urma_perftest atomic_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\> -A cas
 ```
 
+Common startup methods:
+
+```bash
+# TCP management channel: the server side does not specify -S, and the client side points to the server through -S
+urma_perftest read_bw -d udma1 --ctp                                         # server
+urma_perftest read_bw -d udma1 --ctp -S 192.168.1.10                         # client
+
+# UB management channel: no TCP dependency, UVS required
+urma_perftest write_bw -d udma1 --ctp --mgmt_proto ub --mgmt_addr <local EID> -P 100                                  # server
+urma_perftest write_bw -d udma1 --ctp --mgmt_proto ub --mgmt_addr <local EID> -S <server EID> -P 100                  # client
+
+# Bonding device
+urma_perftest write_bw -d bonding_dev_0 --ctp --bond_mode balance --bond_level port
+```
+
+About tp types: not all environments support tp, while most environments support CTP. It is therefore recommended to explicitly add `--ctp` to the command. You can use `urma_admin show -w` to view the tp types supported by the device.
+
+After the connection is established, the two sides exchange configuration and perform a consistency check. An inconsistency in any of the following fields causes an error and exit: test command (cmd), `all`, `atomic_type`, `duration`, running mode (by iterations / by duration / infinite), `jettys` (except in multi-pair mode), `token_policy`, and `iters`. Therefore, parameters that affect the test scale, such as `-n`, `-D`, `-y`, `-B`, and `-a`, must be consistent on both sides.
+
 #### Parameter Description
 
-urma_perftest parameters:
+urma_perftest parameters (output of `-h`):
 
 ```
 Options:
@@ -1631,7 +1652,7 @@ Options:
   -j, --share_jfr <true/false> share jfr on create jetty.
   -J, --jettys <num of jetty> Num of jettys(default 1).
   -K, --token_policy <policy> default 0: NONE, 1: PLAIN_TEXT, 2: SIGNED, 3: ALL_ENCRYPTED.
-  -n, --iters <iters>         Number of exchanges (at least 5, default 10000 for lat, 50000 for bw).
+  -n, --iters <iters>         Number of exchanges (at least 5, default 10000).
   -N, --no_peak               Cancel peak-bw calculation.
   -l, --jfs_post_list <size>  Post list of send WQEs of <list size> size.
   -L, --lock_free             Jetty's interior is unlocked.
@@ -1701,79 +1722,128 @@ Options:
   --bond_level                Set bonding device level, support: iodie, port.
 ```
 
+Parameters that are supported by the tool but not listed in the output of `-h` (`--mgmt_proto`, `--mgmt_addr`, `--aggr_mode`, `--single_path`, `--min_size`, `--max_size`, `--bw_unit`, `--va`, `--stdout`, etc.) are subject to the table below.
+
+**Default Values**
+
+When not specified, the default values differ between BW and LAT tests:
+
+| Parameter | BW test | LAT test |
+|---|---|---|
+| -n, --iters | 50000 | 10000 |
+| -s, --size | 65536 | 2 (fixed to 8 for atomic) |
+| -T, --jfs_depth | 128 | 1 |
+| -C, --jfc_depth | 4096 | 512 |
+| -R, --jfr_depth | 512 for send / write, 1 for others | Same as left |
+| -Q, --cq_mod | 100 | 100 (forced to 1 for read/write/atomic) |
+
+The default transport mode is RM, the default jetty mode is duplex, the default `order_type` is 0, and the default management channel is TCP.
+
+**Parameter List**
 
 | Flag | Parameter Name | Type | Description | Required | Valid Range | Default Value |
 |---|---|---|---|---|---|---|
-| Flag          | Parameter Name      | Type     | Description                                                                                                                                                                                                                                                | Required     | Valid Range                          | Default Value                  |
-| -a            | all                 | uint32_t | Auto-test and output results for packet sizes from 2 to 2^23. Note: conflicts with -s. Optional parameter specifies order (exponent of 2).                                                                                                                 | Optional     | 1~23                                 | 16                             |
-| -A            | atomic_type         | enum     | Atomic operation type.                                                                                                                                                                                                                                     | Yes          | cas or faa                           | cas                            |
-| -b            | simplex_mode        | bool     | Enable simplex mode (JFS/JFR). In simplex mode, data transfer is in one direction only. The current urma_perftest tool does not support user-delegated connection setup in simplex mode. In a CLOS network, the primary EID used for well-known jetty communication may be unreachable, so urma_perftest may fail to establish a connection on such a network. This is not a tool issue; please verify the environment network before running the test.                                                                                                                                                                    | No           | -                                    | Disabled                       |
-| -B            | bidirection         | bool     | Measure bidirectional bandwidth (send-to-receive and receive-to-send). Default is unidirectional.                                                                                                                                                          | No           | -                                    | Disabled                       |
-| -c            | jfc_inline          | bool     | Enable jfc_inline. When enabled, small data (typically < 8 or 16 bytes) can be written directly into the CQE.                                                                                                                                              | No           | -                                    | Disabled                       |
-| -C            | jfc_depth           | uint32_t | JFC depth. Default 4096 for BW tests, 1024 for IP BW tests, 1 for latency tests.                                                                                                                                                                          | Yes          | 0 ~ U32_MAX                          | Lat: 1; BW: 4096               |
-| -d            | dev                 | char *   | Device name.                                                                                                                                                                                                                                               | Yes          | -                                    | -                              |
-| -D            | duration            | uint32_t | Test duration in seconds. Note: conflicts with -n; this setting overrides iters.                                                                                                                                                                          | Yes          | 4 ~ U32_MAX                          | 5                              |
-| -e            | use_jfce            | bool     | Use event notification mechanism.                                                                                                                                                                                                                          | No           | -                                    | Disabled                       |
-| \--eid idx    | eid index           | uint32_t | EID index. EID is the unique identifier for endpoints in URMA communication.                                                                                                                                                                              |              |                                      |                                |
-| -E            | err_timeout         | uint8_t  | Error timeout when creating JFS or jetty as sender. Timeout = 4.096*(2^err_timeout).                                                                                                                                                                     | Yes          | 0~31                                 | 17                             |
-| -f            | use_flat_api        | bool     | Use urma_send/urma_recv/urma_read/urma_write data plane APIs. Must be paired with JFS/JFR. Only effective in simplex mode.                                                                                                                             | No           | -                                    | Disabled                       |
-| -F            | cpu_freq_f          | bool     | Report warning when CPU frequency differs significantly between measurement methods.                                                                                                                                                                       | No           | -                                    | Disabled                       |
-| -h            | help                | -        | Print usage information.                                                                                                                                                                                                                                   | No           | -                                    | -                              |
-| -I(ASCII 73)  | inline_size         | uint32_t | Inline size.                                                                                                                                                                                                                                               | Yes          | 0~912                                | Lat: 220; BW: 0                |
-| -j            | share_jfr           | bool     | Use shared JFR.                                                                                                                                                                                                                                            | Yes          | true/false                           | Disabled                       |
-| -J            | jettys              | uint32_t | Number of jetties. The theoretical upper limit depends on /sys/class/ubcore/udmaxx/max_jetty and chip capability. In multi-jetty scenarios, each jetty pair consumes TP resources, so feasibility also depends on the control plane's TP upper limit.        | Yes          | 1~NA* (min of 65535 and chip limit)  | 1                              |
-| -K            | token_policy        | uint32_t | Configure token_policy.                                                                                                                                                                                                                                    | Yes          | 0~3                                  | 0                              |
-| -n            | iters               | uint64_t | Number of iterations. Note: conflicts with -D.                                                                                                                                                                                                             | Yes          | Min: 5                               | BW: 50000; Lat: 10000          |
-| -N            | no_peak             | bool     | Cancel peak bandwidth calculation. BW test only.                                                                                                                                                                                                           | No           | -                                    | Disabled                       |
-| -l(ASCII 108) | jfs_post_list       | uint32_t | Number of send-side WQEs.                                                                                                                                                                                                                                  | Yes          | Depends on other params              | 1                              |
-| -L            | lock_free           | bool     | Configure Jetty's internal data structures as lock-free.                                                                                                                                                                                                   | No           | -                                    | Disabled                       |
-| -O            | priority            | uint8_t  | Configure JFS priority.                                                                                                                                                                                                                                    | Yes          | 0~15                                 | 15                             |
-| -p            | trans_mode          | uint32_t | URMA transport mode: 0 = RM, 1 = RC, 2 = UM.                                                                                                                                                                                                               | Yes          | 0~2                                  | 0                              |
-| -P            | port                | uint16_t | Socket port number.                                                                                                                                                                                                                                        | Yes          | Unrestricted                         | 21115                          |
-| -Q            | cq_mod              | uint32_t | Generate a CQE every N completions on the send side.                                                                                                                                                                                                       | Yes          | 1~1024                               | 100                            |
-| -r            | jfr_post_list       | uint32_t | Number of receive-side WQEs.                                                                                                                                                                                                                               | Yes          | See description                      | 1                              |
-| -R            | jfr_depth           | uint32_t | Receive-side jetty depth. Upper bound is min(32768, chip max jfr depth).                                                                                                                                                                                  | Yes          | 1~32768                              | Send/recv tests: 512; others: 1|
-| -s            | size                | uint32_t | Single packet transfer size. Note: conflicts with -a.                                                                                                                                                                                                      | Yes          | Unrestricted                         | Atomic: 8; BW: 65536; Lat: 2   |
-| -S            | server              | char *   | Server IP in X.X.X.X format. Required for client. Default: 127.0.0.1.                                                                                                                                                                                     | Yes          | Unrestricted                         | 127.0.0.1                      |
-| -T            | jfs_depth           | uint32_t | Send-side jetty depth.                                                                                                                                                                                                                                    | Yes          | 1~15000                              | BW: 128; Lat: 1                |
-| -w            | warm_up             | bool     | Enable warm-up before perftest. Only effective for read/write/atomic BW tests.                                                                                                                                                                            | No           | -                                    | Disabled                       |
-| -y            | infinite            | uint32_t | Infinite mode for BW tests. Optional parameter specifies print interval in seconds (default 2).                                                                                                                                                           | Optional     | -                                    | 2                              |
-| \--           | single_path         | bool     | Aggregation device single-path mode. All traffic goes through one selected physical interface.                                                                                                                                                            | Optional     |                                      | false                          |
-|               | inf_period_ms       | uint32_t | Print bandwidth at ms granularity. Must be a multiple of 50. Effective with -y. ~2ms tolerance.                                                                                                                                                            | Optional     | Multiple of 50                       | 0                              |
-| -             | rate_limit          | uint32_t | Rate limit value. Default unit: Gbps.                                                                                                                                                                                                                      | Optional     | Unrestricted                         | 0                              |
-| -             | rate_units          | char     | Rate limit units: MBps (M), Gbps (G)(default), or Kpps (P).                                                                                                                                                                                               | Optional     | [MGP]                                | G                              |
-| -             | burst_size          | uint32_t | Number of packets to send consecutively per burst when using rate limiter.                                                                                                                                                                                | Optional     | Unrestricted (large values reduce accuracy) | jfs_depth config value     |
-|               | order_type          | uint32_t | Order type. 0 = default order, 1 = OT (target order), 2 = OI (initiator order), 3 = OL (layer order), 4 = NO (no order).                                                                                                                                  | Optional     | 0~4                                  | 0                              |
-|               | enable_ipv6         | bool     | Enable IPv6 for server IP. Must be set when -S uses an IPv6 address.                                                                                                                                                                                      | Optional     |                                      | Disabled                       |
-|               | enable_credit       | bool     | Enable credit-based flow control in send tests. Enabling may reduce throughput. In the send_bw test, this active flow control is introduced to solve the RNR problem and relies on the destination-side ordering guarantee of the write semantics; the current bandwidth test results are for reference only and are not taken as a URMA performance exit metric. | No           |                                      | Disabled                       |
-|               | credit_threshold    | uint32_t | Threshold at which sender stops sending. Setting too high may cause packet loss.                                                                                                                                                                          | Yes          | Unrestricted                         | jfr_depth * 3 / 4              |
-|               | credit_notify_cnt   | uint32_t | Number of packets received before notifying sender.                                                                                                                                                                                                       | Yes          | Unrestricted                         | jfr_depth / 4                  |
-|               | jettys_pre_jfr      | uint32_t | How many jetties share one JFR.                                                                                                                                                                                                                           | Optional     | Unrestricted                         | jettys                         |
-|               | seg_pre_jetty       | bool     | Enable one segment per jetty for testing.                                                                                                                                                                                                                 | Optional     |                                      | Disabled                       |
-|               | enable_imm          | bool     | Enable immediate data test.                                                                                                                                                                                                                               | Optional     |                                      | Disabled                       |
-|               | enable_err_continue | bool     | Continue sending when CR errors occur. Setting error_suspend to true at the same time is recommended.                                                                                                                                                     | Optional     |                                      | Disabled                       |
-|               | error_suspend       | bool     | Configure the error handling mode of a JFS or the JFS embedded in a Jetty. true suspends the JFS after an error. When enable_err_continue is enabled, setting this parameter to true is recommended.                                                          | Optional     | true/false                           | false                          |
-|               | enable_notify       | bool     | Enable write_with_notify for WRITE tests. The tool fills a fixed notify data value.                                                                                                                                                                      | Optional     |                                      | Disabled                       |
-|               | enable_sync_stream  | bool     | Enable synchronized multi-stream transmission in multi-Jetty bandwidth tests.                                                                                                                                                                            | Optional     |                                      | Disabled                       |
-|               | enable_user_tp      | bool     | Enable user-mode connection setup. When enabled, user TP can be used without UVS.                                                                                                                                                                         | Optional     |                                      | Disabled                       |
-|               | oor_en              | bool     | Enable out-of-order for user-mode connection setup.                                                                                                                                                                                                       | Optional     |                                      | Disabled                       |
-|               | spray_en            | bool     | Enable multipathing for user-mode connection setup.                                                                                                                                                                                                       | Optional     |                                      | Disabled                       |
-|               | cc_en               | bool     | Enable congestion control for user-mode connection setup.                                                                                                                                                                                                 | Optional     |                                      | Disabled                       |
-|               | cc_alg              | uint32_t | Congestion control algorithm for user-mode connection setup.                                                                                                                                                                                              | Optional     | [0, 7]                               | 0                              |
-|               | retry_num           | uint32_t | Retry count for user-mode connection setup.                                                                                                                                                                                                               | Optional     |                                      | 7                              |
-|               | ack_timeout         | uint32_t | ACK timeout for user-mode connection setup.                                                                                                                                                                                                               | Optional     |                                      | 15                             |
-|               | sge_num             | uint32_t | Number of SGEs per WR.                                                                                                                                                                                                                                    | Optional     |                                      | Disabled                       |
-|               | enable_write_dirty  | bool     | Enable write dirty functionality.                                                                                                                                                                                                                         | Optional     |                                      | false                          |
-|               | pair_num            | uint32_t | Server: set to client count; Client: set to server count. Auto-adjusts jetty count to match.                                                                                                                                                             | Optional     |                                      | 1                              |
-|               | async_import        | -        | Enable asynchronous connection establishment.                                                                                                                                                                                                             | Optional     |                                      |                                |
-|               | tp_aware            | bool     | Enable transport-path-aware connection.                                                                                                                                                                                                                   | Optional     |                                      | false                          |
-| \--tp_reuse            | tp_reuse            | bool     | Allow TP reuse in RM mode.                                                                                                                                                                                                                                |              |                                      | false                          |
-| \--ctp                 | ctp                 | uint32_t | CTP is a simplified transport layer without connection management (connectionless).                                                                                                                                                                       | Optional     | /* 0: default, tp; 1: ctp */         | 0                              |
-| \--jetty_id            | jetty_id            | uint32_t | User-specified jetty_id value; must be unique.                                                                                                                                                                                                            | Optional     |                                      | 0                              |
-| \--wait_jfc_timeout    | wait_jfc_timeout    | int32_t  | Timeout for urma_wait_jfc (in ms). 0 = return immediately; -1 = infinite wait; default 1000 (1s).                                                                                                                                                        | Optional     |                                      | 1000                           |
-
+| -a | all | uint32_t | Auto-test and output results for packet sizes from 2 to 2^order. Note: conflicts with -s. Optional parameter specifies order (exponent of 2). | Optional | 1\~23, default 16 (12 for send) | Disabled |
+| -A | atomic_type | enum | Atomic operation type. | Yes | cas or faa | cas |
+| -b | simplex_mode | bool | Enable simplex mode (JFS/JFR). In simplex mode, data transfer is in one direction only. The current urma_perftest tool does not support user-delegated connection setup in simplex mode. In a CLOS network, the primary EID used for well-known jetty communication may be unreachable, so urma_perftest may fail to establish a connection on such a network. This is not a tool issue; please verify the environment network before running the test. Simplex mode is not supported in RC mode. | No | \- | Disabled (duplex) |
+| -B | bidirection | bool | Measure bidirectional bandwidth (send-to-receive and receive-to-send). Default is unidirectional. BW tests only. | No | \- | Disabled |
+| -c | jfc_inline | bool | Enable jfc_inline. When enabled, small data (typically < 8 or 16 bytes) can be written directly into the CQE to optimize latency. | No | \- | Disabled |
+| -C | jfc_depth | uint32_t | JFC depth. In BW tests, a warning is given if the ratio to jfs_depth and jfr_depth is too small. | Yes | No static limit | BW: 4096 (1024 for uboe) / LAT: 512 |
+| -d | dev | char * | Device name, for example udma1 or bonding_dev_0. | Yes | \- | \- |
+| -D | duration | uint32_t | Test duration in seconds. This setting overrides iters. The first 1/4 of the duration is the warm-up stage, and the last 1/2 is the formal statistics stage. Conflicts with -e and -a. | Yes | 4 \~ U32_MAX | Runs by iterations if not specified |
+| -e | use_jfce | bool | Use event notification mechanism. Not supported by WRITE tests. | No | \- | Disabled |
+| \--eid_idx | eid_idx | uint32_t | EID index of the device. EID (Entity ID) is the unique identifier for endpoints in URMA communication and is used to define and manage the endpoints of network communication. | Optional | \- | 0 |
+| -E | err_timeout | uint8_t | Error timeout when creating JFS or jetty as sender. Timeout = 4.096*(2^err_timeout) microseconds. | Yes | 0\~31 | 17 |
+| -f | use_flat_api | bool | Use urma_send/urma_recv/urma_read/urma_write data plane APIs. Must be paired with JFS/JFR. Only effective in simplex mode. | No | \- | Disabled |
+| -F | cpu_freq_f | bool | Report warning when CPU load differs significantly between measurement methods. | No | \- | Disabled |
+| -h | help | \- | Print usage information. | No | \- | \- |
+| -I(ASCII 73) | inline_size | uint32_t | Inline size. Not supported by READ/ATOMIC tests; configuring it gives a prompt that it does not take effect and forces 0. | Yes | 0\~912 | 0 |
+| -j | share_jfr | bool | Use shared JFR, that is, multiple jetties share one JFR. | Yes | true/false | Disabled |
+| -J | jettys | uint32_t | Number of jetties. Note: the theoretical upper limit depends on /sys/class/ubcore/udmaxx/max_jetty and chip capability, so no artificial upper limit is set. In multi-jetty scenarios of the control plane, each jetty pair consumes TP resources, so whether the test case can run also depends on the TP upper limit configured by the control plane. This limit is not described in the urma_perftest tool on the device side and depends on the control plane. BW tests only. | Yes | 1\~65535 (and not exceeding the chip limit) | 1 |
+| -K | token_policy | uint32_t | Configure token_policy. Valid for UB devices only. | Yes | 0\~3 | 0 |
+| -l(ASCII 108) | jfs_post_list | uint32_t | Number of send-side WQEs posted at a time. Cannot exceed jfs_depth. | Yes | Depends on other params | 1 |
+| -L | lock_free | bool | Configure Jetty's internal data structures as lock-free. | No | \- | Disabled |
+| -n | iters | uint64_t | Number of iterations. Note: conflicts with -D. | Yes | 5\~100000000 | BW: 50000 / LAT: 10000 |
+| -N | no_peak | bool | Cancel peak bandwidth calculation. BW test only. | No | \- | Disabled |
+| -O | priority | uint8_t | Configure JFS priority. When not specified, it is selected automatically: 0 if the device does not support tp capability query; otherwise, the first matching priority is looked up in the device capability table by RTP (by CTP if \--ctp is configured). When specified, the tool checks that the priority supports the selected tp type. | Optional | 0\~15 | Auto-selected |
+| -p | trans_mode | uint32_t | URMA transport mode: 0 = RM, 1 = RC, 2 = UM. UM supports SEND only and automatically uses UTP when \--ctp is not configured. | Yes | 0\~2 | 0 |
+| -P | port | uint16_t | Socket port number in TCP mode; management jetty id of the server side in UB mode, which must be the same on both sides and less than 1024. | Yes | Unrestricted | 21115 |
+| -Q | cq_mod | uint32_t | Generate a CQE every N completions on the send side. Automatically reduced if greater than jfs_depth. | Yes | 1\~1024 | 100 |
+| -r | jfr_post_list | uint32_t | Number of receive-side WQEs posted at a time. Only BW tests and send_lat are supported. | Yes | Greater than 0 | 1 |
+| -R | jfr_depth | uint32_t | Receive-side jetty depth. Upper bound is min(32768, chip max jfr depth). This parameter synchronously adjusts the default values of credit_threshold and credit_notify_cnt. | Yes | 1\~32768 | send / write tests: 512 / others: 1 |
+| -s | size | uint32_t | Single packet transfer size. Note: conflicts with -a. | Yes | Unrestricted | Atomic: 8 / BW: 65536 / LAT: 2 |
+| -S | server | char * | Server IP in X.X.X.X format in TCP mode, required for client; EID of the management channel of the server side in UB mode, required for client. | Yes | Unrestricted | 127.0.0.1 |
+| -T | jfs_depth | uint32_t | Send-side jetty depth. 15000 is a hard-coded static limit on the tool side. The actual available value is also limited by max_jfs_depth reported by the device; exceeding it reports an error in the resource creation stage. | Yes | 1\~15000 | BW: 128 / LAT: 1 |
+| -u | uboe | bool | Enable uboe. | Optional | \- | Disabled |
+| -w | warm_up | bool | Enable warm-up before perftest. Only effective for read/write/atomic BW tests. | No | \- | Disabled |
+| -y | infinite | uint32_t | Infinite mode for BW tests. Optional parameter specifies print interval in seconds (default 2). In infinite mode, pressing Ctrl-C on either side notifies the peer to exit as well. | Optional | \- | Disabled |
+| \-- | single_path | bool | Shorthand for `--bond_level port`, equivalent to port-level bonding. | Optional | \- | Disabled |
+| \- | inf_period_ms | uint32_t | Print bandwidth at ms granularity. Minimum granularity 50ms, must be a multiple of 50. Effective with -y. Takes precedence over the second-level interval of -y. Note: ~2ms tolerance. | Optional | Multiple of 50 | 0 |
+| \- | rate_limit | uint32_t | Rate limit value. Default unit: Gbps. Not applicable to non-BW, ATOMIC, and bidirectional send tests. | Optional | Unrestricted | 0 |
+| \- | rate_units | char | Rate limit units: MBps (M), Gbps (G)(default), or Kpps (P). | Optional | [MGP] | G |
+| \- | burst_size | uint32_t | Number of packets to send consecutively per burst when using rate limiter. Cannot be specified alone when rate limiting is not enabled. | Optional | Unrestricted (large values reduce accuracy) | jfs_depth config value |
+| \- | min_size | uint32_t | Lower bound of random IO size, BW tests only. Requires sge_num to be 1. | Optional | Not greater than \--max_size | \- |
+| \- | max_size | uint32_t | Upper bound of random IO size, BW tests only. | Optional | Not greater than -s | \- |
+| \- | bw_unit | char * | Bandwidth display unit. KB/MB/GB use a base of 1000, and KiB/MiB/GiB use a base of 1024. | Optional | KB / MB / GB / KiB / MiB / GiB | MiB |
+| \- | order_type | uint32_t | Order type. 0 = default order, 1 = OT (target order), 2 = OI (initiator order), 3 = OL (layer order), 4 = NO (no order). | Optional | 0\~4 | 0 |
+| \- | enable_ipv6 | bool | Enable IPv6 for server IP. Must be set when -S uses an IPv6 address. TCP management channel only. | Optional | \- | Disabled |
+| \- | bind_ip | char * | Locally bound IP in TCP mode. Not supported in UB mode. | Optional | \- | 0.0.0.0 |
+| \- | mgmt_proto | char * | Management channel protocol, tcp or ub. | Optional | tcp / ub | tcp |
+| \- | mgmt_addr | char * | EID of the local management channel in UB mode, required in UB mode. | Optional | \- | \- |
+| \- | enable_credit | bool | Enable credit-based flow control in send tests. Enabling may reduce throughput. In the send_bw test, this active flow control is introduced to solve the RNR problem and relies on the destination-side ordering guarantee of the write semantics; the current bandwidth test results are for reference only and are not taken as a URMA performance exit metric. Valid for send_bw only, not supported in UM mode. | No | \- | Disabled |
+| \- | credit_threshold | uint32_t | Threshold at which sender stops sending. Setting too high may cause packet loss. Configure according to the actual situation. | Yes | Unrestricted | jfr_depth * 3 / 4 |
+| \- | credit_notify_cnt | uint32_t | Number of packets received before notifying sender. <num\> is a configurable value. | Yes | Unrestricted | jfr_depth / 4 |
+| \- | jettys_pre_jfr | uint32_t | How many jetties share one JFR. | Optional | Unrestricted | jettys |
+| \- | seg_pre_jetty | bool | Enable one segment per jetty for testing. | Optional | \- | Disabled |
+| \- | enable_imm | bool | Enable immediate data test. The default jfr_depth is changed to 512. | Optional | \- | Disabled |
+| \- | enable_err_continue | bool | Continue sending when CR errors occur. BW tests only. Setting error_suspend to true at the same time is recommended. | Optional | \- | Disabled |
+| \- | error_suspend | bool | Configure the error handling mode of a JFS or the JFS embedded in a Jetty. true suspends the JFS after an error. When enable_err_continue is enabled, setting this parameter to true is recommended. | Optional | true/false | false |
+| \- | enable_notify | bool | Enable write_with_notify for WRITE tests. The tool fills a fixed notify data value. Conflicts with enable_imm. | Optional | \- | Disabled |
+| \- | enable_sync_stream | bool | Enable synchronized multi-stream transmission in multi-Jetty bandwidth tests. | Optional | \- | Disabled |
+| \- | enable_user_tp | bool | Enable user-mode connection setup. When enabled, user TP can be used without UVS. The transport mode is forced to RC, and duplex mode is required. | Optional | \- | Disabled |
+| \- | oor_en | bool | Enable out-of-order for user-mode connection setup. | Optional | \- | Disabled |
+| \- | spray_en | bool | Enable multipathing for user-mode connection setup. | Optional | \- | Disabled |
+| \- | cc_en | bool | Enable congestion control for user-mode connection setup. | Optional | \- | Disabled |
+| \- | cc_alg | uint32_t | Congestion control algorithm for user-mode connection setup. | Optional | [0, 7] | 0 |
+| \- | retry_num | uint32_t | Retry count for user-mode connection setup. | Optional | \- | 7 |
+| \- | ack_timeout | uint32_t | ACK timeout for user-mode connection setup. | Optional | \- | 15 |
+| \- | sge_num | uint32_t | Number of SGEs per WR. size must be divisible by sge_num. | Optional | Greater than 0 | 1 |
+| \- | jetty_id | uint32_t | User-specified jetty_id value; must be unique. | Optional | No static limit | 0 |
+| \- | enable_write_dirty | bool | Enable write dirty functionality. The argument is the write dirty period (milliseconds). The dirty thread is started only in BW tests. | Optional | \- | Disabled (period 50 ms) |
+| \- | pair_num | uint32_t | Enable multi-pair mode and set the number of connections. Server: set to client count; Client: set to server count. Auto-adjusts jetty count to match and requires \--seg_pre_jetty. jettys_pre_jfr is forced to 1 in LAT tests. | Optional | \- | Disabled |
+| \- | share_jfs | bool | Create only one JFS in multi-pair BW tests, and jfs_depth is multiplied by pair_num. Incompatible with RC transport mode. | Optional | \- | Disabled |
+| \- | async_import | \- | Enable asynchronous connection establishment. | Optional | \- | Disabled |
+| \- | tp_aware | bool | Enable transport-path-aware connection. | Optional | \- | Disabled |
+| \- | tp_reuse | bool | Allow TP reuse in RM mode. Invalid if \--tp_aware is not specified. | Optional | \- | Disabled |
+| \--ctp | ctp | bool | Use CTP. CTP is a simplified transport layer without connection management (connectionless). Not all environments support tp, while most environments support CTP, so it is recommended to specify it explicitly. Use `urma_admin show -w` to view the tp types supported by the device. | Optional | \- | Disabled |
+| \- | wait_jfc_timeout | int32_t | Timeout for urma_wait_jfc (in ms). 0 = return immediately; -1 = infinite wait; default 1000 (1s). | Optional | \- | 1000 |
+| \- | page_size | uint32_t | Memory page size. | Optional | Multiple of 4096 | 4096 |
+| \- | hugepage_size | char * | Hugepage size. Anonymous pages are used when huge pages are allocated. | Optional | 2MB / 1GB / ANY | Disabled |
+| \- | va | uint64_t | Specifies the virtual address of the local buffer, supporting decimal and hexadecimal (0x prefix). | Optional | \- | \- |
+| \- | sip | char * | Source IP address for uboe, required when -u is enabled. | Optional | \- | \- |
+| \- | dip | char * | Destination IP address for uboe, required when -u is enabled. | Optional | \- | \- |
+| \- | dscp | uint32_t | DSCP value. | Optional | \- | \- |
+| \- | vlan | uint32_t | VLAN ID. | Optional | \- | \- |
+| \- | sl | uint32_t | SL, range 0\~15. | Optional | 0\~15 | \- |
+| \- | bond_mode | char * | Path selection mode of the bonding device. standalone is the default mode, which selects the first available path each time without load balancing or failover resend; active_backup is active/standby; balance is load balancing. Takes effect only for devices whose name contains bonding_dev. | Optional | standalone / active_backup / balance | standalone |
+| \- | aggr_mode | char * | Alias of \--bond_mode. | Optional | Same as \--bond_mode | standalone |
+| \- | bond_level | char * | Granularity of bonding members. iodie means that each die uses the primary EID, one path per die; port means that the port EID of each physical port is an independent member. Takes effect only for devices whose name contains bonding_dev. | Optional | iodie / port | iodie |
+| \- | use_bonding | bool | Set the bonding flag, available only under the UB_AGG build option. | Optional | \- | Disabled |
+| \- | stdout | bool | Output the most detailed log directly (VVERBOSE level). | Optional | \- | Disabled |
+| -V | version | \- | Print version information. | No | \- | \- |
 
 urma_perftest parameter values are generally not validated; users should configure them within the recommended ranges. Configurations exceeding the recommended ranges are not guaranteed to operate normally.
+
+`bond_mode` determines how paths are selected among members, and `bond_level` determines the granularity of bonding members. The two can be combined, for example `--bond_mode balance --bond_level port` means load balancing among port-level members.
+
+Message size limits of SEND tests:
+
+| Mode | Maximum message size | Maximum order of -a |
+|---|---|---|
+| Non-CTP | 65536 bytes | 16 |
+| CTP | 4096 bytes | 12 |
+
+In -a mode there is no message size limit, but the order limit still applies. In addition, it is not recommended to use UM mode together with \--ctp, and the tool gives a warning.
 
 ![](figures/urma_info.png)
 
@@ -1787,7 +1857,7 @@ urma_perftest parameter values are generally not validated; users should configu
 
 4.  Read/atomic operations do not use inline_size; configuring -I will produce a warning and inline_size is forced to 0.
 
-5.  -J (multiple jetties) can only be configured in BW tests; configuring it in latency tests returns an error.
+5.  -J (multiple jettys) can only be configured in BW tests; configuring it in latency tests returns an error.
 
 6.  -N (no peak calculation) is only for BW tests; configuring it in latency tests returns failure.
 
@@ -1799,21 +1869,31 @@ urma_perftest parameter values are generally not validated; users should configu
 
 10. When jfs_post_list exceeds 1 in BW tests and cq_mod is 0, it is forced equal to jfs_post_list.
 
-11. When jfs_post_list exceeds 1 in BW tests and cq_mod is not 0: if jfs_post_list is not divisible by cq_mod, a warning is generated and failure is returned.
+11. When jfs_post_list exceeds 1 in BW tests and cq_mod is not 0: if jfs_post_list cannot divide cq_mod, a warning is generated and failure is returned. Flat API cannot be used at the same time in latency tests.
 
-12. In send/recv BW tests, when jfr_depth/jfs_depth is not divisible by jfr_post_list, an exception warning is reported but failure is not returned.
+12. In send/recv BW tests, when jfr_depth/jfs_depth is not divisible by jfr_post_list, jfr_depth and jfs_depth are automatically rounded up and a warning is reported, but failure is not returned.
 
 13. Two-sided operation -B can only be combined with BW tests; configuring it in latency tests returns an error.
 
 14. -f can only be configured when -b is also set; otherwise, an error is returned.
 
 15. Parameter values may be automatically adjusted under different test scenarios, including but not limited to:
+
     - Iteration mode (-n): if jfs_depth exceeds the iteration count, it is forced to the iteration count.
+
     - Iteration mode (-n) write operations: if jfr_depth exceeds the iteration count, it is forced to the iteration count.
+
+    - In send tests or when \--enable_imm is enabled, jfr_depth is automatically reduced if it exceeds "iteration count x number of jettys", and is incremented by 1 if it is odd.
+
     - When packet size exceeds the limit (8192) and -a, -e are configured with cq_mod = 0, cq_mod is forced to 1; cq_mod > 1 triggers a warning.
+
     - If cq_mod exceeds jfs depth, it is forced to jfs depth.
-    - With -a configured, the default packet size range is 2~8388608.
+
+    - With -a configured, the default packet size range is 2\~8388608.
+
     - Duration mode (-D): iteration count is auto-initialized to 0, no_peak is auto-enabled. Configuring -e or -a in this mode triggers a warning and returns failure.
+
+    - no_peak is auto-enabled in infinite mode (-y), on the side that does not specify -S in a send or imm BW test, and in BW tests where iters exceeds 50000.
 
 16. When jfs_post_list exceeds 1 in BW tests: if jfs_depth < jfs_post_list, a warning is generated and failure is returned.
 
@@ -1821,7 +1901,7 @@ urma_perftest parameter values are generally not validated; users should configu
 
 18. Rate limiting is only supported in BW tests. Rate limiting is not supported in infinite mode, atomic tests, or bidirectional send tests.
 
-19. Infinite mode (-y) conflicts with write_imm and send test bidirectional mode (-B).
+19. Infinite mode (-y) conflicts with write_imm and send test bidirectional mode (-B). Infinite mode is supported by BW tests only and cannot be used together with -a. When -y and -D are specified at the same time, duration must be greater than the print period.
 
 20. User-mode connection setup (enable_user_tp) is only supported on certain chips. Other connection parameters must be coordinated with the driver, otherwise flow interruption may occur.
 
@@ -1831,20 +1911,37 @@ urma_perftest parameter values are generally not validated; users should configu
 
 23. Multi-SGE tests depend on chip support; some chips (e.g., 1822 roce) cannot operate normally.
 
-24. When using shared JFR: cfg->jfr_depth * (cfg->jettys / cfg->jettys_pre_jfr) must be >= (cfg->jettys * cfg->jfr_post_list).
+24. When using shared JFR: cfg-\>jfr_depth * (cfg-\>jettys / cfg-\>jettys_pre_jfr) must be >= (cfg-\>jettys * cfg-\>jfr_post_list); jettys must be divisible by jettys_pre_jfr.
 
 25. UBoE connection setup requires --uboe with --sip and --dip. --dscp, --vlan, and --sl can be configured as needed.
 
 26. jfs_post_list, jfr_post_list, and jfr_depth parameters affect flow control thresholds. The use_jfce parameter affects the -B bidirectional flow and is temporarily not supported.
 
+27. jfs_depth cannot be greater than the product of jfc_depth and cq_mod; otherwise CQEs cannot be generated in time.
+
+28. When \--bond_level port is not specified for a bonding device, \--ctp must be specified at the same time. Bonding parameters take effect only for devices whose name contains bonding_dev.
+
+29. When bidirectional send and credit are enabled, cq_mod must be divisible by iters and less than half of iters; otherwise a warning is given.
+
+30. When credit is enabled on a bonding device in active_backup or balance mode, credit exhaustion may cause traffic to stall, and the tool gives a warning.
+
 ![](figures/urma_caution.png)
 
 - Rate limiting is only supported in BW tests; atomic and bidirectional send tests do not support rate limiting.
+
 - In software rate limiting scenarios, the actual effective value will be smaller than the configured value; the smaller the packet length, the larger the deviation.
+
 - The rate limit value must be less than the actual maximum bandwidth.
+
 - When configuring --rate_units P, --rate_limit must not be too small, otherwise it may appear stuck. burst_size must not exceed pps, otherwise execution is impossible.
+
 - When allocating huge pages, anonymous pages are used. If the environment does not support anonymous pages of corresponding size, the --hugepage_size option will cause the memory allocation to fail.
+
 - send_imm tests are not supported on some chips such as DPU smart NICs.
+
+- In the output of -h, the default value of -C for LAT is written as 1, while the actual default in the code is 512 for LAT. This document prevails.
+
+- Not all environments support tp, while most environments support CTP. It is recommended to explicitly add \--ctp.
 
 #### Example
 
@@ -1859,13 +1956,13 @@ urma_perftest parameter values are generally not validated; users should configu
 3.  On server X.X.X.X, execute:
 
     ```bash
-    urma_perftest write_lat -d hrn0_0 -n 100000 -a -I 128
+    urma_perftest write_lat -d hrn0_0 --ctp -n 100000 -a -I 128
     ```
 
 4.  On client Y.Y.Y.Y, execute:
 
     ```bash
-    urma_perftest write_lat -d hrn0_0 -S 10.151.151.77 -n 100000 -a -I 128
+    urma_perftest write_lat -d hrn0_0 --ctp -S 10.151.151.77 -n 100000 -a -I 128
     ```
 
 5.  Check results
@@ -1877,37 +1974,73 @@ urma_perftest parameter values are generally not validated; users should configu
 6.  Configure rate limiting
 
     ```bash
-    urma_perftest write_bw -d hrn0_0 -a --rate_limit 0.1 --rate_units G --burst_size 1
+    urma_perftest write_bw -d hrn0_0 -a --ctp --rate_limit 0.1 --rate_units G --burst_size 1
     ```
 
     ```bash
-    urma_perftest write_bw -d hrn0_0 -a -S 10.151.151.77 --rate_limit 0.1 --rate_units G --burst_size 1
+    urma_perftest write_bw -d hrn0_0 -a --ctp -S 10.151.151.77 --rate_limit 0.1 --rate_units G --burst_size 1
     ```
 
     ![](figures/urma-tool-perftest-06.png)
 
+7.  Other common combinations
+
+    ```bash
+    # Latency test with a specified message size and iteration count
+    urma_perftest write_lat -d udma1 --ctp -s 4096 -n 1000000
+
+    # Bandwidth test, from 2 to 2^20 in ascending order
+    urma_perftest read_bw -d udma1 --ctp -a 20
+
+    # Bandwidth test, runs for 20 seconds
+    urma_perftest write_bw -d udma1 --ctp -D 20
+
+    # Runs continuously, prints every 100 milliseconds
+    urma_perftest read_bw -d udma1 --ctp -y --inf_period_ms 100
+
+    # Bidirectional send bandwidth, RC mode
+    urma_perftest send_bw -d udma1 --ctp -p 1 -B
+
+    # Multiple jettys, an independent segment for each jetty, shared JFR
+    urma_perftest write_bw -d udma1 --ctp -J 8 --seg_pre_jetty --share_jfr true --jettys_pre_jfr 4
+
+    # Rate limit 10 Gbps, burst 64 packets
+    urma_perftest write_bw -d udma1 --ctp --rate_limit 10 --rate_units G --burst_size 64
+
+    # Bonding device, port-level load balancing
+    urma_perftest write_bw -d bonding_dev_0 --ctp --bond_mode balance --bond_level port
+
+    # Hugepage memory
+    urma_perftest read_bw -d udma1 --ctp --hugepage_size 2MB
+    ```
+
 ### 6.4.2 urma_admin
 
-The URMA framework presents the attributes of resources at different granularities through sysfs, including various attributes of jetty resources, port status, etc. The urma_admin tool can query device attributes and status via the command line, and can configure some attributes — such as updating the EID, switching the EID update mode, querying device attributes, etc.
+The URMA framework presents the attributes of resources at different granularities through sysfs, including various attributes of jetty resources, port status, etc. The urma_admin tool can query device attributes and status via the command line, and can configure some attributes — such as updating the EID, switching the EID update mode, querying device attributes, etc. urma_admin interacts with the kernel driver through netlink (UBCORE_GENL/UBAGG_GENL) and the character device (/dev/ubagg), and provides capabilities such as device information query, resource query, topology query, EID management, bonding device management, NPU-side resource query, DFX latency statistics, and system configuration.
+
+All commands require root permission or the CAP_NET_ADMIN capability.
 
 #### Command Format
 
 ```
-Usage: urma_admin <command> [options]
+Usage: urma_admin <command> [sub-command] [options]
 
 Commands:
   show          Show information
+  agg           Aggregation device operations
   dev           Device management operations
   eid           EID management operations
   main_ue_eid   Main UE EID query table operations
-  system        System configuration operations
-  agg           Aggregation device operations
+  npu           NPU-side resource and log operations
   perf          Control plane DFX latency tracer operations
+  system        System configuration operations
 
 Options:
   -h, --help     Show help and exit
   -V, --version  Show version and exit
 ```
+
+Adding `--help` after any command shows the detailed usage of that command, for example `urma_admin show --help`.
 
 #### Function Description
 
@@ -1941,10 +2074,20 @@ urma_admin system set eid_sharing {on|off}                       Enable or disab
 urma_admin agg add <eid> <dev_name>                              Add an aggregation device
 urma_admin agg del <eid>                                         Delete an aggregation device
 urma_admin agg expose <eid> <netns>                              Expose an aggregation device and related EIDs
+urma_admin npu <NPU_ID> show dev <dev> jfc [JFC_ID]              Show JFC resources on the NPU side
+urma_admin npu <NPU_ID> show dev <dev> jfs [JFS_ID]              Show JFS resources on the NPU side
+urma_admin npu <NPU_ID> show dev <dev> jfr [JFR_ID]              Show JFR resources on the NPU side
+urma_admin npu <NPU_ID> show dev <dev> jetty [JETTY_ID]          Show Jetty resources on the NPU side
+urma_admin npu <NPU_ID> show dev <dev> rc [RC_ID]                Show RC resources on the NPU side
+urma_admin npu <NPU_ID> show dev <dev> tp [TP_ID]                Show TPID list or a single TPID state on the NPU side
+urma_admin npu <NPU_ID> show dev <dev> tpreuse                   Show TPID reuse entries on the NPU side
+urma_admin npu <NPU_ID> set log_level <0-7>                      Set NPU log level
 urma_admin perf start                                            Start DFX collection
 urma_admin perf stop                                             Stop DFX collection
 urma_admin perf show                                             Show DFX statistics results
 ```
+
+The priority_info field in the output of `show --whole` (`-w`) lists the SL and tp type (rtp/ctp/utp bitmap) of each priority, which can be used to confirm whether the tp type required by urma_perftest and urma_ping is supported.
 
 #### Parameter Description
 
@@ -1952,21 +2095,41 @@ urma_admin perf show                                             Show DFX statis
 |---|---|---|---|---|
 | `<dev>` | Device name, for example udma1 | Required | String up to 63 bytes | None |
 | `<netns>` | Network namespace path, for example /proc/$pid/ns/net | Required | Valid namespace path | None |
-| `<eid_idx>` | EID index | Required | 0~65535 | None |
+| `<eid_idx>` | EID index | Required | 0\~65535 | None |
 | `<eid>` | EID value | Required | IPv4, IPv6, or mapped EID string | None |
 | `<main_ue_eid>` | Main UE EID mapped from one or more EIDs | Required | IPv4, IPv6, or mapped EID string | None |
+| `<dev_name>` | Bonding device name, for example bonding_dev_0 | Required for agg add | String up to 63 bytes | None |
+| `<NPU_ID>` | ID of the remote NPU | Required for npu | \- | None |
 | `<node_id>` | Topology node ID | Optional | uint32_t | Current node |
-| --brief | In show command, show bonding devices first if they exist | Optional | - | Enabled |
-| --all | In show command, show all devices | Optional | - | Disabled |
-| --whole | In show command, show complete device information | Optional | - | Disabled |
-| --sl | Service level for dev set sl | Required for dev set sl | 0~255 | None |
-| --priority | Priority for dev set sl | Required for dev set sl | 0~255 | None |
-| dev_sharing | Device namespace sharing mode | Required for system set | - | None |
-| eid_sharing | EID namespace sharing mode | Required for system set | - | None |
+| [ID] | Resource ID, for example JFS_ID, JETTY_ID, or TP_ID | Optional | \- | All resources of that type are listed when omitted |
+| --dev | Device name in the show command | Optional | \- | None |
+| --brief | In show command, show bonding devices first: only bonding devices are displayed if they exist; otherwise all udma devices are displayed | Optional | \- | Enabled |
+| --all | In show command, show all devices | Optional | \- | Disabled |
+| --whole | In show command, show complete device information | Optional | \- | Disabled |
+| --sl | Service level for dev set sl | Required for dev set sl | 0\~255 | None |
+| --priority | Priority for dev set sl | Required for dev set sl | 0\~15 | None |
+| dev_sharing | Device namespace sharing mode | Required for system set | \- | None |
+| eid_sharing | EID namespace sharing mode | Required for system set | \- | None |
 | {on\|off} | Sharing switch | Required for system set dev_sharing/eid_sharing | on/off | None |
 | {static\|dynamic} | EID mode | Required for eid set mode | static/dynamic | None |
+| log_level | NPU log level | Required for npu set | 0\~7 | None |
 
 [] indicates optional parameters; <\> indicates required parameters.
+
+`seg` resources are keyed by token id. When the device name is `bonding_dev*`, `show dev` goes through the dedicated query path of the bonding device and displays the bonding device and its physical device information.
+
+NPU log level definitions:
+
+| Value | Level |
+|---|---|
+| 0 | EMERG |
+| 1 | ALERT |
+| 2 | CRIT |
+| 3 | ERR |
+| 4 | WARNING |
+| 5 | NOTICE |
+| 6 | INFO |
+| 7 | DEBUG |
 
 urma_admin show -w parameter notes:
 
@@ -1997,6 +2160,87 @@ urma_admin show -w parameter notes:
     - ACC = 256
     - Example: congestion_ctrl_alg = 0x13 means [NONE(1) | DCQCN(2) | LDCP_AND_CAQM(16)]
 
+**Global Options**
+
+The following options are parsed before the command. They are mainly used for legacy commands, and some are also available in new commands:
+
+| Option | Description |
+|---|---|
+| -h, --help | Shows the help |
+| -V, --version | Shows the version |
+| -d, --dev `<dev_name>` | Device name |
+| -b, --brief | Displays bonding devices only |
+| -a, --all | Displays all devices |
+| -w, --whole | Displays complete information |
+| -e, --eid `<eid>` | EID value |
+| -m, --eid_mode | Switches to dynamic EID mode (static mode without -m) |
+| -v, --ue_idx `<idx>` | UE index; 0xffff or omitted means MUE |
+| -i, --idx `<idx>` | EID index, default 0 |
+| -n, --ns `<path>` | Network namespace path |
+| -M, --ns_mode <0\|1> | Namespace mode: 0 exclusive, 1 shared |
+| -R, --resource_type `<type>` | Resource type, see the table below |
+| -k, --key `<key>` | Resource key, usually the resource ID |
+| -K, --key_ext `<key_ext>` | Extended key of tp resources |
+| -C, --key_cnt `<cnt>` | Key count of rc resources |
+| -p, --priority `<0-15>` | Priority number |
+| -s, --sl `<sl>` | SL number |
+
+Values of -R resource types:
+
+| Value | Statistics query (show_stats) | Resource query (show_res / list_res) |
+|---|---|---|
+| 1 | tp_id / vtp (not supported) | tp_id / vtp (not supported) |
+| 2 | tp (not supported) | tp (not supported) |
+| 3 | tpg (not supported) | tpg (not supported) |
+| 4 | jfs | utp (not supported) |
+| 5 | jfr | jfs |
+| 6 | jetty | jfr |
+| 7 | jetty group (not supported) | jetty |
+| 8 | dev (no key required) | jetty group |
+| 9 | \- | jfc |
+| 10 | \- | rc |
+| 11 | \- | seg |
+| 12 | \- | dev ta (not supported) |
+| 13 | \- | dev tp (not supported) |
+
+**Legacy Commands (Deprecated)**
+
+The following commands can still be executed, but a deprecation warning is printed at runtime. The corresponding new commands are recommended:
+
+| Legacy command | Description | New command |
+|---|---|---|
+| `add_eid <-d dev> <-i idx> [-n ns]` | Adds an EID, used for uvs only, not supported by the control plane | `eid add` |
+| `del_eid <-d dev> <-i idx>` | Deletes an EID, used for uvs only, not supported by the control plane | `eid del` |
+| `set_eid_mode <-d dev> [-m]` | Switches the EID mode of a MUE device; dynamic with -m | `eid set <dev> <idx> mode` |
+| `show_stats <-d dev> <-R type> <-k key>` | Queries device running statistics, not supported by the control plane | \- |
+| `show_res <-d dev> <-R type> [-k key] [-K key_ext] [-C key_cnt]` | Queries device resources | `show dev <DEV> <resource>` |
+| `list_res <-d dev> <-R type> [...]` | Lists device resources | `show dev <DEV> <resource>` |
+| `set_ns_mode <-M 0\|1>` | Sets the namespace mode of the device | `system set dev_sharing` |
+| `set_dev_ns <-d dev> <-n ns>` | Sets the network namespace of the device | `dev set <dev> ns` |
+
+![](figures/urma_info.png)
+
+Common return values of the npu sub-command:
+
+| Return value | Meaning |
+|---|---|
+| -ENODEV | The NPU or device does not exist. Check NPU_ID and DEV |
+| -EOPNOTSUPP | NPU resource query is not supported |
+| -EMSGSIZE | Query result is too large |
+| -EPERM / -EACCES | Insufficient permission |
+| -EIO | H2D query failed. Confirm that the H2D link has been established |
+| -EPROTO | Abnormal format of H2D returned data |
+| -EINVAL | Invalid query parameter |
+| -ENODATA | No NPU resource data returned |
+
+The output of perf show consists of two parts:
+
+1. Kernel DFX statistics: lists the sample count, average, min, max, p90, p99, and p9999 latency (in ns) by record type.
+
+2. JFCE count statistics: lists the total jfce count and threshold count by device (displayed only when jfce count information exists).
+
+system show outputs two items, DEV_NS_SHARED and EID_NS_SHARED, with values on/off. unknown is displayed if the kernel does not report the value.
+
 #### Example
 
 ```
@@ -2021,11 +2265,203 @@ urma_admin show -w parameter notes:
 # urma_admin perf show
 ```
 
+Examples of new commands:
+
+```bash
+# View complete information of all devices
+urma_admin show --all --whole
+
+# View the topology of the current node
+urma_admin show topo
+
+# View the JFS resources of a device
+urma_admin show dev udma1 jfs
+
+# Create a bonding device and expose it to a namespace
+urma_admin agg add <eid> bonding_dev_0
+urma_admin agg expose <eid> /proc/11962/ns/net
+
+# Set the SL of priority 2 to 3
+urma_admin dev set udma1 sl --sl 3 --priority 2
+
+# Statically add an EID and then restore dynamic mode
+urma_admin eid add udma1 0 <eid>
+urma_admin eid set udma1 0 mode dynamic
+
+# View NPU-side JFS resources and adjust the log level
+urma_admin npu 0 show dev udma1 jfs
+urma_admin npu 0 set log_level 7
+
+# Collect and view control-plane latency
+urma_admin perf start
+urma_admin perf stop
+urma_admin perf show
+```
+
 ![](figures/urma_caution.png)
 
 1. urma_admin operations use rsyslog to redirect logs to /var/log/umdk/urma/urma_admin.log. Size-based rotation, compression, and retention depend on logrotate. Frequent short-interval command invocations may prevent log rotation.
 
-2. `urma_admin show dev <DEV> jfc/jfs/jfr/jetty/jetty_group/rc/seg [ID]` is not supported on NPU.
+2. `urma_admin show dev <DEV> jfc/jfs/jfr/jetty/jetty_group/rc/seg [ID]` is not supported on NPU. Use `urma_admin npu <NPU_ID> show dev <DEV> ...` to query the NPU side.
+
+3. ubc devices and bonding devices do not support the eid add/del/set operations.
+
+4. agg add/del are issued through the /dev/ubagg character device, which must exist.
+
+### 6.4.3 urma_ping
+
+urma_ping checks whether the URMA link between the local side and the peer is reachable, and measures the round-trip time (RTT) and packet loss rate. It is used in a similar way to IP ping, but is based on the SEND semantics of URMA, and the destination address is an EID instead of an IP address.
+
+#### Command Format
+
+```
+urma_ping [option] <destination>
+```
+
+`<destination>` is required and can be a primary EID or a bonding EID.
+
+#### Function Description
+
+urma_ping works as follows:
+
+1. Resolve source and destination EIDs: queries the ubcore topology through netlink and normalizes both the destination EID and the source EID to primary EIDs.
+
+2. Create resources: creates a context, segment, jetty, jfr, and jfc on the device corresponding to the source EID, and then imports the jetty of the peer.
+
+3. Send and receive packets: each packet is sent with `SEND_IMM`, and the sequence number is carried in the immediate data. After the peer replies, the tool waits for an event on the receive jfc and polls the CQE. A reply is valid only if its immediate data matches the sequence number.
+
+4. Statistics: after all packets are sent, the tool prints the packet loss rate and the minimum, average, maximum, and standard deviation of RTT.
+
+Fixed configuration (cannot be changed through parameters):
+
+| Item | Value |
+|---|---|
+| Transport mode | RM |
+| tp type | CTP |
+| Peer jetty id | 5 (well-known) |
+| Send / receive depth | 1024 / 1024 |
+
+The priority does not need to be specified; the tool selects it automatically. The peer must have a responder listening on the well-known jetty id 5; otherwise the packets time out.
+
+EID format: both `<destination>` and `-I` support the following three notations.
+
+| Notation | Example | Description |
+|---|---|---|
+| IPv6 address | 2001:db8::1 | Used as an EID as is |
+| IPv4 dotted decimal | 192.168.1.10 | Mapped to an EID in the form of ::ffff:192.168.1.10 |
+| Integer | 12345, 0x1234 | Also mapped to an EID in the IPv4 form; decimal, hexadecimal (0x prefix), and octal (0 prefix) are supported |
+
+An all-zero EID is considered invalid.
+
+EID resolution rules:
+
+- If a primary EID is passed in: within the same entity and the same chip, the largest primary EID is used as the actual destination EID.
+
+- If a bonding EID is passed in: the first UE with a primary EID under the bonding device is taken, and then normalized according to the rule above.
+
+- If `-I` is specified: used directly without normalization.
+
+- If `-I` is not specified: `bonding_dev_0` with an EID is preferred, then any `bonding_dev` with an EID, and the device must have only one EID. The tool then looks for the UE whose chip id is the same as that of the destination in the local topology and uses its primary EID.
+
+Running behavior:
+
+- After sending, the tool posts a receive WR and then waits for the reply. A reply whose sequence number does not match is discarded and waiting continues.
+
+- A reply timeout outputs `Request timeout for seq=N`, and the packet is counted as lost.
+
+- If the CQE status of the reply is not SUCCESS, `From <EID> seq=N cr_status=<status>` is output, and the packet is also counted as lost.
+
+- Pressing Ctrl-C immediately prints the statistics and exits.
+
+- Errors such as send failure and jfc event wait failure terminate the ping, and the statistics are not output.
+
+#### Parameter Description
+
+| Parameter | Valid Range | Required | Default | Description |
+|---|---|---|---|---|
+| <destination\> | EID | Required | None | Destination primary EID or bonding EID |
+| -c <count\> | Greater than 0 | Optional | 4294967295 | Number of packets to send |
+| -I <eid\> | EID | Optional | Auto-selected | Local primary EID used to ping |
+| -i <interval\> | No static limit | Optional | 1 | Interval between packets, in seconds. No wait after the last packet is sent |
+| -s <size\> | 1\~4096 | Optional | 4 | Packet size, in bytes. Also limited by the device max_msg_size |
+| -w <deadline\> | No static limit | Optional | 0 (unlimited) | Upper limit of the total running time, in seconds. Stops sending after it is reached |
+| -W <timeout\> | No static limit | Optional | 1 | Timeout of a single reply, in seconds. 0 means wait forever |
+| -q | \- | Optional | Off | Quiet mode; outputs the first line and statistics only |
+| -v, --verbose | \- | Optional | NORMAL | Verbose output; raises the log level by one each time it is specified |
+| -h, --help | \- | Optional | None | Shows the help and exits |
+| -V, --version | \- | Optional | None | Shows the version and exits |
+
+Log levels:
+
+| Level | Output |
+|---|---|
+| QUIET (-q) | First line `URMA_PING ...` and statistics |
+| NORMAL (default) | On top of QUIET, the result, timeout, and deadline prompt of each packet |
+| VERBOSE (-v) | On top of NORMAL, count / interval / size / deadline / timeout / priority, the EID normalization process, and the elapsed time after each packet |
+| VVERBOSE (-vv) | On top of VERBOSE, internal logs of the URMA library |
+
+Error messages are always output to stderr and are not affected by -q.
+
+#### Example
+
+```bash
+# Ping the peer with default parameters
+urma_ping <destination EID>
+
+# Send 10 packets
+urma_ping -c 10 <destination EID>
+
+# Specify the local source EID
+urma_ping -I <local primary EID> <destination EID>
+
+# Packet size 1024 bytes, interval 0 seconds
+urma_ping -c 1000 -s 1024 -i 0 <destination EID>
+
+# Total duration up to 30 seconds, single reply timeout 2 seconds
+urma_ping -w 30 -W 2 <destination EID>
+
+# Specify the local source EID and view the EID normalization process
+urma_ping -v -I <local primary EID> <destination EID>
+```
+
+Example output:
+
+```
+URMA_PING <destination EID> 4 bytes of data.
+4 bytes from <destination EID>: seq=1 time=0.082 ms
+4 bytes from <destination EID>: seq=2 time=0.079 ms
+4 bytes from <destination EID>: seq=3 time=0.081 ms
+
+--- ping statistics ---
+3 packets transmitted, 3 received, 0.0% packet loss, time 2016ms
+rtt min/avg/max/mdev = 0.079/0.081/0.082/0.001 ms
+```
+
+![](figures/urma_info.png)
+
+Common errors:
+
+| Error message | Cause and action |
+|---|---|
+| Destination EID is required | No destination EID specified |
+| Invalid destination EID: ... | The destination EID is malformed or all-zero |
+| Size must be less than or equal to 4096 | -s exceeds 4096 |
+| Ping message size %u exceeds device max msg size %u. | -s exceeds the maximum message size of the device |
+| Failed to get destination ubagg topo | Topology query failed. Check netlink and the driver status |
+| Failed to find the destination primary EID. | The destination EID does not exist in the topology |
+| Failed to find first bonding device. | No bonding device with an EID locally. Use -I to specify the source EID |
+| Multiple EIDs found for bonding_dev. | The local bonding device has multiple EIDs. Use -I to specify the source EID |
+| Failed to find the source primary EID. | No local UE has the same chip id as the destination |
+| Failed to import target urma jetty. | The peer jetty is unreachable, or the peer has no well-known jetty id 5 |
+| Request timeout for seq=N | Reply timeout. Check the responder on the peer and the link |
+
+![](figures/urma_caution.png)
+
+1. In the output of -h, the default value of -c is written as INT_MAX, while the actual default in the code is UINT32_MAX (4294967295). This document prevails.
+
+2. If neither -c nor -w is specified, the tool runs until terminated by Ctrl-C.
+
+3. If there is no bonding device locally, the source EID must be specified with -I.
 
 ## 6.5 DFX Diagnostics
 

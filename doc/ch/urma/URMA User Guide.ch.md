@@ -43,7 +43,6 @@
         - [5.2.3 Segment管理](#523-segment管理)
         - [5.2.4 异常事件](#524-异常事件)
         - [5.2.5 设备属性](#525-设备属性)
-        - [5.2.6 token安全传输](#526-token安全传输)
     - [5.3 数据面](#53-数据面)
         - [5.3.1 单边操作](#531-单边操作)
         - [5.3.2 双边操作](#532-双边操作)
@@ -61,6 +60,7 @@
     - [6.4 工具手册](#64-工具手册)
         - [6.4.1 urma_perftest](#641-urma_perftest)
         - [6.4.2 urma_admin](#642-urma_admin)
+        - [6.4.3 urma_ping](#643-urma_ping)
     - [6.5 DFX维测](#65-dfx维测)
         - [6.5.1 URMA日志](#651-urma日志)
 
@@ -1613,6 +1613,8 @@ send_bw Test for send bandwidth.
 atomic_bw Test for atomic bandwidth.
 ```
 
+测试命令必须写在选项之前。`-h`/`--help`打印帮助信息，`-V`/`--version`打印版本信息，这两个选项不需要携带测试命令。
+
 #### 功能描述
 
 ```
@@ -1634,9 +1636,28 @@ atomic_bw Test for atomic bandwidth.
 原子操作带宽测试client端：urma_perftest atomic_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\> -A cas
 ```
 
+常用启动方式：
+
+```bash
+# TCP管理通道：server端不指定-S，client端通过-S指向server
+urma_perftest read_bw -d udma1 --ctp                                         # server端
+urma_perftest read_bw -d udma1 --ctp -S 192.168.1.10                         # client端
+
+# UB管理通道：不依赖TCP，需要部署UVS
+urma_perftest write_bw -d udma1 --ctp --mgmt_proto ub --mgmt_addr <本地EID> -P 100                                  # server端
+urma_perftest write_bw -d udma1 --ctp --mgmt_proto ub --mgmt_addr <本地EID> -S <server端EID> -P 100                  # client端
+
+# bonding聚合设备
+urma_perftest write_bw -d bonding_dev_0 --ctp --bond_mode balance --bond_level port
+```
+
+关于tp类型：并非所有环境都支持tp，大部分环境都支持CTP，建议在命令中显式加上`--ctp`。可以使用`urma_admin show -w`查看设备支持的tp类型。
+
+两端建链后交换配置并做一致性校验，以下字段不一致会报错退出：测试命令（cmd）、`all`、`atomic_type`、`duration`、运行模式（按迭代次数/按时长/infinite）、`jettys`（多对多模式除外）、`token_policy`、`iters`。因此`-n`、`-D`、`-y`、`-B`、`-a`等影响测试规模的参数两端必须一致。
+
 #### 参数说明
 
-urma_perftest参数
+urma_perftest参数（`-h`输出）：
 
 ```
 Options:
@@ -1730,77 +1751,128 @@ Options:
   --bond_level                Set bonding device level, support: iodie, port.
 ```
 
+`-h`输出中未列出、但工具已支持的参数（`--mgmt_proto`、`--mgmt_addr`、`--aggr_mode`、`--single_path`、`--min_size`、`--max_size`、`--bw_unit`、`--va`、`--stdout`等）以下表为准。
+
+**默认取值**
+
+未指定时，带宽测试与时延测试的默认取值不同：
+
+| 参数 | 带宽测试 | 时延测试 |
+|---|---|---|
+| -n, --iters | 50000 | 10000 |
+| -s, --size | 65536 | 2（原子操作固定为8） |
+| -T, --jfs_depth | 128 | 1 |
+| -C, --jfc_depth | 4096 | 512 |
+| -R, --jfr_depth | send / write为512，其他为1 | 同左 |
+| -Q, --cq_mod | 100 | 100（read/write/atomic强制为1） |
+
+传输模式默认RM，jetty模式默认duplex，`order_type`默认0，管理通道默认TCP。
+
+**参数列表**
 
 | 符号 | 参数名称 | 参数类型 | 说明 | 是否输入参数 | 取值范围 | 默认取值 |
 |---|---|---|---|---|---|---|
-| 符号          | 参数名称            | 参数类型 | 说明                                                                                                                                                                                                                                                       | 是否输入参数 | 取值范围                             | 默认取值                       |
-| -a            | all                 | uint32_t | 是否自动测试并输出包长从2到2^23结果，注意该参数与-s冲突；可选参数指定order(即2次幂数)                                                                                                                                                                                                                               | 可选         | 1\~23                                | 16                             |
-| -A            | atomic_type         | enum     | 原子操作类型                                                                                                                                                                                                                                               | 是           | cas或faa                             | cas                            |
-| -b            | simplex_mode        | bool     | 是否开启simplex_mode也就是单工模式。在 simplex 模式下，数据传输只在一个方向上进行，例如 JFS（Jetty for Send）或 JFR（Jetty for Receive）。当前urma_perftest工具在simplex_mode下未支持用户代建链，在CLOS组网下，公知jetty通信的primary EID概率不通，因此此组网的urma_perftest可能建链不通，非工具问题，请确认环境组网后开展测试。                                                                                                             | 否           | \-                                   | 默认关闭                       |
-| -B            | bidirection         | bool     | 这个选项的作用是在进行带宽测试时，测量数据在两个方向上的传输速率，即从发送方到接收方，以及从接收方返回到发送方的速率。在默认情况下，如果没有使用 -B 选项，测试工具会默认执行单向带宽测试，仅测量数据从发送方到接收方的传输速率。                           | 否           | \-                                   | 默认关闭                       |
-| -c            | jfc_inline          | bool     | 是否启用jfc_inline，启动时，它允许将小数据包（通常小于8字节或16字节）直接写入到CQE（Completion Queue Entry，完成队列项）中                                                                                                                                 | 否           | \-                                   | 默认关闭                       |
-| -C            | jfc_depth           | uint32_t | jfc深度，对于带宽测试（bw），默认的JFC深度是 4096；对于IP带宽测试（ip bw），默认的JFC深度是 1024；对于延迟测试（lat），默认的JFC深度是1                                                                                                                    | 是           | 0 \~ U32_MAX                         | 时延测试：1 / 带宽测试4096                   |
-| -d            | dev                 | char *  | 设备名称                                                                                                                                                                                                                                                   | 是           | \-                                   | \-                             |
-| -D            | duration            | uint32_t | 指定用例运行时长，单位s，注意该配置与-n冲突，该设置会覆盖掉iter                                                                                                                                                                                            | 是           | 4 \~ U32_MAX                         | 5                              |
-| -e            | use_jfce            | bool     | 是否采用事件通知机制                                                                                                                                                                                                                                       | 否           | \-                                   | 默认关闭                       |
-| \--eid idx    | eid index           | uint32_t | EID（Entity ID）是网络通信中设备的唯一标识符，它在URMA的上下文中用于定义和管理网络通信的端点。                                                                                                                                                             |              |                                      |                                |
-| -E            | err_timeout         | uint8_t  | 创建jfs或jetty时，指定作为发送端的错误超时参数，超时时间为4.096*(2^err_timeout)                                                                                                                                                                          | 是           | 0\~31                                | 17                             |
-| -f            | use_flat_api        | bool     | 指定采用urma_send/urma_recv/urma_read/urma_write等四种数据面接口，必须搭配jfs/jfr使用,flat API 是相对于更底层的接口,仅在 simplex mode 下有效                                                                                                               | 否           | \-                                   | 默认关闭                       |
-| -F            | cpu_freq_f          | bool     | 采用不同算法获取CPU负载差异较大时，是否上报异常告警                                                                                                                                                                                                        | 否           | \-                                   | 默认关闭                       |
-| -h            | help                | \-       | 打印使用说明                                                                                                                                                                                                                                               | 否           | \-                                   | \-                             |
-| -I(ASCII 73)  | inline_size         | uint32_t | 内联值                                                                                                                                                                                                                                                     | 是           | 0\~912                               | 时延测试默认220，带宽测试默认0 |
-| -j            | share_jfr           | bool     | 是否采用共享jfr                                                                                                                                                                                                                                            | 是           | true/false                           | 默认关闭                       |
-| -J            | jettys              | uint32_t | jetty的数量。*说明：jetty数量理论上限取决于/sys/class/ubcore/udmaxx/max_jetty规格，与芯片能力有关，因此不设置人为上限；管控面多jetty场景，会针对每对jetty消耗tp资源，因此用例能否执行，也取决于管控面配置的tp上限，这一上限不在端侧urma_perftest工具说明，取决于管控面 | 是           | 1\~NA*（NA*参见jetty数量的说明）     | 1（取65535与芯片真实jetty数量上限的小值）                              |
-| -K            | token_policy        | uint32_t | 配置token_policy策略                                                                                                                                                                                                                                       | 是           | 0\~3                                 | 0                              |
-| -n            | iters               | uint64_t | 迭代次数，注意该参数与-D冲突                                                                                                                                                                                                                               | 是           | 最小值为5，默认值为1000             | 带宽测试：50000 / 时延测试：10000                |
-| -N            | no_peak             | bool     | 取消带宽的峰值计算，注意该参数仅用于带宽测试                                                                                                                                                                                                               | 否           | \-                                   | 默认关闭                       |
-| -l(ASCII 108) | jfs_post_list       | uint32_t | 发送端WQE的数量                                                                                                                                                                                                                                            | 是           | 与其他参数相关                       | 1                              |
-| -L            | lock_free           | bool     | 命令中使用-L, \--lock_free选项时，Jetty内部的数据结构将被配置为无锁的。                                                                                                                                                                                    | 否           | \-                                   | 默认关闭                       |
-| -O            | priority            | uint8_t  | 配置jfs的优先级                                                                                                                                                                                                                                            | 是           | 0\~15                                | 15                             |
-| -p            | trans_mode          | uint32_t | 配置urma的传输模式，0是RM模式，1是RC模式，2是UM模式                                                                                                                                                                                                        | 是           | 0\~2                                 | 0                              |
-| -P            | port                | uint16_t | socket连接使用的端口号                                                                                                                                                                                                                                     | 是           | 无限定                               | 21115                          |
-| -Q            | cq_mod              | uint32_t | 发送端每隔多少次产生一次cq                                                                                                                                                                                                                                 | 是           | 1\~1024                              | 100                            |
-| -r            | jfr_post_list       | uint32_t | 接收端WQE的数量                                                                                                                                                                                                                                            | 是           | 无限定，具体参见说明                 | 1                              |
-| -R            | jfr_depth           | uint32_t | 接收端jetty的深度。实际上是32768与真实芯片最大jfr深度的最大值，两者取小值作为上限                                                                                                                                                                          | 是           | 1\~32768                             | 收发时延/收发带宽测试：512 / 其他测试：1     |
-| -s            | size                | uint32_t | 传送单包的大小，注意该参数与-a冲突，两个参数不要同时使用                                                                                                                                                                                                   | 是           | 无限定                               | 原子操作测试：固定为8 / 带宽测试：65536 / 时延测试：2          |
-| -S            | server              | char *  | server端的ip，格式为X.X.X.X，是client端的必填项，默认值是127.0.0.1                                                                                                                                                                                         | 是           | 无限定                               | 127.0.0.1                      |
-| -T            | jfs_depth           | uint32_t | 发送端jetty的深度                                                                                                                                                                                                                                          | 是           | 1\~15000                             | 带宽测试：128 / 时延测试：1                    |
-| -w            | warm_up             | bool     | 指定运行perftest之前开启预热模式,仅在读/写/原子操作的带宽测试中可生效                                                                                                                                                                                      | 否           | \-                                   | 默认关闭                       |
-| -y            | infinite            | uint32_t | 带宽测试下指定无限模式；可选参数指定间隔打印数据的时间，单位秒，默认为2秒                                                                                                                                                                                                                                   | 可选         | \-                                   | 2                              |
-| \--           | single_path         | bool     | 聚合设备工作模式选项，开启意味着所有网络流量都将通过聚合设备中的一个选定的物理接口传输                                                                                                                                                                     | 可选         |                                      | false                          |
-|               | inf_period_ms       | uint32_t | 配置ms级打印带宽信息。infinite mode为持续进行的带宽（BW）测试。最小粒度50ms，并且必须是50ms的倍数，同时需要配置-y的时候生效。当既配置-y时间，又配置\--inf_period_ms参数，会以\--inf_period_ms为主。注意：会存在2ms内的误差                                                                                                | 可选         | 50的倍数                             | 0                              |
-| \-            | rate_limit          | uint32_t | 设置限速值，默认单位是Gbps                                                                                                                                                                                                                                 | 可选         | 无限定                               | 0                              |
-| \-            | rate_units          | char     | 限速值的单位，MBps (M), Gbps (G)(default) or Kpps (P)                                                                                                                                                                                                      | 可选         | [MGP]                              | G                              |
-| \-            | burst_size          | uint32_t | 每次连续发送多少个报文，用于均衡流量,这个选项允许你指定在使用流量限制器（rate limiter）时，每次发送数据包（packets）的批量大小                                                                                                                             | 可选         | 无限定，配置过大会导致限速不准确     | jfs_depth配置值                |
-|               | order_type          | uint32_t | 配置保序类型。0表示默认保序，1表示OT（target order），2表示OI（initiator order），3表示OL（layer order），4表示NO（no order）                                                                                                                               | 可选         | 0\~4                                 | 0                              |
-|               | enable_ipv6         | bool     | server_ip使能IPv6，-S配置IPv6地址时必须配置该参数                                                                                                                                                                                                          | 可选         |                                      | 默认关闭                       |
-|               | enable_credit       | bool     | 在send测试时，是否开启credit流控，开启会导致流量下降。send_bw测试中为解决RNR问题引入了enable_credit主动流控，该功能依赖write语义目的端保序，当前带宽测试结果仅供参考，不作为URMA性能出口指标。 | 否           |                                      | 默认关闭                       |
-|               | credit_threshold    | uint32_t | 指定发送端判断收包来不及处理的阈值。配置过大可能丢包。具体需要根据实际情况配置                                                                                                                                                                             | 是           | 不限定                               | jfr_depth * 3 / 4             |
-|               | credit_notify_cnt   | uint32_t | 这个参数用于配置在接收方接收到一定数量的包后，向发送方发送通知的机制。这里的 <num\> 是一个可配置的数值，用于设置接收方在多少个包之后发送一次通知给发送方。                                                                                                | 是           | 不限定                               | jfr_depth / 4                  |
-|               | jettys_pre_jfr      | uint32_t | 指定多少个jetty共享一个jfr                                                                                                                                                                                                                                 | 可选         | 不限定                               | jettys                         |
-|               | seg_pre_jetty       | bool     | 使能每个jetty都配置一个seg用于测试                                                                                                                                                                                                                         | 可选         |                                      | 默认关闭                       |
-|               | enable_imm          | bool     | 使能imm测试                                                                                                                                                                                                                                                | 可选         |                                      | 默认关闭                       |
-|               | enable_err_continue | bool     | 当发生cr错误时，使能继续发包。建议同时配置error_suspend为true                                                                                                                                                                                               | 可选         |                                      | 默认关闭                       |
-|               | error_suspend       | bool     | 配置JFS或Jetty内嵌JFS的异常处理模式，true表示异常后挂起。建议开启enable_err_continue时同步配置为true                                                                                                                                                          | 可选         | true/false                           | false                          |
-|               | enable_notify       | bool     | 在WRITE测试中使能write_with_notify，通知数据由工具固定填充                                                                                                                                                                                                 | 可选         |                                      | 默认关闭                       |
-|               | enable_sync_stream  | bool     | 在多Jetty带宽测试中使能同步多流发送                                                                                                                                                                                                                         | 可选         |                                      | 默认关闭                       |
-|               | enable_user_tp      | bool     | 使能用户态建链，当这个选项被启用时，用户 TP 可以用于数据传输，而无需使用通用虚拟交换机（UVS）                                                                                                                                                              | 可选         |                                      | 默认关闭                       |
-|               | oor_en              | bool     | 用户态建链开启乱序选择                                                                                                                                                                                                                                     | 可选         |                                      | 默认关闭                       |
-|               | spray_en            | bool     | 用户态建链开启多路径                                                                                                                                                                                                                                       | 可选         |                                      | 默认关闭                       |
-|               | cc_en               | bool     | 用户态建链开启拥塞控制算法                                                                                                                                                                                                                                 | 可选         |                                      | 默认关闭                       |
-|               | cc_alg              | uint32_t | 用户态建链配置拥塞控制算法                                                                                                                                                                                                                                 | 可选         | [0, 7]                             | 0                              |
-|               | retry_num           | uint32_t | 用户态建链配置重试次数                                                                                                                                                                                                                                     | 可选         |                                      | 7                              |
-|               | ack_timeout         | uint32_t | 用户态建链配置ack超时时间                                                                                                                                                                                                                                  | 可选         |                                      | 15                             |
-|               | sge_num             | uint32_t | 配置单wr多sge测试                                                                                                                                                                                                                                          | 可选         |                                      | 默认关闭                       |
-|               | enable_write_dirty  | bool     | 使能写入脏数据的功能                                                                                                                                                                                                                                       | 可选         |                                      | false                          |
-|               | pair_num            | uint32_t | server端应设置为client个数；client端应设置为server个数；设置后，会自动修改jetty数目保持一致                                                                                                                                                                | 可选         |                                      | 1                              |
-|               | async_import        | \-       | 启用异步建链                                                                                                                                                                                                                                               | 可选         |                                      |                                |
-|               | tp_aware            | bool     | 用于启用传输路径（Transport Path，TP）感知的连接                                                                                                                                                                                                           | 可选         |                                      | false                          |
-|               | tp_reuse            | bool     | 允许在 RM 模式下复用传输路径（TP）                                                                                                                                                                                                                         |              |                                      | false                          |
-|               | ctp                 | uint32_t | CTP是一个简化版的传输层，它不进行连接管理（无连接）                                                                                                                                                                                                          | 可选         | /* 0: default, tp; 1: ctp */       | 0                              |
-|               | jetty_id            | uint32_t | 可以自主设定jetty_id值，必须唯一                                                                                                                                                                                                                           | 可选         |                                      | 0                              |
-|               | wait_jfc_timeout    | int32_t  | 为urma_wait_jfc接口增加超时参数设置（单位：毫秒）。超时时长=0：立即返回即使没有完成事件，超时时长=-1：无限等待，超时时长默认设置为1000毫秒（1秒）                                                                                                                                                                                                        | 可选         |                                      | 1000                           |
+| -a | all | uint32_t | 是否自动测试并输出包长从2到2^order的结果，可选参数指定order(即2次幂数)。注意该参数与-s冲突 | 可选 | 1\~23，默认16（send为12） | 不开启 |
+| -A | atomic_type | enum | 原子操作类型 | 是 | cas或faa | cas |
+| -b | simplex_mode | bool | 是否开启simplex_mode也就是单工模式，数据传输只在一个方向上进行，例如JFS（Jetty for Send）或JFR（Jetty for Receive）。当前urma_perftest工具在simplex_mode下未支持用户代建链，在CLOS组网下，公知jetty通信的primary EID概率不通，因此此组网的urma_perftest可能建链不通，非工具问题，请确认环境组网后开展测试。RC模式不支持单工模式 | 否 | \- | 关闭（duplex） |
+| -B | bidirection | bool | 测量双向带宽，即从发送方到接收方、以及从接收方返回到发送方的速率。不指定时仅测量发送方到接收方的单向带宽。仅带宽测试支持 | 否 | \- | 关闭 |
+| -c | jfc_inline | bool | 是否启用jfc_inline，启动时，它允许将小数据包（通常小于8字节或16字节）直接写入到CQE中，用于优化时延 | 否 | \- | 关闭 |
+| -C | jfc_depth | uint32_t | jfc深度。带宽测试中若与jfs_depth、jfr_depth的比值过小会给出告警 | 是 | 不做静态限制 | 带宽测试：4096（uboe为1024）/ 时延测试：512 |
+| -d | dev | char * | 设备名称，例如udma1、bonding_dev_0 | 是 | \- | \- |
+| -D | duration | uint32_t | 指定用例运行时长，单位s，该设置会覆盖掉iters。前1/4时长为预热阶段，后1/2时长为正式统计阶段。与-e、-a冲突 | 是 | 4 \~ U32_MAX | 不指定则按迭代次数运行 |
+| -e | use_jfce | bool | 是否采用事件通知机制。WRITE测试不支持 | 否 | \- | 关闭 |
+| \--eid_idx | eid_idx | uint32_t | 设备的EID索引。EID（Entity ID）是网络通信中设备的唯一标识符，在URMA的上下文中用于定义和管理网络通信的端点 | 可选 | \- | 0 |
+| -E | err_timeout | uint8_t | 创建jfs或jetty时，指定作为发送端的错误超时参数，超时时间为4.096*(2^err_timeout)微秒 | 是 | 0\~31 | 17 |
+| -f | use_flat_api | bool | 指定采用urma_send/urma_recv/urma_read/urma_write等四种数据面接口，必须搭配jfs/jfr使用，仅在simplex mode下有效 | 否 | \- | 关闭 |
+| -F | cpu_freq_f | bool | 采用不同算法获取CPU负载差异较大时，是否上报异常告警 | 否 | \- | 关闭 |
+| -h | help | \- | 打印使用说明 | 否 | \- | \- |
+| -I(ASCII 73) | inline_size | uint32_t | 内联值。READ/ATOMIC测试不支持，配置后提示不生效并强制取0 | 是 | 0\~912 | 0 |
+| -j | share_jfr | bool | 是否采用共享jfr，即多个jetty共享一个JFR | 是 | true/false | 关闭 |
+| -J | jettys | uint32_t | jetty的数量。*说明：jetty数量理论上限取决于/sys/class/ubcore/udmaxx/max_jetty规格，与芯片能力有关，因此不设置人为上限；管控面多jetty场景，会针对每对jetty消耗tp资源，因此用例能否执行，也取决于管控面配置的tp上限，这一上限不在端侧urma_perftest工具说明，取决于管控面。仅带宽测试支持 | 是 | 1\~65535（且不超过芯片上限） | 1 |
+| -K | token_policy | uint32_t | 配置token_policy策略，仅UB设备有效 | 是 | 0\~3 | 0 |
+| -l(ASCII 108) | jfs_post_list | uint32_t | 发送端一次post的WQE的数量，不能超过jfs_depth | 是 | 与其他参数相关 | 1 |
+| -L | lock_free | bool | 使用该选项时，Jetty内部的数据结构将被配置为无锁的 | 否 | \- | 关闭 |
+| -n | iters | uint64_t | 迭代次数，注意该参数与-D冲突 | 是 | 5\~100000000 | 带宽测试：50000 / 时延测试：10000 |
+| -N | no_peak | bool | 取消带宽的峰值计算，注意该参数仅用于带宽测试 | 否 | \- | 关闭 |
+| -O | priority | uint8_t | 配置jfs的优先级。不指定时自动选择：设备不支持tp能力查询时取0；否则按RTP（配置\--ctp时按CTP）在设备能力表中查找第一个匹配的优先级。指定时校验该优先级是否支持所选tp类型 | 可选 | 0\~15 | 自动选择 |
+| -p | trans_mode | uint32_t | 配置urma的传输模式，0是RM模式，1是RC模式，2是UM模式。UM仅支持SEND，且未配置\--ctp时自动使用UTP | 是 | 0\~2 | 0 |
+| -P | port | uint16_t | TCP模式下socket连接使用的端口号；UB模式下为server端管理jetty id，两端必须一致且小于1024 | 是 | 无限定 | 21115 |
+| -Q | cq_mod | uint32_t | 发送端每隔多少次完成产生一次cq。超过jfs_depth时会被自动降低 | 是 | 1\~1024 | 100 |
+| -r | jfr_post_list | uint32_t | 接收端一次post的WQE的数量。仅带宽测试和send_lat支持 | 是 | 大于0 | 1 |
+| -R | jfr_depth | uint32_t | 接收端jetty的深度。实际上是32768与真实芯片最大jfr深度的最大值，两者取小值作为上限。该参数会同步调整credit_threshold和credit_notify_cnt的默认值 | 是 | 1\~32768 | send / write测试：512 / 其他测试：1 |
+| -s | size | uint32_t | 传送单包的大小，注意该参数与-a冲突，两个参数不要同时使用 | 是 | 无限定 | 原子操作测试：固定为8 / 带宽测试：65536 / 时延测试：2 |
+| -S | server | char * | TCP模式下为server端的ip，是client端的必填项；UB模式下为server端管理通道的EID，client端必填 | 是 | 无限定 | 127.0.0.1 |
+| -T | jfs_depth | uint32_t | 发送端jetty的深度。15000是工具侧写死的静态上限，实际可用值还受设备上报的max_jfs_depth限制，超出会在资源准备阶段报错 | 是 | 1\~15000 | 带宽测试：128 / 时延测试：1 |
+| -u | uboe | bool | 使能uboe | 可选 | \- | 关闭 |
+| -w | warm_up | bool | 指定运行perftest之前开启预热模式，仅在读/写/原子操作的带宽测试中可生效 | 否 | \- | 关闭 |
+| -y | infinite | uint32_t | 带宽测试下指定无限模式；可选参数指定间隔打印数据的时间，单位秒，默认为2秒。infinite模式下按Ctrl-C，任一端退出时会通知对端一起退出 | 可选 | \- | 关闭 |
+| \-- | single_path | bool | `--bond_level port`的简写，等价于按端口级别聚合 | 可选 | \- | 关闭 |
+| \- | inf_period_ms | uint32_t | 配置ms级打印带宽信息。最小粒度50ms，并且必须是50的倍数，同时需要配置-y的时候生效。当既配置-y时间，又配置\--inf_period_ms参数，会以\--inf_period_ms为主。注意：会存在2ms内的误差 | 可选 | 50的倍数 | 0 |
+| \- | rate_limit | uint32_t | 设置限速值，默认单位是Gbps。非带宽测试、ATOMIC测试和双向send测试不适用 | 可选 | 无限定 | 0 |
+| \- | rate_units | char | 限速值的单位，MBps (M), Gbps (G)(default) or Kpps (P) | 可选 | [MGP] | G |
+| \- | burst_size | uint32_t | 每次连续发送多少个报文，用于均衡流量，这个选项允许你指定在使用流量限制器（rate limiter）时，每次发送数据包的批量大小。未开启限速时不能单独配置 | 可选 | 无限定，配置过大会导致限速不准确 | jfs_depth配置值 |
+| \- | min_size | uint32_t | 随机IO大小的下界，仅带宽测试支持，要求sge_num为1 | 可选 | 不大于\--max_size | \- |
+| \- | max_size | uint32_t | 随机IO大小的上界，仅带宽测试支持 | 可选 | 不大于-s | \- |
+| \- | bw_unit | char * | 带宽显示单位，KB/MB/GB按1000为底，KiB/MiB/GiB按1024为底 | 可选 | KB / MB / GB / KiB / MiB / GiB | MiB |
+| \- | order_type | uint32_t | 配置保序类型。0表示默认保序，1表示OT（target order），2表示OI（initiator order），3表示OL（layer order），4表示NO（no order） | 可选 | 0\~4 | 0 |
+| \- | enable_ipv6 | bool | server_ip使能IPv6，-S配置IPv6地址时必须配置该参数。仅TCP管理通道支持 | 可选 | \- | 关闭 |
+| \- | bind_ip | char * | TCP模式下本地绑定的IP。UB模式不支持 | 可选 | \- | 0.0.0.0 |
+| \- | mgmt_proto | char * | 管理通道协议，tcp或ub | 可选 | tcp / ub | tcp |
+| \- | mgmt_addr | char * | UB模式下本地管理通道的EID，UB模式必填 | 可选 | \- | \- |
+| \- | enable_credit | bool | 在send测试时，是否开启credit流控，开启会导致流量下降。send_bw测试中为解决RNR问题引入了enable_credit主动流控，该功能依赖write语义目的端保序，当前带宽测试结果仅供参考，不作为URMA性能出口指标。仅send_bw有效，UM模式不支持 | 否 | \- | 关闭 |
+| \- | credit_threshold | uint32_t | 指定发送端判断收包来不及处理的阈值。配置过大可能丢包。具体需要根据实际情况配置 | 是 | 不限定 | jfr_depth * 3 / 4 |
+| \- | credit_notify_cnt | uint32_t | 这个参数用于配置在接收方接收到一定数量的包后，向发送方发送通知的机制。这里的 <num\> 是一个可配置的数值，用于设置接收方在多少个包之后发送一次通知给发送方 | 是 | 不限定 | jfr_depth / 4 |
+| \- | jettys_pre_jfr | uint32_t | 指定多少个jetty共享一个jfr | 可选 | 不限定 | jettys |
+| \- | seg_pre_jetty | bool | 使能每个jetty都配置一个seg用于测试 | 可选 | \- | 关闭 |
+| \- | enable_imm | bool | 使能imm测试，此时jfr_depth默认值改为512 | 可选 | \- | 关闭 |
+| \- | enable_err_continue | bool | 当发生cr错误时，使能继续发包，仅带宽测试支持。建议同时配置error_suspend为true | 可选 | \- | 关闭 |
+| \- | error_suspend | bool | 配置JFS或Jetty内嵌JFS的异常处理模式，true表示异常后挂起。建议开启enable_err_continue时同步配置为true | 可选 | true/false | false |
+| \- | enable_notify | bool | 在WRITE测试中使能write_with_notify，通知数据由工具固定填充。与enable_imm冲突 | 可选 | \- | 关闭 |
+| \- | enable_sync_stream | bool | 在多Jetty带宽测试中使能同步多流发送 | 可选 | \- | 关闭 |
+| \- | enable_user_tp | bool | 使能用户态建链，当这个选项被启用时，用户 TP 可以用于数据传输，而无需使用通用虚拟交换机（UVS）。开启后传输模式强制为RC，且要求duplex模式 | 可选 | \- | 关闭 |
+| \- | oor_en | bool | 用户态建链开启乱序选择 | 可选 | \- | 关闭 |
+| \- | spray_en | bool | 用户态建链开启多路径 | 可选 | \- | 关闭 |
+| \- | cc_en | bool | 用户态建链开启拥塞控制算法 | 可选 | \- | 关闭 |
+| \- | cc_alg | uint32_t | 用户态建链配置拥塞控制算法 | 可选 | [0, 7] | 0 |
+| \- | retry_num | uint32_t | 用户态建链配置重试次数 | 可选 | \- | 7 |
+| \- | ack_timeout | uint32_t | 用户态建链配置ack超时时间 | 可选 | \- | 15 |
+| \- | sge_num | uint32_t | 配置单wr多sge测试，size必须能被sge_num整除 | 可选 | 大于0 | 1 |
+| \- | jetty_id | uint32_t | 可以自主设定jetty_id值，必须唯一 | 可选 | 不做静态限制 | 0 |
+| \- | enable_write_dirty | bool | 使能写入脏数据的功能，参数为写脏周期（毫秒）。写脏线程仅带宽测试会启动 | 可选 | \- | 关闭（周期50毫秒） |
+| \- | pair_num | uint32_t | 开启多对多模式并设置连接数。server端应设置为client个数；client端应设置为server个数；设置后，会自动修改jetty数目保持一致，并要求配置\--seg_pre_jetty。时延测试下jettys_pre_jfr强制为1 | 可选 | \- | 关闭 |
+| \- | share_jfs | bool | 多对多带宽测试下只创建一个JFS，此时jfs_depth会乘以pair_num。与RC传输模式不兼容 | 可选 | \- | 关闭 |
+| \- | async_import | \- | 启用异步建链 | 可选 | \- | 关闭 |
+| \- | tp_aware | bool | 用于启用传输路径（Transport Path，TP）感知的连接 | 可选 | \- | 关闭 |
+| \- | tp_reuse | bool | 允许在RM模式下复用传输路径（TP）。未配置\--tp_aware时无效 | 可选 | \- | 关闭 |
+| \--ctp | ctp | bool | 使用CTP。CTP是一个简化版的传输层，它不进行连接管理（无连接）。并非所有环境都支持tp，大部分环境都支持CTP，建议显式指定。可用`urma_admin show -w`查看设备支持的tp类型 | 可选 | \- | 关闭 |
+| \- | wait_jfc_timeout | int32_t | 为urma_wait_jfc接口增加超时参数设置（单位：毫秒）。超时时长=0：立即返回即使没有完成事件，超时时长=-1：无限等待，超时时长默认设置为1000毫秒（1秒） | 可选 | \- | 1000 |
+| \- | page_size | uint32_t | 内存页大小 | 可选 | 4096的倍数 | 4096 |
+| \- | hugepage_size | char * | 大页大小。申请大页内存时会使用匿名页 | 可选 | 2MB / 1GB / ANY | 关闭 |
+| \- | va | uint64_t | 指定本地buffer的虚拟地址，支持十进制和十六进制（0x前缀） | 可选 | \- | \- |
+| \- | sip | char * | uboe源IP地址，-u使能时必填 | 可选 | \- | \- |
+| \- | dip | char * | uboe目的IP地址，-u使能时必填 | 可选 | \- | \- |
+| \- | dscp | uint32_t | dscp值 | 可选 | \- | \- |
+| \- | vlan | uint32_t | vlan id | 可选 | \- | \- |
+| \- | sl | uint32_t | SL，范围0\~15 | 可选 | 0\~15 | \- |
+| \- | bond_mode | char * | bonding设备的选路模式。standalone为默认模式，每次选择第一条可用路径，不做负载均衡和故障迁移重发；active_backup为主备；balance为负载均衡。仅对设备名包含bonding_dev的设备生效 | 可选 | standalone / active_backup / balance | standalone |
+| \- | aggr_mode | char * | \--bond_mode的别名 | 可选 | 同\--bond_mode | standalone |
+| \- | bond_level | char * | bonding成员的聚合粒度。iodie表示每个die使用primary EID，一个die一条路径；port表示每个物理端口的port EID都是独立成员。仅对设备名包含bonding_dev的设备生效 | 可选 | iodie / port | iodie |
+| \- | use_bonding | bool | 设置bonding标志，仅在UB_AGG编译选项下可用 | 可选 | \- | 关闭 |
+| \- | stdout | bool | 直接输出最详细的日志（VVERBOSE级别） | 可选 | \- | 关闭 |
+| -V | version | \- | 打印版本信息 | 否 | \- | \- |
 
+urma_perftest参数取值一般不进行校验，用户应按照推荐的取值范围进行配置，超出推荐范围的配置不保证正常运行。
+
+`bond_mode`决定成员之间怎么选路，`bond_level`决定聚合的成员是什么粒度，两者可以组合使用，例如`--bond_mode balance --bond_level port`表示在端口级成员之间做负载均衡。
+
+SEND类测试的报文大小限制：
+
+| 模式 | 最大报文大小 | -a最大order |
+|---|---|---|
+| 非CTP | 65536字节 | 16 |
+| CTP | 4096字节 | 12 |
+
+-a模式下不限制报文大小，但仍受order上限约束。另外不建议UM模式与\--ctp同时使用，工具会给出告警。
 
 ![](figures/urma_info.png)
 
@@ -1826,9 +1898,9 @@ Options:
 
 10. 当配置jfs_post_list超过1，在带宽测试中，cq_mod为0时，将强制取其等于jfs_post_list；
 
-11. 当配置jfs_post_list超过1，在带宽测试中，cq_mod不为0时，若jfs_post_list不能整除cq_mod，则产生告警提示并返回失败；
+11. 当配置jfs_post_list超过1，在带宽测试中，cq_mod不为0时，若jfs_post_list不能整除cq_mod，则产生告警提示并返回失败；时延测试下不能同时使用flat API；
 
-12. 在收发带宽测试中，当jfr_depth/jfs_depth不能被jfr_post_list整除时，会上报异常告警，但不会返回失败；
+12. 在收发带宽测试中，当jfr_depth/jfs_depth不能被jfr_post_list整除时，会将jfr_depth和jfs_depth自动向上调整并上报告警，但不会返回失败；
 
 13. 双边操作-B只能配合带宽测试，时延测试配置-B会报错；
 
@@ -1840,13 +1912,17 @@ Options:
 
     - 迭代模式(-n)的写操作用例中，jfr_depth超过迭代次数，将强制取迭代次数；
 
+    - send测试或开启\--enable_imm时，jfr_depth超过“迭代次数×jetty数”会被自动降低，为奇数时加1；
+
     - 传送单包大小超过限定值(8192)，并且配置-a、-e，cq_mod为0时，将强制取1，cq_mod超过1将产生告警提示；
 
     - cq_mod超过jfs深度，将强制取jfs深度；
 
     - 配置-a，则默认传送单包的大小范围是2\~8388608；
 
-    - 配置时延模式(-D)，则迭代次数自动初始化为0，no_peak自动打开，此时若配置-e或者-a，则产生告警提示并返回失败；
+    - 配置时长模式(-D)，则迭代次数自动初始化为0，no_peak自动打开，此时若配置-e或者-a，则产生告警提示并返回失败；
+
+    - infinite模式(-y)、send或imm带宽测试中未指定-S的一侧，以及迭代次数超过50000的带宽测试，no_peak自动打开；
 
 16. 当配置jfs_post_list超过1，在带宽测试中，若jfs_depth小于jfs_post_list，则产生告警并返回失败；
 
@@ -1854,7 +1930,7 @@ Options:
 
 18. 只有带宽测试才支持配置限速；配置infinite模式下，不支持配置限速；atomic和双向send测试不支持配置限速模式。
 
-19. infinite模式(-y)与write_imm和send测试的bidirection模式(-B)冲突。
+19. infinite模式(-y)与write_imm和send测试的bidirection模式(-B)冲突。infinite模式仅带宽测试支持，不能与-a同时使用；同时配置-y和-D时，duration需要大于打印周期。
 
 20. 在部分芯片上才支持用户态建链，其他建链参数配置需要与驱动配合，否则可能存在断流风险。
 
@@ -1864,11 +1940,19 @@ Options:
 
 23. 多sge测试依赖芯片支持，部分芯片（例如1822 roce）无法正常运行。
 
-24. 使用共享jfr时，cfg-\>jfr_depth * (cfg-\>jettys / cfg-\>jettys_pre_jfr) 必须大于等于 (cfg-\>jettys * cfg-\>jfr_post_list)。
+24. 使用共享jfr时，cfg-\>jfr_depth * (cfg-\>jettys / cfg-\>jettys_pre_jfr) 必须大于等于 (cfg-\>jettys * cfg-\>jfr_post_list)；jettys必须能被jettys_pre_jfr整除。
 
 25. UBoE建链需要同时配置\--uboe、\--sip和\--dip，可根据需要配置\--dscp、\--vlan和\--sl。
 
 26. jfs_post_list、jfr_post_list、jfr_depth参数会影响限流的门限值，use_jfce参数会影响-B双向测试流程，暂不支持。
+
+27. jfs_depth不能大于jfc_depth与cq_mod的乘积，否则CQE会产生不及。
+
+28. bonding设备未指定\--bond_level port时，必须同时指定\--ctp；bonding相关参数仅对设备名包含bonding_dev的设备生效。
+
+29. 双向send开启credit时，cq_mod必须能整除iters且小于iters的一半，否则给出告警。
+
+30. bonding设备工作在active_backup或balance模式并开启credit时，credit耗尽可能导致流量卡住，工具会给出告警。
 
 ![](figures/urma_caution.png)
 
@@ -1884,6 +1968,10 @@ Options:
 
 - send_imm测试，DPU智能网卡等部分芯片不支持。
 
+- -h输出中-C的默认值写的是时延测试为1，代码中时延测试的实际默认值为512，以本文档为准。
+
+- 并非所有环境都支持tp，大部分环境都支持CTP，建议显式加上\--ctp。
+
 #### 示例
 
 1.  hiroce gids 或者show_gids查询dev_name和server_ip，例如图示如下，dev_name: mlx5_0, server_ip: X.X.X.X
@@ -1897,13 +1985,13 @@ Options:
 3.  在X.X.X.X server，执行：
 
     ```bash
-    urma_perftest write_lat -d hrn0_0 -n 100000 -a -I 128
+    urma_perftest write_lat -d hrn0_0 --ctp -n 100000 -a -I 128
     ```
 
 4.  在Y.Y.Y.Y client，执行：
 
     ```bash
-    urma_perftest write_lat -d hrn0_0 -S 10.151.151.77 -n 100000 -a -I 128
+    urma_perftest write_lat -d hrn0_0 --ctp -S 10.151.151.77 -n 100000 -a -I 128
     ```
 
 5.  检查结果
@@ -1915,37 +2003,73 @@ Options:
 6.  配置限速
 
     ```bash
-    urma_perftest write_bw -d hrn0_0 -a --rate_limit 0.1 --rate_units G --burst_size 1
+    urma_perftest write_bw -d hrn0_0 -a --ctp --rate_limit 0.1 --rate_units G --burst_size 1
     ```
 
     ```bash
-    urma_perftest write_bw -d hrn0_0 -a -S 10.151.151.77 --rate_limit 0.1 --rate_units G --burst_size 1
+    urma_perftest write_bw -d hrn0_0 -a --ctp -S 10.151.151.77 --rate_limit 0.1 --rate_units G --burst_size 1
     ```
 
     ![](figures/urma-tool-perftest-06.png)
 
+7.  其他常用组合
+
+    ```bash
+    # 指定包长和迭代次数的时延测试
+    urma_perftest write_lat -d udma1 --ctp -s 4096 -n 1000000
+
+    # 从2到2^20递增包长的带宽测试
+    urma_perftest read_bw -d udma1 --ctp -a 20
+
+    # 运行20秒
+    urma_perftest write_bw -d udma1 --ctp -D 20
+
+    # 持续运行，每100毫秒打印一次
+    urma_perftest read_bw -d udma1 --ctp -y --inf_period_ms 100
+
+    # 双向send带宽，RC模式
+    urma_perftest send_bw -d udma1 --ctp -p 1 -B
+
+    # 多jetty，每个jetty独立segment，共享JFR
+    urma_perftest write_bw -d udma1 --ctp -J 8 --seg_pre_jetty --share_jfr true --jettys_pre_jfr 4
+
+    # 限速10Gbps，突发64个报文
+    urma_perftest write_bw -d udma1 --ctp --rate_limit 10 --rate_units G --burst_size 64
+
+    # bonding设备，端口级负载均衡
+    urma_perftest write_bw -d bonding_dev_0 --ctp --bond_mode balance --bond_level port
+
+    # 大页内存
+    urma_perftest read_bw -d udma1 --ctp --hugepage_size 2MB
+    ```
+
 ### 6.4.2 urma_admin
 
-URMA框架通过sysfs呈现设备不同粒度资源的属性，包含jetty资源的各种属性、端口的状态等。urma_admin工具可以通过命令行直接查询设备属性和状态，并可以配置部分属性，例如更新EID、切换EID更新模式、查询设备属性等。
+URMA框架通过sysfs呈现设备不同粒度资源的属性，包含jetty资源的各种属性、端口的状态等。urma_admin工具可以通过命令行直接查询设备属性和状态，并可以配置部分属性，例如更新EID、切换EID更新模式、查询设备属性等。urma_admin通过netlink（UBCORE_GENL/UBAGG_GENL）和字符设备（/dev/ubagg）与内核驱动交互，提供设备信息查询、资源查询、拓扑查询、EID管理、聚合设备管理、NPU侧资源查询、DFX时延统计、系统配置等能力。
+
+所有命令需要root权限或CAP_NET_ADMIN能力。
 
 #### 命令格式
 
 ```
-Usage: urma_admin <command> [options]
+Usage: urma_admin <command> [sub-command] [options]
 
 Commands:
   show          Show information
+  agg           Aggregation device operations
   dev           Device management operations
   eid           EID management operations
   main_ue_eid   Main UE EID query table operations
-  system        System configuration operations
-  agg           Aggregation device operations
+  npu           NPU-side resource and log operations
   perf          Control plane DFX latency tracer operations
+  system        System configuration operations
 
 Options:
   -h, --help     Show help and exit
   -V, --version  Show version and exit
 ```
+
+任一命令后加`--help`可查看该命令的详细用法，例如`urma_admin show --help`。
 
 #### 功能描述
 
@@ -1979,10 +2103,20 @@ urma_admin system set eid_sharing {on|off}                       开启或关闭
 urma_admin agg add <eid> <dev_name>                              添加聚合设备
 urma_admin agg del <eid>                                         删除聚合设备
 urma_admin agg expose <eid> <netns>                              暴露聚合设备及相关EID
+urma_admin npu <NPU_ID> show dev <dev> jfc [JFC_ID]              查询NPU侧JFC资源
+urma_admin npu <NPU_ID> show dev <dev> jfs [JFS_ID]              查询NPU侧JFS资源
+urma_admin npu <NPU_ID> show dev <dev> jfr [JFR_ID]              查询NPU侧JFR资源
+urma_admin npu <NPU_ID> show dev <dev> jetty [JETTY_ID]          查询NPU侧Jetty资源
+urma_admin npu <NPU_ID> show dev <dev> rc [RC_ID]                查询NPU侧RC资源
+urma_admin npu <NPU_ID> show dev <dev> tp [TP_ID]                查询NPU侧TPID列表或单个TPID状态
+urma_admin npu <NPU_ID> show dev <dev> tpreuse                   查询NPU侧TPID复用表项
+urma_admin npu <NPU_ID> set log_level <0-7>                      设置NPU日志级别
 urma_admin perf start                                            启动DFX采集
 urma_admin perf stop                                             停止DFX采集
 urma_admin perf show                                             查询DFX统计结果
 ```
+
+`show --whole`（`-w`）输出的priority_info字段列出了各优先级对应的SL和tp类型（rtp/ctp/utp位图），可用于确认urma_perftest、urma_ping需要使用的tp类型是否受支持。
 
 #### 参数说明
 
@@ -1993,20 +2127,38 @@ urma_admin perf show                                             查询DFX统计
 | `<eid_idx>` | EID索引 | 必选 | 0~65535 | 无 |
 | `<eid>` | EID值 | 必选 | IPv4、IPv6或映射EID字符串 | 无 |
 | `<main_ue_eid>` | 一个或多个EID映射到的main UE EID | 必选 | IPv4、IPv6或映射EID字符串 | 无 |
+| `<dev_name>` | 聚合设备名称，例如bonding_dev_0 | agg add必选 | 不超过63字节的字符串 | 无 |
+| `<NPU_ID>` | NPU侧远端NPU的ID | npu必选 | \- | 无 |
 | `<node_id>` | 拓扑节点ID | 可选 | uint32_t | 当前节点 |
-| --brief | show命令中优先显示bonding设备 | 可选 | \- | 默认开启 |
+| [ID] | 资源ID，例如JFS_ID、JETTY_ID、TP_ID | 可选 | \- | 不指定时列出该类型的所有资源 |
+| --dev | show命令中指定设备名 | 可选 | \- | 无 |
+| --brief | show命令中优先显示bonding设备：存在bonding设备时只显示bonding设备，否则显示所有udma设备 | 可选 | \- | 默认开启 |
 | --all | show命令中显示所有设备 | 可选 | \- | 默认关闭 |
 | --whole | show命令中显示设备完整信息 | 可选 | \- | 默认关闭 |
 | --sl | dev set sl使用的服务等级 | dev set sl场景必选 | 0~255 | 无 |
-| --priority | dev set sl使用的优先级 | dev set sl场景必选 | 0~255 | 无 |
+| --priority | dev set sl使用的优先级 | dev set sl场景必选 | 0~15 | 无 |
 | dev_sharing | 设备命名空间共享模式 | system set场景必选 | \- | 无 |
 | eid_sharing | EID命名空间共享模式 | system set场景必选 | \- | 无 |
 | {on\|off} | 共享开关 | system set dev_sharing/eid_sharing场景必选 | on/off | 无 |
 | {static\|dynamic} | EID模式 | eid set mode场景必选 | static/dynamic | 无 |
-
-![](figures/urma_info.png)
+| log_level | NPU日志级别 | npu set必选 | 0~7 | 无 |
 
 []为可选参数，<\>为必选参数。
+
+`seg`资源以token id为key查询。设备名为`bonding_dev*`时，`show dev`走聚合设备的专用查询路径，显示聚合设备及其物理设备信息。
+
+NPU日志级别定义：
+
+| 取值 | 级别 |
+|---|---|
+| 0 | EMERG |
+| 1 | ALERT |
+| 2 | CRIT |
+| 3 | ERR |
+| 4 | WARNING |
+| 5 | NOTICE |
+| 6 | INFO |
+| 7 | DEBUG |
 
 urma_admin show -w参数说明：
 
@@ -2058,6 +2210,87 @@ urma_admin show -w参数说明：
 
     例如congestion_ctrl_alg取值为0x13，表示[NONE(1) DCQCN(2) LDCP_AND_CAQM(16)]
 
+**全局选项**
+
+以下选项在命令之前解析，主要用于旧命令，部分在新命令中也可使用：
+
+| 选项 | 描述 |
+|---|---|
+| -h, --help | 显示帮助 |
+| -V, --version | 显示版本 |
+| -d, --dev `<dev_name>` | 设备名 |
+| -b, --brief | 仅显示bonding设备 |
+| -a, --all | 显示所有设备 |
+| -w, --whole | 显示完整信息 |
+| -e, --eid `<eid>` | EID值 |
+| -m, --eid_mode | 切换为动态EID模式（不带-m为静态模式） |
+| -v, --ue_idx `<idx>` | UE索引，0xffff或不填表示MUE |
+| -i, --idx `<idx>` | EID索引，默认0 |
+| -n, --ns `<path>` | 网络命名空间路径 |
+| -M, --ns_mode <0\|1> | 命名空间模式，0为独占，1为共享 |
+| -R, --resource_type `<type>` | 资源类型，见下表 |
+| -k, --key `<key>` | 资源key，一般为资源ID |
+| -K, --key_ext `<key_ext>` | tp资源的扩展key |
+| -C, --key_cnt `<cnt>` | rc资源的key个数 |
+| -p, --priority `<0-15>` | 优先级编号 |
+| -s, --sl `<sl>` | SL编号 |
+
+-R资源类型的取值：
+
+| 取值 | 统计查询（show_stats） | 资源查询（show_res / list_res） |
+|---|---|---|
+| 1 | tp_id / vtp（不支持） | tp_id / vtp（不支持） |
+| 2 | tp（不支持） | tp（不支持） |
+| 3 | tpg（不支持） | tpg（不支持） |
+| 4 | jfs | utp（不支持） |
+| 5 | jfr | jfs |
+| 6 | jetty | jfr |
+| 7 | jetty group（不支持） | jetty |
+| 8 | dev（不需要key） | jetty group |
+| 9 | \- | jfc |
+| 10 | \- | rc |
+| 11 | \- | seg |
+| 12 | \- | dev ta（不支持） |
+| 13 | \- | dev tp（不支持） |
+
+**旧命令（已废弃）**
+
+以下命令仍可执行，但运行时会打印废弃告警，建议使用对应的新命令：
+
+| 旧命令 | 描述 | 新命令 |
+|---|---|---|
+| `add_eid <-d dev> <-i idx> [-n ns]` | 添加EID，仅uvs使用，管控面不支持 | `eid add` |
+| `del_eid <-d dev> <-i idx>` | 删除EID，仅uvs使用，管控面不支持 | `eid del` |
+| `set_eid_mode <-d dev> [-m]` | 切换MUE设备的EID模式，带-m为dynamic | `eid set <dev> <idx> mode` |
+| `show_stats <-d dev> <-R type> <-k key>` | 查询设备运行统计，管控面不支持 | \- |
+| `show_res <-d dev> <-R type> [-k key] [-K key_ext] [-C key_cnt]` | 查询设备资源 | `show dev <DEV> <resource>` |
+| `list_res <-d dev> <-R type> [...]` | 列出设备资源 | `show dev <DEV> <resource>` |
+| `set_ns_mode <-M 0\|1>` | 设置设备的命名空间模式 | `system set dev_sharing` |
+| `set_dev_ns <-d dev> <-n ns>` | 设置设备的网络命名空间 | `dev set <dev> ns` |
+
+![](figures/urma_info.png)
+
+NPU子命令常见返回值：
+
+| 返回值 | 含义 |
+|---|---|
+| -ENODEV | NPU或设备不存在，检查NPU_ID和DEV |
+| -EOPNOTSUPP | 不支持NPU资源查询 |
+| -EMSGSIZE | 查询结果过大 |
+| -EPERM / -EACCES | 权限不足 |
+| -EIO | H2D查询失败，确认H2D链路已建立 |
+| -EPROTO | H2D返回数据格式异常 |
+| -EINVAL | 查询参数非法 |
+| -ENODATA | 未返回NPU资源数据 |
+
+perf show的输出包含两部分：
+
+1. 内核DFX统计：按记录类型列出采样数、平均值、最小值、最大值、p90、p99、p9999时延（单位ns）。
+
+2. JFCE计数统计：按设备列出jfce总数和阈值计数，仅在存在jfce计数信息时显示。
+
+system show输出DEV_NS_SHARED和EID_NS_SHARED两项，取值为on/off，内核未上报时显示unknown。
+
 #### 示例
 
 ```
@@ -2082,11 +2315,203 @@ urma_admin show -w参数说明：
 # urma_admin perf show
 ```
 
+新命令示例：
+
+```bash
+# 查看所有设备的完整信息
+urma_admin show --all --whole
+
+# 查看当前节点拓扑
+urma_admin show topo
+
+# 查看设备的JFS资源
+urma_admin show dev udma1 jfs
+
+# 创建聚合设备并暴露到命名空间
+urma_admin agg add <eid> bonding_dev_0
+urma_admin agg expose <eid> /proc/11962/ns/net
+
+# 将优先级2的SL设置为3
+urma_admin dev set udma1 sl --sl 3 --priority 2
+
+# 静态添加EID后恢复动态模式
+urma_admin eid add udma1 0 <eid>
+urma_admin eid set udma1 0 mode dynamic
+
+# 查看NPU侧JFS资源并调整日志级别
+urma_admin npu 0 show dev udma1 jfs
+urma_admin npu 0 set log_level 7
+
+# 采集并查看管控面时延
+urma_admin perf start
+urma_admin perf stop
+urma_admin perf show
+```
+
 ![](figures/urma_caution.png)
 
 1. urma_admin的操作依赖rsyslog将日志重定向到/var/log/umdk/urma/urma_admin.log文件中。按大小切割、压缩和保留依赖logrotate工具。如果短期频繁调用命令，会导致日志无法切割。
 
-2. `urma_admin show dev <DEV> jfc/jfs/jfr/jetty/jetty_group/rc/seg [ID]` 命令不支持在NPU上查询。
+2. `urma_admin show dev <DEV> jfc/jfs/jfr/jetty/jetty_group/rc/seg [ID]` 命令不支持在NPU上查询，NPU侧查询请使用`urma_admin npu <NPU_ID> show dev <DEV> ...`。
+
+3. ubc设备和bonding设备不支持eid add/del/set操作。
+
+4. agg add/del通过/dev/ubagg字符设备下发，需要保证该设备存在。
+
+### 6.4.3 urma_ping
+
+用于检测本端与对端之间的URMA链路是否可达，并测量往返时延（RTT）和丢包率。使用方式与IP ping类似，但基于URMA的SEND语义，目的地址是EID而不是IP地址。
+
+#### 命令格式
+
+```
+urma_ping [option] <destination>
+```
+
+`<destination>`为必填，可以是primary EID，也可以是bonding EID。
+
+#### 功能描述
+
+urma_ping的工作流程如下：
+
+1. 解析源、目的EID：通过netlink查询ubcore拓扑，把目的EID和源EID都归一到primary EID。
+
+2. 创建资源：在源EID对应的设备上创建context、segment、jetty、jfr和jfc，再import对端的jetty。
+
+3. 收发报文：每个报文用`SEND_IMM`发送，序列号放在立即数中；对端回复后，在接收jfc上等待事件并poll CQE，立即数与序列号一致才算有效应答。
+
+4. 统计：全部发完后打印丢包率和RTT的最小、平均、最大、标准差。
+
+固定配置（不可通过参数修改）：
+
+| 项 | 取值 |
+|---|---|
+| 传输模式 | RM |
+| tp类型 | CTP |
+| 对端jetty id | 5（well-known） |
+| 发送 / 接收深度 | 1024 / 1024 |
+
+优先级不需要指定，工具会自动选择。对端必须有监听well-known jetty id 5的应答服务，否则报文会超时。
+
+EID格式：`<destination>`和`-I`都支持三种写法。
+
+| 写法 | 示例 | 说明 |
+|---|---|---|
+| IPv6地址 | 2001:db8::1 | 按原样作为EID |
+| IPv4点分十进制 | 192.168.1.10 | 映射为::ffff:192.168.1.10形式的EID |
+| 整数 | 12345、0x1234 | 同样映射为IPv4形式的EID，支持十进制、十六进制（0x前缀）和八进制（0前缀） |
+
+全0的EID会被判定为非法。
+
+EID解析规则：
+
+- 目的EID是primary EID时：在同一entity、同一chip的范围内，取最大的primary EID作为实际目的EID。
+
+- 目的EID是bonding EID时：取该聚合设备下第一个带primary EID的UE，再按上面的规则归一。
+
+- 指定了`-I`：直接使用，不做归一。
+
+- 未指定`-I`：优先选择带EID的bonding_dev_0，其次选择任意带EID的bonding_dev，且该设备必须只有一个EID；然后在本端拓扑中查找与目的端chip id相同的UE，使用它的primary EID。
+
+运行行为：
+
+- 发送后先post接收WR，再等待应答。收到的应答序列号不匹配时会丢弃并继续等待。
+
+- 应答超时输出`Request timeout for seq=N`，该报文计入丢包。
+
+- 应答的CQE状态不是SUCCESS时输出`From <EID> seq=N cr_status=<状态>`，该报文也计入丢包。
+
+- 按Ctrl-C会立即打印统计结果并退出。
+
+- 发送失败、等待jfc事件失败等错误会终止本次ping，统计结果不会输出。
+
+#### 参数说明
+
+| 参数 | 取值范围 | 是否输入参数 | 默认取值 | 描述 |
+|---|---|---|---|---|
+| <destination\> | EID | 必选 | 无 | 目的primary EID或bonding EID |
+| -c <count\> | 大于0 | 可选 | 4294967295 | 发送报文个数 |
+| -I <eid\> | EID | 可选 | 自动选择 | 本地用于ping的primary EID |
+| -i <interval\> | 无静态限制 | 可选 | 1 | 报文间隔，单位秒。最后一个报文发完后不再等待 |
+| -s <size\> | 1\~4096 | 可选 | 4 | 报文大小，单位字节。同时受设备max_msg_size限制 |
+| -w <deadline\> | 无静态限制 | 可选 | 0（不限） | 总运行时间上限，单位秒。到达后停止发送 |
+| -W <timeout\> | 无静态限制 | 可选 | 1 | 单个应答的超时时间，单位秒。0表示一直等待 |
+| -q | \- | 可选 | 关闭 | 静默模式，只输出首行和统计结果 |
+| -v, --verbose | \- | 可选 | NORMAL | 详细输出，每指定一次提高一级日志级别 |
+| -h, --help | \- | 可选 | 无 | 显示帮助并退出 |
+| -V, --version | \- | 可选 | 无 | 显示版本并退出 |
+
+日志级别：
+
+| 级别 | 输出内容 |
+|---|---|
+| QUIET（-q） | 首行`URMA_PING ...`和统计结果 |
+| NORMAL（默认） | 在QUIET基础上，输出每个报文的结果、超时和deadline提示 |
+| VERBOSE（-v） | 在NORMAL基础上，输出count / interval / size / deadline / timeout / priority、EID归一化过程、每个报文后的累计耗时 |
+| VVERBOSE（-vv） | 在VERBOSE基础上，输出URMA库的内部日志 |
+
+错误信息始终输出到stderr，不受-q影响。
+
+#### 示例
+
+```bash
+# 使用默认参数ping对端
+urma_ping <目的EID>
+
+# 发送10个报文
+urma_ping -c 10 <目的EID>
+
+# 指定本地源EID
+urma_ping -I <本地primary EID> <目的EID>
+
+# 报文大小1024字节，间隔0秒
+urma_ping -c 1000 -s 1024 -i 0 <目的EID>
+
+# 总时长不超过30秒，单应答超时2秒
+urma_ping -w 30 -W 2 <目的EID>
+
+# 指定本地源EID，查看EID归一化过程
+urma_ping -v -I <本地primary EID> <目的EID>
+```
+
+示例输出：
+
+```
+URMA_PING <目的EID> 4 bytes of data.
+4 bytes from <目的EID>: seq=1 time=0.082 ms
+4 bytes from <目的EID>: seq=2 time=0.079 ms
+4 bytes from <目的EID>: seq=3 time=0.081 ms
+
+--- ping statistics ---
+3 packets transmitted, 3 received, 0.0% packet loss, time 2016ms
+rtt min/avg/max/mdev = 0.079/0.081/0.082/0.001 ms
+```
+
+![](figures/urma_info.png)
+
+常见错误：
+
+| 错误信息 | 原因与处理 |
+|---|---|
+| Destination EID is required | 未指定目的EID |
+| Invalid destination EID: ... | 目的EID格式非法或为全0 |
+| Size must be less than or equal to 4096 | -s超过4096 |
+| Ping message size %u exceeds device max msg size %u. | -s超过设备的最大消息大小 |
+| Failed to get destination ubagg topo | 查询拓扑失败，检查netlink和驱动状态 |
+| Failed to find the destination primary EID. | 目的EID在拓扑中不存在 |
+| Failed to find first bonding device. | 本端没有带EID的bonding设备，可用-I指定源EID |
+| Multiple EIDs found for bonding_dev. | 本端bonding设备配置了多个EID，需用-I指定源EID |
+| Failed to find the source primary EID. | 本端找不到与目的端chip id相同的UE |
+| Failed to import target urma jetty. | 对端jetty不可达，或对端没有well-known jetty id 5 |
+| Request timeout for seq=N | 应答超时，检查对端应答服务和链路 |
+
+![](figures/urma_caution.png)
+
+1. -h输出中-c的默认值写的是INT_MAX，代码中实际默认值是UINT32_MAX（4294967295），以本文档为准。
+
+2. 未指定-c和-w时会一直运行，需要按Ctrl-C终止。
+
+3. 本端没有bonding设备时，必须用-I指定源EID。
 
 ## 6.5 DFX维测
 
