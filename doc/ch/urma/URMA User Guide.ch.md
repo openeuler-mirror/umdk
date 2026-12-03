@@ -21,7 +21,7 @@
         - [2.1.5 UBoE](#215-uboe)
 
 - [3 编译安装](#3-编译安装)
-    - [3.1 RPM包编译](#31-rpm包编译)
+    - [3.1 URMA编译](#31-urma编译)
     - [3.2 URMA RPM安装](#32-urma-rpm安装)
 
 - [4 Quick Start](#4-quick-start)
@@ -88,7 +88,7 @@
 
 1.  URMA（Unified Remote Memory Access）：UB（Unified Bus）通信基础库，通过屏蔽底层不同硬件驱动的差异，为上层用户提供了统一的单边、双边、原子等操作远端内存的方式，是应用之间通信的基础。为此，URMA提供两大类接口，一是北向应用编程接口，为应用提供通信API，二是南向驱动编程接口，为驱动开发者提供接入UMDK的API。
 
-2.  URPC（Unified Remote Process Call）：高性能RPC库，支持灵衢原生高性能主机间和设备间RPC通信，以及RPC加速。
+2.  URPC（Unified Remote Procedure Call）：高性能RPC库，支持灵衢原生高性能主机间和设备间RPC通信，以及RPC加速。
 
 3.  ULOCK（Unified Lock）：高性能分布式锁，支持灵衢原生高性能状态同步，加速数据库等分布式应用全局资源分配。
 
@@ -154,7 +154,7 @@ UB over Ethernet, UBoE是指UB事务层和传输层语义承载在Ethernet/IP上
 
 # 3 编译安装
 
-## 3.1 RPM包编译
+## 3.1 URMA编译
 
 **方法一：独立编译URMA RPM包**
 
@@ -240,7 +240,7 @@ URMA通信流程可分为四个主要阶段：
 
 URMA架构主要包括：管理面、控制面和数据面三部分。
 
-URMA的控制面和数据面类比于RDMA，是基于UB事务层概念的功能平面，其中控制面（Control Plane）用于管理UB的jetty、segment等事务层对象，数据面（Data Plane）负责基于UB事务层的数据面传输，是URMA高性能的核心。管理面（Management Plane）是管理事务层与传输层对应管理和传输层管理的平面，具备灵活的部署形态，是管理URMA建链的核心平面。
+URMA的控制面和数据面类比于RDMA，是基于UB事务层概念的功能平面，其中控制面（Control Plane）用于管理UB的Jetty、Segment等事务层对象，数据面（Data Plane）负责基于UB事务层的数据面传输，是URMA高性能的核心。管理面（Management Plane）是管理事务层与传输层对应管理和传输层管理的平面，具备灵活的部署形态，是管理URMA建链的核心平面。
 
 ## 5.1 管理面
 
@@ -579,19 +579,19 @@ typedef struct urma_context {
 
 #### 概述
 
-URMA执行资源管理通过Jetty进行管理。Jetty为URMA软件操作对象，借助Jetty UBEP和软件实现消息交互。Jetty主要用于消息语义接收、发送以及内存语义的命令下发。Jetty为进程独享，根据用途的不同Jetty可细分为Jetty、Jetty For Send（JFS）、Jetty For Receive（JFR）、Jetty For Complete（JFC）。
+URMA执行资源管理通过Jetty进行管理。Jetty为URMA软件操作对象，借助Jetty UBEP和软件实现消息交互。Jetty主要用于消息语义接收、发送以及内存语义的命令下发。Jetty为进程独享，根据用途的不同Jetty可细分为Jetty、Jetty for send（JFS）、Jetty for receive（JFR）、Jetty for completion（JFC）。
 
 1.  **Jetty（码头，港口）**：Jetty是URMA中的全功能通信对象，它既支持发送（发送数据到其他Jetty）也支持接收（接收来自其他Jetty的数据）。Jetty对象包含一个发送队列（SQ，Send Queue）用于提交工作单元（WQE，Work Queue Element），同时它还关联了一个JFC（Jetty for completion）来管理数据传输的完成状态。Jetty可以独立使用，或者在单向模型中，作为JFS和JFR的组合。
 
-2.  **JFS（Jetty for Sending）**：JFS是Jetty的一个变体，它专用于发送操作。在单向模型的Initiator（发起者）侧，JFS用于提交DMA任务或者发送消息。JFS仅包含一个SQ，不支持接收操作，只做Send操作或单边UDMA操作。JFS通常与JFR配合使用，节省接收缓冲资源。
+2.  **JFS（Jetty for send）**：JFS是Jetty的一个变体，它专用于发送操作。在单向模型的Initiator（发起者）侧，JFS用于提交DMA任务或者发送消息。JFS仅包含一个SQ，不支持接收操作，只做Send操作或单边UDMA操作。JFS通常与JFR配合使用，节省接收缓冲资源。
 
-3.  **JFR（Jetty for Receiving）**：JFR是另一个Jetty的变体，专用于接收操作。在单向模型的Target（目标）侧，JFR用于准备接收消息的资源，它包含一个接收队列（RQ，Receive Queue）。JFR仅做Recv操作，不支持发送。JFR通常与JFS一起工作，提供单向通信的接收端点。
+3.  **JFR（Jetty for receive）**：JFR是另一个Jetty的变体，专用于接收操作。在单向模型的Target（目标）侧，JFR用于准备接收消息的资源，它包含一个接收队列（RQ，Receive Queue）。JFR仅做Recv操作，不支持发送。JFR通常与JFS一起工作，提供单向通信的接收端点。
 
-4.  **JFC（Jetty for Complete）**：JFC是Jetty的辅助实体，它不直接参与数据传输，但对Jetty、JFS和JFR的完成状态进行管理。每个Jetty、JFS或JFR都需要一个JFC来记录数据传输的完成情况。JFC包含一个完成队列（CQ，Completion Queue），用于poll完成事件（CQE，Completion Queue Element）。
+4.  **JFC（Jetty for completion）**：JFC是Jetty的辅助实体，它不直接参与数据传输，但对Jetty、JFS和JFR的完成状态进行管理。每个Jetty、JFS或JFR都需要一个JFC来记录数据传输的完成情况。JFC包含一个完成队列（CQ，Completion Queue），用于poll完成事件（CQE，Completion Queue Element）。
 
 #### 应用场景
 
-在进行具体的read、write、send、receive等操作前需要建立相关的jetty资源，后续的read、write、send、receive等操作都依赖创建的jetty资源。
+在进行具体的read、write、send、receive等操作前需要建立相关的Jetty资源，后续的read、write、send、receive等操作都依赖创建的Jetty资源。
 
 #### 注意事项
 
@@ -617,7 +617,7 @@ Segment是URMA对被内存事务指令访问的内存进行管理和访问的抽
 
 #### 应用场景
 
-urma语义的内存管理
+URMA语义的内存管理
 
 **注册内存register_seg：允许设备访问进程的一段内存**
 
@@ -714,7 +714,7 @@ register与import出的对象为urma_target_seg_t。
 
 #### 概述
 
-应用发送硬件无法处理的WR，访问超出本端或远端内存的权限，驱动方面cq、sq、rq队列溢出，驱动卸载，驱动elr复位，端口状态异常等情况下，硬件将上报异常事件。
+应用发送硬件无法处理的WR，访问超出本端或远端内存的权限，驱动方面CQ、SQ、RQ队列溢出，驱动卸载，驱动ELR复位，端口状态异常等情况下，硬件将上报异常事件。
 
 应用获取发生的异常类型、具体的异常的对象：异常的上下文、端口、JFS、JFC、JFR等。异常事件处理是通过urma_get_async_event和urma_ack_async_event两个接口来实现的。这两个接口主要用于在用户态处理来自内核态的异步事件通知。
 
@@ -767,47 +767,47 @@ URMA异常场景
 
     * 参数：通常需要提供之前从urma_get_async_event获取的urma_async_event_t结构体，这样内核可以知道哪个事件已经被确认
 
-#### flush jetty
+#### flush Jetty
 
-URMA支持对jetty队列里面的wr进行flush，具体使用分成以下4种场景：
+URMA支持对Jetty队列里面的WR进行flush，具体使用分成以下4种场景：
 
-1.  tp error导致jetty切换到suspended状态，有outstanding wr。
+1.  TP error导致Jetty切换到suspended状态，有outstanding WR。
 
     ![](figures/urma-arch-ctrl-event-02.png)
 
     （1）有保序需求时，应用才需要flush，目的是根据顺序重试WR；
 
-    （2）JFS无序模式，应用从supspend done可以直接到ready，继续发送；
+    （2）JFS无序模式，应用从suspend done可以直接到ready，继续发送；
 
-    （3）SO类型WQE由于等待，虽然将wqe拿到TP，但是没有处理，这时上报ERR。
+    （3）SO类型WQE由于等待，虽然将WQE拿到TP，但是没有处理，这时上报ERR。
 
-2.  tp error导致jetty切换到suspended状态，硬件无outstanding wr，硬件构造suspend done。
+2.  TP error导致Jetty切换到suspended状态，硬件无outstanding WR，硬件构造suspend done。
 
     ![](figures/urma-arch-ctrl-event-03.png)
 
-    硬件构造suspend done的场景：应用modify jetty到suspend状态完成。
+    硬件构造suspend done的场景：应用modify Jetty到suspend状态完成。
 
-3.  硬件将jetty切换到error状态，有outstanding wr。
+3.  硬件将Jetty切换到error状态，有outstanding WR。
 
     ![](figures/urma-arch-ctrl-event-04.png)
 
-    必须等待jetty所有tx和rx outstanding rqe都完成，并上报cqe之后，才能上报flush err done，原因如下：
+    必须等待Jetty所有TX和RX outstanding RQE都完成，并上报CQE之后，才能上报flush err done，原因如下：
 
-    （1）如果报文指定到jetty，硬件已经从JFR取到rqe，即认为是outstanding rqe；
+    （1）如果报文指定到Jetty，硬件已经从JFR取到RQE，即认为是outstanding RQE；
 
-    （2）如果不等outstanding rqe完成，软件无法安全的释放rqe内存，因为可能硬件还在访问这段内存；
+    （2）如果不等outstanding RQE完成，软件无法安全的释放RQE内存，因为可能硬件还在访问这段内存；
 
-    （3）如果不等outstanding rqe完成，硬件就上报flush done，还有两种后果：（a）软件可能删除jetty，那么rqe完成时，硬件无法上报rx cqe；（b）软件还可能创建新的jetty，恰好jetty id相同，那么硬件将上报错误rx cqe，导致严重错误。
+    （3）如果不等outstanding RQE完成，硬件就上报flush done，还有两种后果：（a）软件可能删除Jetty，那么RQE完成时，硬件无法上报RX CQE；（b）软件还可能创建新的Jetty，恰好Jetty ID相同，那么硬件将上报错误RX CQE，导致严重错误。
 
-4.  硬件或应用将jetty切换到error状态，硬件构造flush_err_done，硬件无outstanding wr。
+4.  硬件或应用将Jetty切换到error状态，硬件构造flush_err_done，硬件无outstanding WR。
 
     ![](figures/urma-arch-ctrl-event-05.png)
 
     硬件构造flush_err_done的场景：
 
-    （1）应用modify jetty到err完成；
+    （1）应用modify Jetty到err完成；
 
-    （2）硬件主动将jetty置错，但是没有outstanding wr。
+    （2）硬件主动将Jetty置错，但是没有outstanding WR。
 
 ### 5.2.5 设备属性
 
@@ -822,15 +822,15 @@ UB设备属性大致分为三类：只读且不变的设备资源规格、可读
 | eid | √ | √ | √ | 设备eid | √ | √ | √ |
 | guid | √ | x | x | 设备guid | √ | x | x |
 | feature | √ | x | x | 设备支持的feature，包含OOO(out_of_order)、jfc_per_wr、stride_op、load_store_op、non_pin、pmem（persistence_mem）等 | √ | √ | √ |
-| max_jfc | √ | x | x | 设备支持创建jfc的最大个数 | √ | √ | √ |
-| max_jfs | √ | x | x | 设备支持创建jfs的最大个数 | √ | √ | √ |
-| max_jfr | √ | x | x | 设备支持创建jfr的最大个数 | √ | √ | √ |
-| max_jfc_depth | √ | x | x | jfc支持配置队列深度的最大值 | √ | √ | √ |
-| max_jfs_depth | √ | x | x | jfs支持配置队列深度的最大值 | √ | √ | √ |
-| max_jfr_depth | √ | x | x | jfr支持配置队列深度的最大值 | √ | √ | √ |
-| max_jfs_inline_len | √ | x | x | jfs支持消息inline的最大值，单位byte | √ | √ | x |
-| max_jfs_sge | √ | x | x | jfs支持单个wr里面包含sge的最大个数 | √ | √ | √ |
-| max_jfr_sge | √ | x | x | jfr支持单个wr里面包含sge的最大个数 | √ | √ | √ |
+| max_jfc | √ | x | x | 设备支持创建JFC的最大个数 | √ | √ | √ |
+| max_jfs | √ | x | x | 设备支持创建JFS的最大个数 | √ | √ | √ |
+| max_jfr | √ | x | x | 设备支持创建JFR的最大个数 | √ | √ | √ |
+| max_jfc_depth | √ | x | x | JFC支持配置队列深度的最大值 | √ | √ | √ |
+| max_jfs_depth | √ | x | x | JFS支持配置队列深度的最大值 | √ | √ | √ |
+| max_jfr_depth | √ | x | x | JFR支持配置队列深度的最大值 | √ | √ | √ |
+| max_jfs_inline_len | √ | x | x | JFS支持消息inline的最大值，单位byte | √ | √ | x |
+| max_jfs_sge | √ | x | x | JFS支持单个WR里面包含SGE的最大个数 | √ | √ | √ |
+| max_jfr_sge | √ | x | x | JFR支持单个WR里面包含SGE的最大个数 | √ | √ | √ |
 | max_msg_size | √ | x | x | 设备支持传输消息的最大值，单位byte | √ | √ | x |
 | tp_mode | √ | x | x | 设备传输层模式，枚举值：SRM（shared reliable message）、RC（reliable connection）、UM（unreliable message） | √ | √ | √ |
 | port_count | √ | x | x | 设备拥有的port数 | √ | √ | √ |
@@ -850,15 +850,15 @@ URMA设备属性可以通过urma_admin工具查询和配置，具体使用方式
 
 **URMA_TM_RC：Reliable Connection**
 
-- 建立一对一的绑定关系，只能向绑定的jetty发送消息，可以访问目标进程内的segment。
+- 建立一对一的绑定关系，只能向绑定的Jetty发送消息，可以访问目标进程内的Segment。
 
 - **保证可靠，支持保序**
 
-- 一个jetty只能与一个目标进程建立连接，发送消息。不支持一对多通信。
+- 一个Jetty只能与一个目标进程建立连接，发送消息。不支持一对多通信。
 
 **URMA_TM_RM：Reliable Message**
 
-- Jetty之间/jfs与jfr之间建立多个连接关系，可以向多个节点不同目标进程的jetty/jfr发送消息，也可以访问多个节点不同进程的segment。
+- Jetty之间/JFS与JFR之间建立多个连接关系，可以向多个节点不同目标进程的Jetty/JFR发送消息，也可以访问多个节点不同进程的Segment。
 
 - **保证可靠，支持保序/不保序**
 
@@ -866,7 +866,7 @@ URMA设备属性可以通过urma_admin工具查询和配置，具体使用方式
 
 **URMA_TM_UM：Unreliable Message**
 
-- Jetty之间/jfs与jfr之间不存在连接关系，可以向多个节点不同目标进程的jetty/jfr发送消息，不支持单边语义。
+- Jetty之间/JFS与JFR之间不存在连接关系，可以向多个节点不同目标进程的Jetty/JFR发送消息，不支持单边语义。
 
 - **不保证可靠和有序**
 
@@ -884,7 +884,7 @@ URMA设备属性可以通过urma_admin工具查询和配置，具体使用方式
 
 **URMA_TM_UM：Unreliable Message**
 
-- 同一个jetty/jfs到目的进程不创建连接。
+- 同一个Jetty/JFS到目的进程不创建连接。
 
 - 不保序。
 
@@ -892,17 +892,17 @@ URMA设备属性可以通过urma_admin工具查询和配置，具体使用方式
 
 **URMA_TM_RM：Reliable Message**
 
-- 应用角度一个jetty/jfs可以和多个远端jetty/jfr通信，反映为无连接。
+- 应用角度一个Jetty/JFS可以和多个远端Jetty/JFR通信，反映为无连接。
 
 - 基于XRC的实现
 
-  - 同一个jetty/jfs到目的进程只创建一个jetty连接，顺序发出的WR在目的端被顺序执行。
+  - 同一个Jetty/JFS到目的进程只创建一个Jetty连接，顺序发出的WR在目的端被顺序执行。
 
   - 原生支持FENCE保序，执行序，完成序。
 
 - 基于RC的实现：不支持执行序，完成序
 
-  - 同一个jetty/jfs到目的进程创建多个QP连接，无法保证WR被顺序执行。
+  - 同一个Jetty/JFS到目的进程创建多个QP连接，无法保证WR被顺序执行。
 
 ### 其他
 
@@ -916,7 +916,7 @@ URMA设备属性可以通过urma_admin工具查询和配置，具体使用方式
 
 ![](figures/urma_info.png)
 
-URMA over IP 发送报文最大支持1G，即1个WR里面所有sge长度相加之和最大不超过1G。
+URMA over IP 发送报文最大支持1G，即1个WR里面所有SGE长度相加之和最大不超过1G。
 
 ### 5.3.1 单边操作
 
@@ -956,9 +956,9 @@ URMA的单边语义报文参考业界RDMA通用实现，存在与RDMA类似的�
 
 UMDK单边读/写的过程为：
 
-1. 调用urma_read，urma_write或urma_post_jfs_wr提交一个读或写的请求至先前注册好的jfs。
+1. 调用urma_read，urma_write或urma_post_jfs_wr提交一个读或写的请求至先前注册好的JFS。
 
-2. 调用urma_poll_jfc进行轮询，查看jfc中是否有cqe到来，当urma_poll_jfc返回值大于0时，即表示轮询到有cqe，表示此次读操作完成。请求完成后，用户才能重新使用（修改或释放）发送消息缓存。
+2. 调用urma_poll_jfc进行轮询，查看JFC中是否有CQE到来，当urma_poll_jfc返回值大于0时，即表示轮询到有CQE，表示此次读操作完成。请求完成后，用户才能重新使用（修改或释放）发送消息缓存。
 
 - **urma_post_jetty_send_wr**：这个函数用于发起单边操作的请求，比如写入远程内存。函数参数包括jetty（命令执行的端口）、wr（包含源地址、目的地址、长度等信息的发送请求）和bad_wr（用于存储发送失败的wr）。如果操作成功，函数返回0，否则返回错误代码。
 
@@ -998,7 +998,7 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 
 接收消息过程为：
 
-（1）调用urma_recv或urma_post_jfr_wr提交一个接收请求，将本地接收缓存添加到jfr中。
+（1）调用urma_recv或urma_post_jfr_wr提交一个接收请求，将本地接收缓存添加到JFR中。
 
 （2）调用urma_poll_jfc轮询接收请求，请求完成后，用户才能从接收缓存中读取消息内容。
 
@@ -1155,21 +1155,21 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 | 管理面接口 | JFR基础能力管理 | modify_jfr | state | — | 修改JFR的状态机 | √ | √ |
 | 管理面接口 | JFR基础能力管理 | import/unimport_jfr | — | — | 导入/反导入远端JFR | √ | √ |
 | 管理面接口 | JFR基础能力管理 | import_jfr_async | — | — | 异步导入源端JFR | √ | √ |
-| 管理面接口 | jetty基础能力管理 | create/delete_jetty | 基本能力 | — | 创建/删除Jetty | √ | √ |
-| 管理面接口 | jetty基础能力管理 | create/delete_jetty | jetty_cfg | — | 配置特性与JFS&JFR一致 | √ | √ |
-| 管理面接口 | jetty基础能力管理 | create/delete_jetty | jetty_id | — | 指定jetty id | √ | √ |
-| 管理面接口 | jetty基础能力管理 | create/delete_jetty | share_jfr | — | 配置共享JFR | √ | √ |
-| 管理面接口 | jetty基础能力管理 | create/delete_jetty | jetty_grp | — | 配置Jetty Group | × | × |
-| 管理面接口 | jetty基础能力管理 | delete_jetty_batch | — | — | 批量删除Jetty | √ | √ |
-| 管理面接口 | jetty基础能力管理 | modify_jetty | state | — | 修改Jetty状态 | √ | √ |
-| 管理面接口 | jetty基础能力管理 | modify_jetty | rx_threshold | — | 修改RX WQ的最低水位 | × | × |
-| 管理面接口 | jetty基础能力管理 | import/unimport_jetty | 基本能力 | — | 导入/反导入远端jetty | √ | √ |
-| 管理面接口 | jetty基础能力管理 | import/unimport_jetty | tp_type | RTP | 可靠传输模式 | √ | √ |
-| 管理面接口 | jetty基础能力管理 | import/unimport_jetty | tp_type | CTP | 轻量级传输模式 | √ | √ |
-| 管理面接口 | jetty基础能力管理 | import/unimport_jetty | tp_type | UTP | 不可靠传输模式 | √ | √ |
-| 管理面接口 | jetty基础能力管理 | bind/unbind_jetty | — | — | bind/unbind远端jetty | √ | √ |
-| 管理面接口 | jetty基础能力管理 | import_jetty_async | — | — | 异步导入远端Jetty | × | × |
-| 管理面接口 | jetty基础能力管理 | bind_jetty_async | — | — | 异步bind源端Jetty | × | × |
+| 管理面接口 | Jetty基础能力管理 | create/delete_jetty | 基本能力 | — | 创建/删除Jetty | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | create/delete_jetty | jetty_cfg | — | 配置特性与JFS&JFR一致 | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | create/delete_jetty | jetty_id | — | 指定Jetty ID | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | create/delete_jetty | share_jfr | — | 配置共享JFR | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | create/delete_jetty | jetty_grp | — | 配置Jetty Group | × | × |
+| 管理面接口 | Jetty基础能力管理 | delete_jetty_batch | — | — | 批量删除Jetty | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | modify_jetty | state | — | 修改Jetty状态 | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | modify_jetty | rx_threshold | — | 修改RX WQ的最低水位 | × | × |
+| 管理面接口 | Jetty基础能力管理 | import/unimport_jetty | 基本能力 | — | 导入/反导入远端jetty | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | import/unimport_jetty | tp_type | RTP | 可靠传输模式 | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | import/unimport_jetty | tp_type | CTP | 轻量级传输模式 | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | import/unimport_jetty | tp_type | UTP | 不可靠传输模式 | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | bind/unbind_jetty | — | — | bind/unbind远端jetty | √ | √ |
+| 管理面接口 | Jetty基础能力管理 | import_jetty_async | — | — | 异步导入远端Jetty | × | × |
+| 管理面接口 | Jetty基础能力管理 | bind_jetty_async | — | — | 异步bind源端Jetty | × | × |
 | 管理面接口 | JFCE基础能力管理 | create/delete_jfce | — | — | 创建/删除JFCE | √ | √ |
 | 管理面接口 | 异步事件上报 | get_async_event | 查询jetty异常 | — | 查询jetty异步异常 | √ | √ |
 | 管理面接口 | 异步事件上报 | get_async_event | port异常 | — | 端口异步异常 | √ | √ |
@@ -1258,7 +1258,7 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 | 数据面接口 | 完成操作 | poll_jfc | CR解析 | user_ctx | 携带user_ctx私有数据 | √ | √ |
 | 数据面接口 | 完成操作 | poll_jfc | CR解析 | completion_len | 携带完成长度 | √ | √ |
 | 数据面接口 | 完成操作 | poll_jfc | CR解析 | local_id | 携带本端jetty_id | √ | √ |
-| 数据面接口 | 完成操作 | poll_jfc | CR解析 | remote_id | 接收端携带远端jetty信息 | √ | √ |
+| 数据面接口 | 完成操作 | poll_jfc | CR解析 | remote_id | 接收端携带远端Jetty信息 | √ | √ |
 | 数据面接口 | 完成操作 | poll_jfc | CR解析 | imm_data | 携带IMM数据 | √ | √ |
 | 数据面接口 | 完成操作 | rearm_jfc | — | — | Rearm JFC | √ | √ |
 | 数据面接口 | 完成操作 | rearm_jfc | solicited_only | — | 仅对solicited报文产生事件 | √ | √ |
@@ -1274,18 +1274,18 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 | DFX接口 | urma_admin配置 | upi | VF配置 | — | VF UPI配置 | × | × |
 | DFX接口 | urma_admin查询 | 设备列表 | — | — | 查询所有设备基本信息 | — | — |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | feature | 硬件特性 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfc | 硬件支持创建jfc个数上限 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs | 硬件支持创建jfs个数上限 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfr | 硬件支持创建jfr数上限 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jetty | 硬件支持创建jetty个数上限 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jetty_in_jetty_grp | 硬件支持创建jetty group个数上限 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | jfc_depth | 硬件支持创建jfc最大深度 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | jfs_depth | 硬件支持创建jfs最大深度 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | jfr_depth | 硬件支持创建jfr最大深度 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfc | 硬件支持创建JFC个数上限 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs | 硬件支持创建JFS个数上限 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfr | 硬件支持创建JFR数上限 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jetty | 硬件支持创建Jetty个数上限 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jetty_in_jetty_grp | 硬件支持创建Jetty Group个数上限 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | jfc_depth | 硬件支持创建JFC最大深度 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | jfs_depth | 硬件支持创建JFS最大深度 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | jfr_depth | 硬件支持创建JFR最大深度 | √ | √ |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs_inline_size | 硬件支持最大发送inline大小 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs_sge | 硬件支持jfs中最大seg个数 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs_rsge | 硬件支持jfs中最大rseg个数 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfr_sge | 硬件支持jfr中最大seg个数 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs_sge | 硬件支持JFS中最大SGE个数 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs_rsge | 硬件支持JFS中最大rseg个数 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfr_sge | 硬件支持JFR中最大SGE个数 | √ | √ |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_msg_size | 硬件支持最大messages大小 | √ | √ |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_read_size | 硬件支持read语义内容上限 | √ | √ |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_write_size | 硬件支持write语义内容上限 | √ | √ |
@@ -1331,9 +1331,9 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 | DFX接口 | urma_perftest | perftest测试类型配置 | atomic_bw | — | 原子操作带宽测试 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | all | — | 运行2~2^15范围内2的整数次幂递增长度 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | atomic_type | — | 选择原子操作类型：cas/faa | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | simplex_mode | — | 选择单工模式jfs/jfr运行 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | simplex_mode | — | 选择单工模式JFS/JFR运行 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | bidirectional | — | 选择双向模式运行 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | jfc_depth | — | 配置jfc深度 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | jfc_depth | — | 配置JFC深度 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | dev | — | 指定设备名称 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | duration | — | 指定运行时长 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | use_jfce | — | 选择中断通知方式 | √ | √ |
@@ -1343,22 +1343,22 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 | DFX接口 | urma_perftest | perftest运行参数配置 | cpu_freq_f | — | CPU频率差异告警 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | help | — | 帮助模式 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | inline_size | — | 配置inline值 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | share_jfr | — | 创建jetty时指定共享jfr | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | jettys | — | 配置jetty/jfs/jfr数量 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | share_jfr | — | 创建Jetty时指定共享JFR | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | jettys | — | 配置Jetty/JFS/JFR数量 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | token_policy | — | 配置token传输策略 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | iters | — | 配置运行循环次数 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | no_peak | — | 不输出峰值 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | jfs_post_list | — | 发送端wr链表串联数量 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | lock_free | — | jetty免锁模式 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | priority | — | jetty调度优先级 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | jfs_post_list | — | 发送端WQE链表串联数量 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | lock_free | — | Jetty免锁模式 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | priority | — | Jetty调度优先级 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | trans_mode | — | 传输模式：RC/RM/UM | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | port | — | 指定端口号 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | cq_mod | — | 发送端指定数量wr产生一个cr | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | jfr_post_list | — | 接收端wr链表串联数量 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | jfr_depth | — | 配置jfr深度 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | cq_mod | — | 发送端指定数量WR产生一个CR | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | jfr_post_list | — | 接收端WQE链表串联数量 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | jfr_depth | — | 配置JFR深度 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | size | — | 配置传输字节长度 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | server | — | server端IP地址 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | jfs_depth | — | 配置jfs深度 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | jfs_depth | — | 配置JFS深度 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | warm_up | — | 预热模式 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | infinite | — | 无限测试模式 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | single_path | — | 单路径模式 | √ | √ |
@@ -1371,19 +1371,19 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 | DFX接口 | urma_perftest | perftest运行参数配置 | credit_threshold | — | 发包限速水线 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | credit_notify_cnt | — | 接收指定数量后通知发送者 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | jettys_pre_jfr | — | JFR共享次数 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | seg_pre_jetty | — | jetty的sge个数 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | seg_pre_jetty | — | Jetty的SGE个数 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | enable_imm | — | 使能immediate语义 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | enable_err_continue | — | 异常继续特性 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | enable_notify | — | 使能write_with_notify | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | enable_sync_stream | — | 使能同步多流发送 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | sge_num | — | wr内sge个数 | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | sge_num | — | WR内SGE个数 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | enable_write_dirty | — | 写脏功能 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | pair_num | — | 多路径连接个数 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | async_import | — | 异步建链 | × | × |
 | DFX接口 | urma_perftest | perftest运行参数配置 | tp_aware | — | 感知tp建链 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | tp_reuse | — | tp复用模式 | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | ctp | — | ctp传输层 | √ | √ |
-| DFX接口 | urma_perftest | perftest运行参数配置 | jetty_id | — | 指定jetty id | √ | √ |
+| DFX接口 | urma_perftest | perftest运行参数配置 | jetty_id | — | 指定Jetty ID | √ | √ |
 | DFX接口 | urma_perftest | perftest运行参数配置 | wait_jfc_timeout | — | 中断模式等待时间 | √ | √ |
 
 ### 运行环境
@@ -1458,13 +1458,13 @@ IODie0：
 
 - (node4, port4)(node2, port4)连通
 
-- :::40:10:00:dfdf:8c5和:::40:10:00:dfdf:845连通
+- `:::40:10:00:dfdf:8c5` 和 `:::40:10:00:dfdf:845` 连通
 
 IODie1：
 
 - (node4, port4)和(node2, port4)连通
 
-- :::40:10:00:dfdf:8c5和:::40:10:00:dfdf:845连通
+- `:::40:10:00:dfdf:8c5` 和 `:::40:10:00:dfdf:845` 连通
 
 ### 6.2.2 聚合设备基本使用流程
 
@@ -1472,15 +1472,15 @@ IODie1：
 
 - 自举建链场景
 
-  自举建链指的是使用 URMA 公知 jetty 作为建链信息交换通道的建链方法。整体流程如图所示：
+  自举建链指的是使用 URMA 公知 Jetty 作为建链信息交换通道的建链方法。整体流程如图所示：
 
   ![](figures/urma-feat-aggr-flow-01.png)
 
-  自举建链场景需要使用公知 jetty，公知 jetty 必须配置 trans_mode = URMA_TM_RM 并且启用多路径选项。在有数据收发保序要求的场景下，建议设置 jfs_wr 中的 place_order = URMA_STRONG_ORDER。
+  自举建链场景需要使用公知 Jetty，公知 Jetty 必须配置 trans_mode = URMA_TM_RM 并且启用多路径选项。在有数据收发保序要求的场景下，建议设置 jfs_wr 中的 place_order = URMA_STRONG_ORDER。
 
 - 一般数据传输场景
 
-  一般数据传输的场景推荐使用非公知 jetty 并且使用单路径 RC 模式。
+  一般数据传输的场景推荐使用非公知 Jetty 并且使用单路径 RC 模式。
 
   需要注意的是在这种传输场景下，必须双方都完成 bind_jetty 操作之后两端才能进行双边通信。
 
@@ -1492,9 +1492,9 @@ IODie1：
 
   单路径是RC模式基于RTP，多路径是RM模式基于CTP。
 
-  单路径RM模式接口只知道对端jetty信息但不知道本端绑定哪个jetty，用户使用RQE进行双端操作，RQE无法确定从哪个jfr中收取数据。
+  单路径RM模式接口只知道对端Jetty信息但不知道本端绑定哪个Jetty，用户使用RQE进行双端操作，RQE无法确定从哪个JFR中收取数据。
 
-  RC模式下的bind操作可以绑定双端jetty。
+  RC模式下的bind操作可以绑定双端Jetty。
 
   bonding设备不感知TP。
 
@@ -1504,9 +1504,9 @@ IODie1：
 
 1. 在鲲鹏950的场景下，聚合设备只有一个，并且名称一定为 bonding_dev_0；
 
-2. 单路径模式的 jetty 和多路径模式的 jetty 之间无法通信，只有两端的 jetty 单路径、多路径的选项参数一致才能通信；
+2. 单路径模式的 Jetty 和多路径模式的 Jetty 之间无法通信，只有两端的 Jetty 单路径、多路径的选项参数一致才能通信；
 
-3. 不同 jetty 的单路径、多路径模式以及传输模式可以支持的能力有所差异；
+3. 不同 Jetty 的单路径、多路径模式以及传输模式可以支持的能力有所差异；
 
 4. 在使用聚合设备的场景下，传输层使用 TP/CTP 的选择仅和创建 jetty 和 jfs/jfr 的时候设定的参数有关，urma_import_jetty 中传入的 rjetty 的 tp_type 参数会被忽略。
 
@@ -1520,12 +1520,12 @@ IODie1：
 
 | Device Name | EID Count | Mode | RTP/CTP | Transport Mode | Loopback | Max Send Pkt Size | Reliability | Reachable EID |
 |---|---|---|---|---|---|---|---|---|
-| bonding_dev_0 | 1 | jetty多路径 | CTP | RM（ROI保序） | 否 | 4kB | 有TA ACK | 任意节点的agg EID |
-| bonding_dev_0 | 1 | jetty多路径 | CTP | RM（ROI保序） | 否 | 4kB | 无重传 | 任意节点的agg EID |
-| bonding_dev_0 | 1 | jetty多路径 | CTP | RC（ROL保序） | 否 | 4kB | 无可靠保障机制 | 任意节点的agg EID |
-| bonding_dev_0 | 1 | jetty单路径 | RTP | RC（ROL保序） | 是 | 64kB | 与单设备RC模式一致 | 任意节点的agg EID |
-| bonding_dev_0 | 1 | jfs/jfr多路径 | CTP | RM（ROI保序） | 否 | 4kB | 有TA ACK | 任意节点的agg EID |
-| bonding_dev_0 | 1 | jfs/jfr多路径 | CTP | RM（ROI保序） | 否 | 4kB | 无重传 | 任意节点的agg EID |
+| bonding_dev_0 | 1 | Jetty多路径 | CTP | RM（ROI保序） | 否 | 4kB | 有TA ACK | 任意节点的agg EID |
+| bonding_dev_0 | 1 | Jetty多路径 | CTP | RM（ROI保序） | 否 | 4kB | 无重传 | 任意节点的agg EID |
+| bonding_dev_0 | 1 | Jetty多路径 | CTP | RC（ROL保序） | 否 | 4kB | 无可靠保障机制 | 任意节点的agg EID |
+| bonding_dev_0 | 1 | Jetty单路径 | RTP | RC（ROL保序） | 是 | 64kB | 与单设备RC模式一致 | 任意节点的agg EID |
+| bonding_dev_0 | 1 | JFS/JFR多路径 | CTP | RM（ROI保序） | 否 | 4kB | 有TA ACK | 任意节点的agg EID |
+| bonding_dev_0 | 1 | JFS/JFR多路径 | CTP | RM（ROI保序） | 否 | 4kB | 无重传 | 任意节点的agg EID |
 
 #### 聚合设备支持URMA特性API梳理
 
@@ -1533,13 +1533,13 @@ IODie1：
 
 | Unsupported URMA API | Function and Impact |
 |---|---|
-| urma_query_jfs | 用于查询jfs的状态，主要为DFX功能，非必要功能接口 |
-| urma_flush_jfs | 清空jfs软件队列，功能接口，应用不要求所有下发的sqe必须上报，则不依赖此功能 |
+| urma_query_jfs | 用于查询JFS的状态，主要为DFX功能，非必要功能接口 |
+| urma_flush_jfs | 清空JFS软件队列，功能接口，应用不要求所有下发的sqe必须上报，则不依赖此功能 |
 | urma_advise_jfr/urma_unadvise_jfr | 非UB功能API |
-| urma_query_jetty | 用于查询jetty的状态和接收端配置水线，主要为DFX功能，非必要功能接口。说明：jetty作为接收端的配置水线功能，鲲鹏950硬件当前不支持 |
-| urma_flush_jetty | 清空jetty发送软件队列，功能接口，应用不要求所有下发的sqe必须上报，则不依赖此功能 |
+| urma_query_jetty | 用于查询Jetty的状态和接收端配置水线，主要为DFX功能，非必要功能接口。说明：jetty作为接收端的配置水线功能，鲲鹏950硬件当前不支持 |
+| urma_flush_jetty | 清空Jetty发送软件队列，功能接口，应用不要求所有下发的sqe必须上报，则不依赖此功能 |
 | urma_advise_jetty_async | 非UB功能API |
-| urma_create_jetty_grp/urma_delete_jetty_grp | 创建和删除jetty grp，功能接口 |
+| urma_create_jetty_grp/urma_delete_jetty_grp | 创建和删除Jetty grp，功能接口 |
 | urma_get_tpn | 当前管控面不支持此能力 |
 | urma_modify_tp | 当前管控面不支持此能力 |
 
@@ -1618,22 +1618,22 @@ atomic_bw Test for atomic bandwidth.
 #### 功能描述
 
 ```
-收发时延测试server端：urma_perftest send_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-收发时延测试client端：urma_perftest send_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-读时延测试server端：urma_perftest read_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-读时延测试client端：urma_perftest read_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-写时延测试server端：urma_perftest write_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-写时延测试client端：urma_perftest write_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-原子操作时延测试server端：urma_perftest atomic_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -A cas
-原子操作时延测试client端：urma_perftest atomic_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\> -A cas
-收发带宽测试server端：urma_perftest send_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-收发带宽测试client端：urma_perftest send_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-读带宽测试server端：urma_perftest read_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-读带宽测试client端：urma_perftest read_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-写带宽测试server端：urma_perftest write_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-写带宽测试client端：urma_perftest write_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-原子操作带宽测试server端：urma_perftest atomic_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -A cas
-原子操作带宽测试client端：urma_perftest atomic_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\> -A cas
+收发时延测试server端：urma_perftest send_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+收发时延测试client端：urma_perftest send_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+读时延测试server端：urma_perftest read_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+读时延测试client端：urma_perftest read_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+写时延测试server端：urma_perftest write_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+写时延测试client端：urma_perftest write_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+原子操作时延测试server端：urma_perftest atomic_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -A cas
+原子操作时延测试client端：urma_perftest atomic_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP> -A cas
+收发带宽测试server端：urma_perftest send_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+收发带宽测试client端：urma_perftest send_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+读带宽测试server端：urma_perftest read_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+读带宽测试client端：urma_perftest read_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+写带宽测试server端：urma_perftest write_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+写带宽测试client端：urma_perftest write_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+原子操作带宽测试server端：urma_perftest atomic_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -A cas
+原子操作带宽测试client端：urma_perftest atomic_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP> -A cas
 ```
 
 常用启动方式：
@@ -1916,7 +1916,7 @@ SEND类测试的报文大小限制：
 
     - 传送单包大小超过限定值(8192)，并且配置-a、-e，cq_mod为0时，将强制取1，cq_mod超过1将产生告警提示；
 
-    - cq_mod超过jfs深度，将强制取jfs深度；
+    - cq_mod超过JFS深度，将强制取JFS深度；
 
     - 配置-a，则默认传送单包的大小范围是2\~8388608；
 
@@ -2519,7 +2519,7 @@ URMA DFX能力主要包括URMA日志，此外urma_admin也具备部分维测能�
 
 ### 6.5.1 URMA日志
 
-URMA整体使用OS自带的rsyslog工具来实现日志重定向打印特性，对应配置路径为/etc/rsyslog.d/*.conf；日志按大小切割、压缩和保留依赖OS自带的logrotate工具，对应配置路径为/etc/logrotate.d/**。产品可以按照需要修改配置文件达到不同的需要。
+URMA整体使用OS自带的rsyslog工具来实现日志重定向打印特性，对应配置路径为/etc/rsyslog.d/*.conf；日志按大小切割、压缩和保留依赖OS自带的logrotate工具，对应配置路径为/etc/logrotate.d/*。产品可以按照需要修改配置文件达到不同的需要。
 
 用户态日志头格式如下：
 
@@ -2545,8 +2545,8 @@ URMA支持用户态日志接管，可以通过注册函数将日志统一导到�
 
 ```c
 typedef void(*urma_log_cb_t)(int level, char *message);
-urma_status_t **urma_register_log_func**(urma_log_cb_t func);
-urma_status_t **urma_unregister_log_func**(void);
+urma_status_t urma_register_log_func(urma_log_cb_t func);
+urma_status_t urma_unregister_log_func(void);
 ```
 
 ---
@@ -2667,7 +2667,7 @@ UB Memory based Socket (UMS) 是基于开源SMC-R协议开发的向上兼容TCP 
 
 ### UMS整体架构
 
-    ![](figures/urma-eco-ums-01.png)
+![](figures/urma-eco-ums-01.png)
 
 ### 管理面
 

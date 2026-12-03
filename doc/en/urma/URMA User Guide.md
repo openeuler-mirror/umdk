@@ -2,7 +2,7 @@
 
 | Revision Date | Revised Chapters | Revision Description | Bug Ticket Link or Background | Revised By |
 |---|---|---|---|---|
-| 2026.2.12 | ALL | Document baseline | | @qianguoxin、@lairuilang、@wanghang73、@eingesch、@chenjingwei0113、@duelu、@autoreconf、@wdmmsyf |
+| 2026.2.12 | ALL | Document baseline | | @qianguoxin, @lairuilang, @wanghang73, @eingesch, @chenjingwei0113, @duelu, @autoreconf, @wdmmsyf |
 
 ---
 
@@ -21,7 +21,7 @@
         - [2.1.5 UBoE](#215-uboe)
 
 - [3 Compilation and Installation](#3-compilation-and-installation)
-    - [3.1 RPM Package Compilation](#31-rpm-package-compilation)
+    - [3.1 URMA Compilation](#31-urma-compilation)
     - [3.2 URMA RPM Installation](#32-urma-rpm-installation)
 
 - [4 Quick Start](#4-quick-start)
@@ -89,7 +89,7 @@ The Unified Memory Development Kit (UMDK) is a distributed communication softwar
 
 1.  **URMA (Unified Remote Memory Access)**: The UB (Unified Bus) foundational communication library. By abstracting away the differences in underlying hardware drivers, it provides upper-layer users with unified methods for one-sided, two-sided, and atomic operations on remote memory — forming the basis for inter-application communication. To this end, URMA provides two categories of interfaces: northbound application programming interfaces that offer communication APIs to applications, and southbound driver programming interfaces that provide APIs for driver developers to integrate into UMDK.
 
-2.  **URPC (Unified Remote Process Call)**: A high-performance RPC library that supports UnifiedBus-native high-performance RPC communication between hosts and devices, as well as RPC acceleration.
+2.  **URPC (Unified Remote Procedure Call)**: A high-performance RPC library that supports UnifiedBus-native high-performance RPC communication between hosts and devices, as well as RPC acceleration.
 
 3.  **ULOCK (Unified Lock)**: A high-performance distributed lock that supports UnifiedBus-native high-performance state synchronization, accelerating global resource allocation for distributed applications such as databases.
 
@@ -155,7 +155,7 @@ UB over Ethernet (UBoE) refers to the packet format in which UB transaction laye
 
 # 3 Compilation and Installation
 
-## 3.1 RPM Package Compilation
+## 3.1 URMA Compilation
 
 **Method 1: Compile URMA RPM Package Separately**
 
@@ -578,15 +578,15 @@ typedef struct urma_context {
 
 #### Overview
 
-URMA execution resource management is performed through Jetty. Jetty is a URMA software operation object; with the help of Jetty, UBEP and software implement message interaction. Jetty is primarily used for message-semantic receive and send operations, as well as command submission for memory semantics. Jetty is exclusive to a process. According to their purpose, Jetty can be subdivided into Jetty, Jetty For Send (JFS), Jetty For Receive (JFR), and Jetty For Complete (JFC).
+URMA execution resource management is performed through Jetty. Jetty is a URMA software operation object; with the help of Jetty, UBEP and software implement message interaction. Jetty is primarily used for message-semantic receive and send operations, as well as command submission for memory semantics. Jetty is exclusive to a process. According to their purpose, Jetty can be subdivided into Jetty, Jetty for Send (JFS), Jetty for Receive (JFR), and Jetty for Completion (JFC).
 
 1.  **Jetty**: Jetty is a full-featured communication object in URMA. It supports both sending (sending data to other Jetties) and receiving (receiving data from other Jetties). A Jetty object contains a Send Queue (SQ) for submitting Work Queue Elements (WQE), and it is also associated with a JFC (Jetty for completion) to manage the completion status of data transfers. Jetty can be used independently, or in the unidirectional model, as a combination of JFS and JFR.
 
-2.  **JFS (Jetty for Sending)**: JFS is a variant of Jetty dedicated to send operations. In the unidirectional model, on the Initiator side, JFS is used to submit DMA tasks or send messages. JFS contains only an SQ, does not support receive operations, and only performs Send operations or one-sided UDMA operations. JFS is typically used in conjunction with JFR to conserve receive buffer resources.
+2.  **JFS (Jetty for Send)**: JFS is a variant of Jetty dedicated to send operations. In the unidirectional model, on the Initiator side, JFS is used to submit DMA tasks or send messages. JFS contains only an SQ, does not support receive operations, and only performs Send operations or one-sided UDMA operations. JFS is typically used in conjunction with JFR to conserve receive buffer resources.
 
-3.  **JFR (Jetty for Receiving)**: JFR is another variant of Jetty, dedicated to receive operations. In the unidirectional model, on the Target side, JFR is used to prepare resources for receiving messages; it contains a Receive Queue (RQ). JFR only performs Recv operations and does not support sending. JFR typically works together with JFS to provide the receive endpoint for unidirectional communication.
+3.  **JFR (Jetty for Receive)**: JFR is another variant of Jetty, dedicated to receive operations. In the unidirectional model, on the Target side, JFR is used to prepare resources for receiving messages; it contains a Receive Queue (RQ). JFR only performs Recv operations and does not support sending. JFR typically works together with JFS to provide the receive endpoint for unidirectional communication.
 
-4.  **JFC (Jetty for Complete)**: JFC is an auxiliary entity of Jetty. It does not directly participate in data transfer but manages the completion status of Jetty, JFS, and JFR. Each Jetty, JFS, or JFR requires a JFC to record the completion status of data transfers. JFC contains a Completion Queue (CQ) for polling completion events (CQE, Completion Queue Element).
+4.  **JFC (Jetty for Completion)**: JFC is an auxiliary entity of Jetty. It does not directly participate in data transfer but manages the completion status of Jetty, JFS, and JFR. Each Jetty, JFS, or JFR requires a JFC to record the completion status of data transfers. JFC contains a Completion Queue (CQ) for polling completion events (CQE, Completion Queue Element).
 
 #### Application Scenario
 
@@ -689,7 +689,7 @@ The programming framework for implementing memory semantics based on Segment is 
 
 #### Overview
 
-The hardware reports asynchronous events in the following situations: the application sends a WR that the hardware cannot process; access exceeds the permissions of local or remote memory; driver-side cq, sq, or rq queue overflow; driver unload; driver ELR reset; abnormal port status; etc.
+The hardware reports asynchronous events in the following situations: the application sends a WR that the hardware cannot process; access exceeds the permissions of local or remote memory; driver-side CQ, SQ, or RQ queue overflow; driver unload; driver ELR reset; abnormal port status; etc.
 
 The application obtains the type of the exception that occurred and the specific exception object: the exception context, port, JFS, JFC, JFR, etc. Asynchronous event handling is implemented through two interfaces: urma_get_async_event and urma_ack_async_event. These two interfaces are primarily used to handle asynchronous event notifications from kernel mode in user mode.
 
@@ -740,11 +740,11 @@ Before an application deletes an object (e.g., JFS, JFR, JFC, Jetty), if it has 
 
     *  Parameters: Typically requires the urma_async_event_t structure previously obtained from urma_get_async_event, so the kernel knows which event has been acknowledged.
 
-#### flush jetty
+#### flush Jetty
 
 URMA supports flushing WRs in Jetty queues. The specific usage is divided into the following four scenarios:
 
-1.  TP error causes the jetty to transition to the suspended state, with outstanding WRs.
+1.  TP error causes the Jetty to transition to the suspended state, with outstanding WRs.
 
     ![](figures/urma-arch-ctrl-event-02.png)
 
@@ -754,33 +754,33 @@ URMA supports flushing WRs in Jetty queues. The specific usage is divided into t
 
     (3) For SO-type WQEs, due to waiting, although the WQE has been taken to the TP but not yet processed, an ERR is reported at this time.
 
-2.  TP error causes the jetty to transition to the suspended state; the hardware has no outstanding WRs, and the hardware constructs suspend done.
+2.  TP error causes the Jetty to transition to the suspended state; the hardware has no outstanding WRs, and the hardware constructs suspend done.
 
     ![](figures/urma-arch-ctrl-event-03.png)
 
-    Scenarios where the hardware constructs suspend done, the application completes modifying the jetty to the suspend state.
+    Scenarios where the hardware constructs suspend done: the application completes modifying the Jetty to the suspend state.
 
-3.  The hardware transitions the jetty to the error state, with outstanding WRs.
+3.  The hardware transitions the Jetty to the error state, with outstanding WRs.
 
     ![](figures/urma-arch-ctrl-event-04.png)
 
-    All outstanding TX and RX RQEs of the jetty must be completed and CQEs reported before flush err done can be reported, for the following reasons:
+    All outstanding TX and RX RQEs of the Jetty must be completed and CQEs reported before flush err done can be reported, for the following reasons:
 
-    (1) If a packet is designated to the jetty and the hardware has already fetched an RQE from the JFR, it is considered an outstanding RQE.
+    (1) If a packet is designated to the Jetty and the hardware has already fetched an RQE from the JFR, it is considered an outstanding RQE.
 
     (2) If the application does not wait for outstanding RQEs to complete, the software cannot safely release the RQE memory, as the hardware may still be accessing this memory.
 
-    (3) If the hardware reports flush done without waiting for outstanding RQEs to complete, there are two additional consequences: (a) the software may delete the jetty, in which case the hardware cannot report the RX CQE when the RQE completes; (b) the software may also create a new jetty with exactly the same jetty ID, in which case the hardware will report an incorrect RX CQE, leading to a serious error.
+    (3) If the hardware reports flush done without waiting for outstanding RQEs to complete, there are two additional consequences: (a) the software may delete the Jetty, in which case the hardware cannot report the RX CQE when the RQE completes; (b) the software may also create a new Jetty with exactly the same Jetty ID, in which case the hardware will report an incorrect RX CQE, leading to a serious error.
 
-4.  The hardware or application transitions the jetty to the error state; the hardware constructs flush_err_done; the hardware has no outstanding WRs.
+4.  The hardware or application transitions the Jetty to the error state; the hardware constructs flush_err_done; the hardware has no outstanding WRs.
 
     ![](figures/urma-arch-ctrl-event-05.png)
 
     Scenarios where the hardware constructs flush_err_done:
 
-    (1) The application completes modifying the jetty to err.
+    (1) The application completes modifying the Jetty to err.
 
-    (2) The hardware actively places the jetty into error state, but there are no outstanding WRs.
+    (2) The hardware actively places the Jetty into error state, but there are no outstanding WRs.
 
 ### 5.2.5 Device Attributes
 
@@ -823,15 +823,15 @@ URMA device attributes can be queried and configured using the urma_admin tool. 
 
 **URMA_TM_RC: Reliable Connection**
 
-- Establishes a one-to-one binding relationship; messages can only be sent to the bound jetty, and segments within the target process can be accessed.
+- Establishes a one-to-one binding relationship; messages can only be sent to the bound Jetty, and Segments within the target process can be accessed.
 
 - **Guarantees reliability and supports ordering.**
 
-- One jetty can only establish a connection with one target process for sending messages. One-to-many communication is not supported.
+- One Jetty can only establish a connection with one target process for sending messages. One-to-many communication is not supported.
 
 **URMA_TM_RM: Reliable Message**
 
-- Multiple connection relationships are established between Jetties / between JFS and JFR. Messages can be sent to jetties/JFRs of different target processes on multiple nodes, and segments of different processes on multiple nodes can be accessed.
+- Multiple connection relationships are established between Jetties / between JFS and JFR. Messages can be sent to Jetties/JFRs of different target processes on multiple nodes, and Segments of different processes on multiple nodes can be accessed.
 
 - **Guarantees reliability and supports ordered/unordered modes.**
 
@@ -839,7 +839,7 @@ URMA device attributes can be queried and configured using the urma_admin tool. 
 
 **URMA_TM_UM: Unreliable Message**
 
-- No connection relationship exists between Jetties / between JFS and JFR. Messages can be sent to jetties/JFRs of different target processes on multiple nodes. One-sided semantics are not supported.
+- No connection relationship exists between Jetties / between JFS and JFR. Messages can be sent to Jetties/JFRs of different target processes on multiple nodes. One-sided semantics are not supported.
 
 - **Reliability and ordering are not guaranteed.**
 
@@ -857,7 +857,7 @@ URMA device attributes can be queried and configured using the urma_admin tool. 
 
 **URMA_TM_UM: Unreliable Message**
 
-- No connection is created from the same jetty/JFS to the target process.
+- No connection is created from the same Jetty/JFS to the target process.
 
 - Ordering is not guaranteed.
 
@@ -865,17 +865,17 @@ URMA device attributes can be queried and configured using the urma_admin tool. 
 
 **URMA_TM_RM: Reliable Message**
 
-- From the application perspective, one jetty/JFS can communicate with multiple remote jetties/JFRs, appearing as connectionless.
+- From the application perspective, one Jetty/JFS can communicate with multiple remote Jetties/JFRs, appearing as connectionless.
 
 - Based on XRC implementation:
 
-  - Only one jetty connection is created from the same jetty/JFS to the target process. WRs issued in order are executed in order at the destination.
+  - Only one Jetty connection is created from the same Jetty/JFS to the target process. WRs issued in order are executed in order at the destination.
 
   - Natively supports FENCE ordering, execution ordering, and completion ordering.
 
 - Based on RC implementation: Execution ordering and completion ordering are not supported.
 
-  - Multiple QP connections are created from the same jetty/JFS to the target process; ordered execution of WRs cannot be guaranteed.
+  - Multiple QP connections are created from the same Jetty/JFS to the target process; ordered execution of WRs cannot be guaranteed.
 
 ### Others
 
@@ -1443,11 +1443,11 @@ In Active-Backup and Balance modes, the receiver must pre-post RQEs according to
 
 - **Bootstrapping Connection Setup Scenario**
 
-  Bootstrapping connection setup refers to the connection method that uses a URMA well-known jetty as the channel for exchanging connection setup information. The overall flow is shown below:
+  Bootstrapping connection setup refers to the connection method that uses a URMA well-known Jetty as the channel for exchanging connection setup information. The overall flow is shown below:
 
   ![](figures/urma-feat-aggr-flow-01.png)
 
-  The bootstrapping connection setup scenario requires the use of a well-known jetty. The well-known jetty must be configured with trans_mode = URMA_TM_RM and the multi-path option enabled. In scenarios where data send/receive ordering is required, it is recommended to set place_order = URMA_STRONG_ORDER in jfs_wr.
+  The bootstrapping connection setup scenario requires the use of a well-known Jetty. The well-known Jetty must be configured with trans_mode = URMA_TM_RM and the multi-path option enabled. In scenarios where data send/receive ordering is required, it is recommended to set place_order = URMA_STRONG_ORDER in jfs_wr.
 
 - **General Data Transfer Scenario**
 
@@ -1463,7 +1463,7 @@ In Active-Backup and Balance modes, the receiver must pre-post RQEs according to
 
   Single-path is RC mode based on RTP; multi-path is RM mode based on CTP.
 
-  In single-path RM mode, the interface only knows the peer jetty information but does not know which jetty the local side is bound to. The user uses RQE for dual-end operations, and RQE cannot determine which JFR to receive data from.
+  In single-path RM mode, the interface only knows the peer Jetty information but does not know which Jetty the local side is bound to. The user uses RQE for dual-end operations, and RQE cannot determine which JFR to receive data from.
 
   The bind operation in RC mode can bind both ends' jetties.
 
@@ -1491,12 +1491,12 @@ In Active-Backup and Balance modes, the receiver must pre-post RQEs according to
 
 | Device Name | EID Count | Mode | RTP/CTP | Transport Mode | Loopback | Max Send Pkt Size | Reliability | Reachable EID |
 |---|---|---|---|---|---|---|---|---|
-| bonding_dev_0 | 1 | jetty multi-path | CTP | RM (ROI order) | No | 4kB | TA ACK | Any node's agg EID |
-| bonding_dev_0 | 1 | jetty multi-path | CTP | RM (ROI order) | No | 4kB | No retransmit | Any node's agg EID |
-| bonding_dev_0 | 1 | jetty multi-path | CTP | RC (ROL order) | No | 4kB | No reliability mech | Any node's agg EID |
-| bonding_dev_0 | 1 | jetty single-path | RTP | RC (ROL order) | Yes | 64kB | Same as single dev RC | Any node's agg EID |
-| bonding_dev_0 | 1 | jfs/jfr multi-path | CTP | RM (ROI order) | No | 4kB | TA ACK | Any node's agg EID |
-| bonding_dev_0 | 1 | jfs/jfr multi-path | CTP | RM (ROI order) | No | 4kB | No retransmit | Any node's agg EID |
+| bonding_dev_0 | 1 | Jetty multi-path | CTP | RM (ROI order) | No | 4kB | TA ACK | Any node's agg EID |
+| bonding_dev_0 | 1 | Jetty multi-path | CTP | RM (ROI order) | No | 4kB | No retransmit | Any node's agg EID |
+| bonding_dev_0 | 1 | Jetty multi-path | CTP | RC (ROL order) | No | 4kB | No reliability mech | Any node's agg EID |
+| bonding_dev_0 | 1 | Jetty single-path | RTP | RC (ROL order) | Yes | 64kB | Same as single dev RC | Any node's agg EID |
+| bonding_dev_0 | 1 | JFS/JFR multi-path | CTP | RM (ROI order) | No | 4kB | TA ACK | Any node's agg EID |
+| bonding_dev_0 | 1 | JFS/JFR multi-path | CTP | RM (ROI order) | No | 4kB | No retransmit | Any node's agg EID |
 
 #### Aggregation Device URMA Feature API Summary
 
@@ -1589,22 +1589,22 @@ A test command must be specified before options. `-h`/`--help` prints the help i
 #### Function Description
 
 ```
-Send/recv latency test (server): urma_perftest send_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-Send/recv latency test (client): urma_perftest send_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-Read latency test (server): urma_perftest read_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-Read latency test (client): urma_perftest read_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-Write latency test (server): urma_perftest write_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-Write latency test (client): urma_perftest write_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-Atomic latency test (server): urma_perftest atomic_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -A cas
-Atomic latency test (client): urma_perftest atomic_lat -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\> -A cas
-Send/recv bandwidth test (server): urma_perftest send_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-Send/recv bandwidth test (client): urma_perftest send_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-Read bandwidth test (server): urma_perftest read_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-Read bandwidth test (client): urma_perftest read_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-Write bandwidth test (server): urma_perftest write_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS]
-Write bandwidth test (client): urma_perftest write_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\>
-Atomic bandwidth test (server): urma_perftest atomic_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -A cas
-Atomic bandwidth test (client): urma_perftest atomic_bw -d <DEV_NAME\> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP\> -A cas
+Send/recv latency test (server): urma_perftest send_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+Send/recv latency test (client): urma_perftest send_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+Read latency test (server): urma_perftest read_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+Read latency test (client): urma_perftest read_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+Write latency test (server): urma_perftest write_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+Write latency test (client): urma_perftest write_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+Atomic latency test (server): urma_perftest atomic_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -A cas
+Atomic latency test (client): urma_perftest atomic_lat -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP> -A cas
+Send/recv bandwidth test (server): urma_perftest send_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+Send/recv bandwidth test (client): urma_perftest send_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+Read bandwidth test (server): urma_perftest read_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+Read bandwidth test (client): urma_perftest read_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+Write bandwidth test (server): urma_perftest write_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS]
+Write bandwidth test (client): urma_perftest write_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP>
+Atomic bandwidth test (server): urma_perftest atomic_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -A cas
+Atomic bandwidth test (client): urma_perftest atomic_bw -d <DEV_NAME> -s [SIZE] -n [ITERATIONS] -S <SERVER_IP> -A cas
 ```
 
 Common startup methods:
@@ -1887,7 +1887,7 @@ In -a mode there is no message size limit, but the order limit still applies. In
 
     - When packet size exceeds the limit (8192) and -a, -e are configured with cq_mod = 0, cq_mod is forced to 1; cq_mod > 1 triggers a warning.
 
-    - If cq_mod exceeds jfs depth, it is forced to jfs depth.
+    - If cq_mod exceeds JFS depth, it is forced to JFS depth.
 
     - With -a configured, the default packet size range is 2\~8388608.
 
@@ -2469,7 +2469,7 @@ URMA DFX capabilities primarily include URMA logging. Additionally, urma_admin a
 
 ### 6.5.1 URMA Logging
 
-URMA uses the OS's built-in rsyslog tool to implement log redirection and printing, with the corresponding configuration path at /etc/rsyslog.d/*.conf. Size-based log rotation, compression, and retention depend on the OS's built-in logrotate tool, with the corresponding configuration path at /etc/logrotate.d/**. Products can modify the configuration files as needed to meet different requirements.
+URMA uses the OS's built-in rsyslog tool to implement log redirection and printing, with the corresponding configuration path at /etc/rsyslog.d/*.conf. Size-based log rotation, compression, and retention depend on the OS's built-in logrotate tool, with the corresponding configuration path at /etc/logrotate.d/*. Products can modify the configuration files as needed to meet different requirements.
 
 User-mode log headers use the following formats:
 
@@ -2495,8 +2495,8 @@ URMA supports user-mode log redirection, allowing logs to be uniformly directed 
 
 ```c
 typedef void(*urma_log_cb_t)(int level, char *message);
-urma_status_t **urma_register_log_func**(urma_log_cb_t func);
-urma_status_t **urma_unregister_log_func**(void);
+urma_status_t urma_register_log_func(urma_log_cb_t func);
+urma_status_t urma_unregister_log_func(void);
 ```
 
 ---
@@ -2592,7 +2592,7 @@ The Socket interface is currently the core of network programming and is widely 
 
 4.  The default MTU is 4094. Users are allowed to modify the MTU of the ipourma device; the valid MTU range is [68, 4094]. MTU modification requests outside the valid range will not take effect.
 
-5.  Well-known Jetties are used for communication. When the module is loaded, starting from index 32, one well-known jetty is created for each IP for communication. For example: if a device has 2 IPs, these 2 IPs use Well-known Jetty 32 and Well-known Jetty 33 respectively for communication.
+5.  Well-known Jetties are used for communication. When the module is loaded, starting from index 32, one well-known Jetty is created for each IP for communication. For example: if a device has 2 IPs, these 2 IPs use Well-known Jetty 32 and Well-known Jetty 33 respectively for communication.
 
 6.  IPoURMA provides data plane statistics through sysfs. Current statistics can be read via `cat query_ipourma_stats`, and data plane statistics can be cleared via `echo "reset all status" > reset_ipourma_stats`.
 
@@ -2666,6 +2666,7 @@ UMS supports dynamically adjusting various configurations through module paramet
 |---|---|---|---|---|
 | ub_token_disable | UB token switch, enabled by default | bool | 0x0: false | UMS data plane UB connections have UB token enabled by default for Jetty and SEG access permission verification |
 | ub_token_disable | UB token switch, enabled by default | bool | 0x1: true | Setting this to true disables UB token on the local end |
+
 After the UMS kernel module is loaded, AF_SMC-type sockets created in applications (example: socket(AF_SMC, SOCK_STREAM, 0)) will be intercepted by UMS. This method requires synchronous modification of both client and server sockets, allowing only the sockets that need to use UB to be modified.
 
 ![](figures/urma_notice.png)
@@ -2773,7 +2774,7 @@ Taking memory access as an example, the functional principles of UB access contr
 
     The above verification policy capabilities require hardware support.
 
-3.  The application can distribute the Home's Token information to the User using an out-of-band channel (e.g., TLS/IP channel) or the well-known jetty channel provided by URMA.
+3.  The application can distribute the Home's Token information to the User using an out-of-band channel (e.g., TLS/IP channel) or the well-known Jetty channel provided by URMA.
 
 4.  When the User imports remote Home memory, it must carry the token_value + token_id information.
 

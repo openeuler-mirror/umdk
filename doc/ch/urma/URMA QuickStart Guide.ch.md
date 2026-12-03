@@ -157,23 +157,23 @@ URMA安装包分为aarch64和x86_64两种，分别支持ARM平台和x86平台。
 <tr>
 <td rowspan="5">urma</td>
 <td>umdk-urma-lib-xxx.rpm</td>
-<td>urma用户态安装包</td>
+<td>URMA用户态安装包</td>
 </tr>
 <tr>
 <td>umdk-urma-bin-xxx.rpm</td>
-<td>urma TPSA/UVS运行时包，包含libtpsa.so及相关配置</td>
+<td>URMA TPSA/UVS运行时包，包含libtpsa.so及相关配置</td>
 </tr>
 <tr>
 <td>umdk-urma-devel-xxx.rpm</td>
-<td>urma开发包，包含开发头文件等</td>
+<td>URMA开发包，包含开发头文件等</td>
 </tr>
 <tr>
 <td>umdk-urma-tools-xxx.rpm</td>
-<td>urma工具包，包含urma_admin、urma_perftest、urma_ping等辅助命令</td>
+<td>URMA工具包，包含urma_admin、urma_perftest、urma_ping等辅助命令</td>
 </tr>
 <tr>
 <td>umdk-urma-example-xxx.rpm</td>
-<td>包含urma用户态编程API的使用示例</td>
+<td>包含URMA用户态编程API的使用示例</td>
 </tr>
 </tbody>
 </table>
@@ -241,6 +241,14 @@ yum install -y umdk-urma-tools-26.06.0-0.aarch64
 yum install -y umdk-urma-devel-26.06.0-0.aarch64
 ```
 
+### 方法4：使用 Bazel 脚本编译、打包和安装
+
+```bash
+cd src/urma
+./urma_bazel.sh compile --config=release --config=arm64 --define=build_udma=true
+./urma_bazel.sh install urma-bazel-<timestamp>.tar.gz
+```
+
 ## 2.4 URMA RPM包安装
 
 URMA子系统在UBUS系统中提供高带宽低时延的数据服务，支持在UBUS原生硬件平台上运行，UBUS原生硬件的驱动需要由海思提供。
@@ -275,14 +283,6 @@ rpm -ivh umdk-urma-bin-26.06.0-B004.oe2403sp3.aarch64.rpm
 rpm -ivh umdk-urma-devel-26.06.0-B004.oe2403sp3.aarch64.rpm
 rpm -ivh umdk-urma-tools-26.06.0-B004.oe2403sp3.aarch64.rpm
 rpm -ivh umdk-urma-example-26.06.0-B004.oe2403sp3.aarch64.rpm
-```
-
-### 方法4：使用 Bazel 脚本编译、打包和安装
-
-```bash
-cd src/urma
-./urma_bazel.sh compile --config=release --config=arm64 --define=build_udma=true
-./urma_bazel.sh install urma-bazel-<timestamp>.tar.gz
 ```
 
 ## 2.5 内核态ko安装
