@@ -132,6 +132,19 @@ static int Fuzz_uvs_get_topo_info(void)
     return 0;
 }
 
+static int Fuzz_uvs_get_topo_info_v2(void)
+{
+    struct urma_topo_node *nodes = NULL;
+    uint32_t node_num = 0;
+
+    (void)uvs_get_topo_info_v2(NULL, NULL);
+    (void)uvs_get_topo_info_v2(&nodes, NULL);
+    (void)uvs_get_topo_info_v2(NULL, &node_num);
+    (void)uvs_get_topo_info_v2(&nodes, &node_num);
+    free(nodes);
+    return 0;
+}
+
 static int Fuzz_uvs_get_path_set(void)
 {
     (void)uvs_get_path_set(NULL, NULL, (enum uvs_tp_type)0, false, NULL);
@@ -150,6 +163,7 @@ const fuzz_case_t g_uvs_fuzz_cases[] = {
     {"uvs_lookup_main_ue_eid", Fuzz_uvs_lookup_main_ue_eid},
     {"uvs_flush_main_ue_eid", Fuzz_uvs_flush_main_ue_eid},
     {"uvs_get_topo_info", Fuzz_uvs_get_topo_info},
+    {"uvs_get_topo_info_v2", Fuzz_uvs_get_topo_info_v2},
     {"uvs_get_path_set", Fuzz_uvs_get_path_set},
 };
 

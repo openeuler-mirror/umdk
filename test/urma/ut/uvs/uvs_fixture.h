@@ -9,6 +9,7 @@
 
 #include <cerrno>
 #include <cstdarg>
+#include <cstddef>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +34,11 @@ extern "C" {
 
 namespace urma_test_uvs {
 
+enum class TopoProtocol {
+    V2,
+    Legacy,
+};
+
 struct UvsIoctlCapture {
     bool succeed = true;
     bool mockDeviceOpen = false;
@@ -41,6 +47,11 @@ struct UvsIoctlCapture {
     uint32_t argsLen = 0;
     uint32_t callCount = 0;
     uint32_t ubaggTopoNum = 1;
+    int topoV2Errno = 0;
+    int topoV2FetchErrno = 0;
+    int topoLegacyErrno = 0;
+    std::vector<TopoProtocol> topoProtocols;
+    std::vector<uint32_t> topoCapacities;
     std::vector<uint8_t> attrTypes;
     std::vector<uint16_t> fieldSizes;
     urma_topo_node topoNode = {};
@@ -112,11 +123,40 @@ inline int HandleUbaggIoctl(uvs_ubagg_cmd_hdr *hdr)
         return 0;
     }
 
-    auto *arg = reinterpret_cast<uvs_ubagg_get_topo_info_arg *>(hdr->args_addr);
-    auto *topo = static_cast<urma_topo_node *>(arg->out.topo);
-    arg->out.topo_num = g_uvsIoctl.ubaggTopoNum;
-    if (g_uvsIoctl.ubaggTopoNum <= MAX_NODE_NUM) {
-        topo[0] = g_uvsIoctl.topoNode;
+    g_uvsIoctl.command = hdr->command;
+    g_uvsIoctl.argsLen = hdr->args_len;
+    urma_topo_node *topo = nullptr;
+    uint32_t cap = 0;
+    uint32_t topoNum = g_uvsIoctl.ubaggTopoNum;
+    int ioctlErrno = 0;
+    if (hdr->args_len == sizeof(uvs_ubagg_get_topo_info_arg)) {
+        auto *arg = reinterpret_cast<uvs_ubagg_get_topo_info_arg *>(hdr->args_addr);
+        topo = static_cast<urma_topo_node *>(arg->out.topo);
+        arg->out.topo_num = topoNum;
+        cap = UVS_LEGACY_TOPO_NODE_CAPACITY;
+        g_uvsIoctl.topoProtocols.push_back(TopoProtocol::Legacy);
+        ioctlErrno = g_uvsIoctl.topoLegacyErrno;
+    } else if (hdr->args_len == sizeof(uvs_ubagg_get_topo_info_v2_arg)) {
+        auto *arg = reinterpret_cast<uvs_ubagg_get_topo_info_v2_arg *>(hdr->args_addr);
+        topo = static_cast<urma_topo_node *>(arg->out.topo);
+        arg->out.topo_num = topoNum;
+        cap = arg->in.cap;
+        g_uvsIoctl.topoProtocols.push_back(TopoProtocol::V2);
+        ioctlErrno = cap != 0 && g_uvsIoctl.topoV2FetchErrno != 0 ?
+            g_uvsIoctl.topoV2FetchErrno : g_uvsIoctl.topoV2Errno;
+    } else {
+        errno = EINVAL;
+        return -1;
+    }
+    g_uvsIoctl.topoCapacities.push_back(cap);
+    if (ioctlErrno != 0) {
+        errno = ioctlErrno;
+        return -1;
+    }
+    if (topo != nullptr && topoNum <= cap) {
+        for (uint32_t i = 0; i < topoNum; i++) {
+            topo[i] = g_uvsIoctl.topoNode;
+        }
     }
     return 0;
 }

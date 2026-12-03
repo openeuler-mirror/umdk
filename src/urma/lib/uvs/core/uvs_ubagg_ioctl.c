@@ -122,19 +122,71 @@ int uvs_ubagg_ioctl_get_dev_name_by_eid(uvs_eid_t *eid, char *buf, size_t len)
     return 0;
 }
 
-int uvs_ubagg_ioctl_get_topo_info(uvs_ubagg_topo_info_out_t *topo_info)
+int uvs_ubagg_ioctl_get_topo_info_legacy(struct urma_topo_node *nodes, uint32_t *node_num)
 {
     struct uvs_ubagg_get_topo_info_arg args = {0};
     struct uvs_ubagg_cmd_hdr hdr = {0};
     int ret;
 
+    if (nodes == NULL || node_num == NULL) {
+        return -EINVAL;
+    }
+
+    args.out.topo = nodes;
+    hdr.command = UVS_UBAGG_CMD_GET_TOPO_INFO;
+    hdr.args_addr = (uint64_t)(uintptr_t)&args;
+    hdr.args_len = sizeof(args);
+
+    int dev_fd = open(UVS_UBAGG_DEVICE_PATH, O_RDWR);
+    if (dev_fd < 0) {
+        TPSA_LOG_ERR("Failed to open ubagg for legacy topo query, errno: %d.\n", errno);
+        return -1;
+    }
+
+    ret = ioctl(dev_fd, UVS_UBAGG_CMD, &hdr);
+    if (ret != 0) {
+        TPSA_LOG_ERR("Failed to get legacy topo info, ret: %d, errno: %d.\n", ret, errno);
+        close(dev_fd);
+        return -1;
+    }
+    close(dev_fd);
+
+    if (args.out.topo_num > UVS_LEGACY_TOPO_NODE_CAPACITY) {
+        TPSA_LOG_ERR("Invalid legacy topo num from ubagg: %u.\n", args.out.topo_num);
+        return -EINVAL;
+    }
+    *node_num = args.out.topo_num;
+    return 0;
+}
+
+int uvs_ubagg_ioctl_get_topo_info(urma_topo_map_t *topo_info)
+{
     if (topo_info == NULL) {
-        TPSA_LOG_ERR("Invalid topo info buffer.\n");
         return -EINVAL;
     }
 
     (void)memset(topo_info, 0, sizeof(*topo_info));
-    args.out.topo = topo_info->topo_info;
+    return uvs_ubagg_ioctl_get_topo_info_legacy(topo_info->topo_infos, &topo_info->node_num);
+}
+
+int uvs_ubagg_ioctl_get_topo_info_v2(struct urma_topo_node *nodes, uint32_t cap,
+    uint32_t *node_num)
+{
+    struct uvs_ubagg_get_topo_info_v2_arg args = {0};
+    struct uvs_ubagg_cmd_hdr hdr = {0};
+    int ret;
+
+    if ((cap != 0 && nodes == NULL) || node_num == NULL || cap > MAX_NODE_NUM) {
+        TPSA_LOG_ERR("Invalid topo info buffer.\n");
+        return -EINVAL;
+    }
+
+    if (cap != 0) {
+        (void)memset(nodes, 0, sizeof(struct urma_topo_node) * cap);
+    }
+    args.out.topo = nodes;
+    // when cap is 0, only node_num is obtained from ioctl
+    args.in.cap = cap;
     hdr.command = UVS_UBAGG_CMD_GET_TOPO_INFO;
     hdr.args_addr = (uint64_t)(uintptr_t)&args;
     hdr.args_len = sizeof(args);
@@ -147,16 +199,23 @@ int uvs_ubagg_ioctl_get_topo_info(uvs_ubagg_topo_info_out_t *topo_info)
 
     ret = ioctl(dev_fd, UVS_UBAGG_CMD, &hdr);
     if (ret != 0) {
-        TPSA_LOG_ERR("Failed to get topo info, ret: %d, errno: %d.\n", ret, errno);
+        int saved_errno = errno;
+
         close(dev_fd);
+        /* Old kernels reject the v2 argument size. Only probe failures may fall back. */
+        if (cap == 0 && saved_errno == EINVAL) {
+            return -EOPNOTSUPP;
+        }
+        TPSA_LOG_ERR("Failed to get topo info, ret: %d, errno: %d.\n", ret, saved_errno);
         return -1;
     }
-    if (args.out.topo_num > MAX_NODE_NUM) {
-        TPSA_LOG_ERR("Invalid topo num from ubagg: %u.\n", args.out.topo_num);
+    if (args.out.topo_num > MAX_NODE_NUM ||
+        (cap != 0 && args.out.topo_num > cap)) {
+        TPSA_LOG_ERR("Invalid topo num from ubagg: %u, cap: %u.\n", args.out.topo_num, cap);
         close(dev_fd);
         return -EINVAL;
     }
-    topo_info->node_num = args.out.topo_num;
+    *node_num = args.out.topo_num;
 
     close(dev_fd);
     return 0;

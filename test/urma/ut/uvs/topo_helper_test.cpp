@@ -68,6 +68,7 @@ TEST_F(UrmaUvsTest, TopoHelpersBuildHostEidMappingsWithMockedDevices)
     FillTopoUe(&shareNode->agg_devs[0].ues[0], 7, 2, 1, 21, 21, 24);
 
     EXPECT_EQ(0, uvs_update_host_eid_table_by_share_topo(shareNode, 1));
+    EXPECT_EQ((std::vector<uint32_t>{0, 1}), g_uvsIoctl.topoCapacities);
     EXPECT_GE(g_uvsIoctl.callCount, 2U);
 
     std::free(shareNode);
@@ -81,6 +82,13 @@ TEST_F(UrmaUvsTest, TopoHelpersRejectInvalidOrUnmatchedShareTopo)
     g_uvsIoctl.mockDeviceOpen = true;
     g_uvsIoctl.ubaggTopoNum = 0;
     EXPECT_EQ(-EINVAL, uvs_update_host_eid_table_by_share_topo(shareNode, 1));
+    EXPECT_EQ((std::vector<uint32_t>{0}), g_uvsIoctl.topoCapacities);
+
+    ResetUvSioctl();
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.ubaggTopoNum = MAX_NODE_NUM + 1;
+    EXPECT_EQ(-EINVAL, uvs_update_host_eid_table_by_share_topo(shareNode, 1));
+    EXPECT_EQ((std::vector<uint32_t>{0}), g_uvsIoctl.topoCapacities);
 
     ResetUvSioctl();
     g_uvsIoctl.mockDeviceOpen = true;
