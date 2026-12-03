@@ -414,7 +414,7 @@ static int bondp_import_vjetty(
 
 static int bondp_import_pjetty_default(
     bondp_context_t *bdp_ctx, bondp_target_jetty_t *bdp_tjetty,
-    urma_rjetty_t *rjetty, urma_token_t *rjetty_token,
+    const urma_rjetty_t *rjetty, urma_token_t *rjetty_token,
     urma_bond_id_info_out_t *rvjetty_info)
 {
     urma_rjetty_t p_rjetty = *rjetty;
@@ -459,7 +459,7 @@ static int bondp_import_pjetty_default(
 
 static int bondp_import_pjetty_custom(
     bondp_context_t *bdp_ctx, bondp_target_jetty_t *bdp_tjetty,
-    urma_rjetty_t *rjetty, urma_token_t *rjetty_token,
+    const urma_rjetty_t *rjetty, urma_token_t *rjetty_token,
     urma_bond_id_info_out_t *rvjetty_info)
 {
     urma_rjetty_t p_rjetty = *rjetty;
@@ -890,7 +890,7 @@ static int bondp_import_vjfr(urma_context_t *ctx, urma_rjfr_t *rjfr, urma_token_
 }
 
 static int bondp_import_pjfr_default(bondp_context_t *bdp_ctx, bondp_target_jetty_t *bdp_tjetty,
-                                     urma_rjfr_t *rjfr, urma_token_t *token_value,
+                                     const urma_rjfr_t *rjfr, urma_token_t *token_value,
                                      urma_bond_id_info_out_t *udata_out)
 {
     urma_rjfr_t p_rjfr = *rjfr;
@@ -932,7 +932,7 @@ static int bondp_import_pjfr_default(bondp_context_t *bdp_ctx, bondp_target_jett
 }
 
 static int bondp_import_pjfr_custom(bondp_context_t *bdp_ctx, bondp_target_jetty_t *bdp_tjetty,
-                                    urma_rjfr_t *rjfr, urma_token_t *token_value,
+                                    const urma_rjfr_t *rjfr, urma_token_t *token_value,
                                     urma_bond_id_info_out_t *udata_out)
 {
     urma_rjfr_t p_rjfr = *rjfr;

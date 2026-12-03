@@ -151,6 +151,9 @@ static urma_status_t comp_post_send(bondp_comp_t *comp, int send_idx, int target
 static urma_status_t comp_post_recv(bondp_comp_t *comp, int recv_idx, urma_jfr_wr_t *recv_wr, urma_jfr_wr_t **bad_wr,
                                     int wr_count)
 {
+    if (bad_wr != NULL) {
+        *bad_wr = NULL;
+    }
     urma_status_t ret;
 
     if (comp->comp_type == BONDP_COMP_JETTY) {
@@ -1857,8 +1860,8 @@ static int bondp_resend_jfs_wr_impl(bondp_comp_t *bdp_comp, jfs_wr_entry_t *wr_e
     uint32_t old_send_idx = wr_entry->send_idx;
     uint32_t old_target_idx = wr_entry->target_idx;
 
-    wr_entry->send_idx = send_idx;
-    wr_entry->target_idx = target_idx;
+    wr_entry->send_idx = (uint32_t)send_idx;
+    wr_entry->target_idx = (uint32_t)target_idx;
     urma_jfs_wr_t *wr = &wr_entry->wr;
     urma_target_jetty_t *vtjetty = &wr_entry->target_vjetty->v_tjetty;
 

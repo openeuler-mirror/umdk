@@ -21,7 +21,7 @@ extern "C" {
 /* Bonding jetty ops */
 urma_jfce_t *bondp_create_jfce(urma_context_t *ctx);
 
-urma_status_t bondp_delete_jfce(urma_jfce_t *jfc);
+urma_status_t bondp_delete_jfce(urma_jfce_t *jfce);
 
 urma_jfc_t *bondp_create_jfc(urma_context_t *ctx, urma_jfc_cfg_t *cfg);
 
