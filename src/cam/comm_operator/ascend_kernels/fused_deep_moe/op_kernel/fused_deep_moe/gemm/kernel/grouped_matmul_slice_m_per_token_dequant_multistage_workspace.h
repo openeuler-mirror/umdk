@@ -712,6 +712,10 @@ public:
                 currentM = (groupIdx == 0) ? groupList.GetValue(groupIdx)
                                             : (groupList.GetValue(groupIdx) - groupList.GetValue(groupIdx - 1));
             }
+            // Gate on the whole expert, not one M tile: larger experts can reuse B.
+            // Set both modes explicitly so a preceding small expert cannot leak its hint.
+            gmB.SetL2CacheHint(currentM <= 128
+                ? AscendC::CacheMode::CACHE_MODE_DISABLE : AscendC::CacheMode::CACHE_MODE_NORMAL);
             GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
 
             LayoutA layoutA = params.layoutA.GetTileLayout(inGroupProblemShape.GetCoordMK());
@@ -773,6 +777,8 @@ public:
                 kMovingForward ? params.ptrC : params.ptrWorkspace));
 
             GemmCoord inGroupProblemShape = params.sharedGmm2ProblemShape;
+            gmB.SetL2CacheHint(inGroupProblemShape.m() <= 128
+                ? AscendC::CacheMode::CACHE_MODE_DISABLE : AscendC::CacheMode::CACHE_MODE_NORMAL);
 
             LayoutA layoutA = params.sharedLayoutA;
             LayoutB layoutB = params.sharedLayoutB;

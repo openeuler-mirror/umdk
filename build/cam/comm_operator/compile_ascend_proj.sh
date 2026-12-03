@@ -198,7 +198,7 @@ build_ascend_proj() {
         if [ -n "${KERNEL_COMPILE_OPTS}" ]; then
             KERNEL_COMPILE_OPTS="${KERNEL_COMPILE_OPTS} "
         fi
-        KERNEL_COMPILE_OPTS="${KERNEL_COMPILE_OPTS}-DCATLASS_ARCH=2201"
+        KERNEL_COMPILE_OPTS="${KERNEL_COMPILE_OPTS}-DCATLASS_ARCH=2201 -DL2_CACHE_HINT"
     fi
     if [ -n "${KERNEL_COMPILE_OPTS}" ]; then
         echo "Patching kernel compile options: ${KERNEL_COMPILE_OPTS}"

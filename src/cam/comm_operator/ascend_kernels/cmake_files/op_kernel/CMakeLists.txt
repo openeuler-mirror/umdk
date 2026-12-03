@@ -37,7 +37,7 @@ if(DEFINED ASCEND_COMPUTE_UNIT AND "${ASCEND_COMPUTE_UNIT}" STREQUAL "ascend950"
     endif()
     message(STATUS ">>> [op_kernel] Added -DCATLASS_ARCH=3510 for ascend950")
 else()
-    list(APPEND KERNEL_COMPILE_OPTS -DCATLASS_ARCH=2201)
+    list(APPEND KERNEL_COMPILE_OPTS -DCATLASS_ARCH=2201 -DL2_CACHE_HINT)
 endif()
 
 # Common options
