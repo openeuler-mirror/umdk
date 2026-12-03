@@ -235,7 +235,8 @@ static inline urma_target_jetty_t *get_p_tjetty(urma_target_jetty_t *tjetty, int
         return NULL;
     }
     bondp_target_jetty_t *bdp_tjetty = CONTAINER_OF_FIELD(tjetty, bondp_target_jetty_t, v_tjetty);
-    const bondp_p_target_jetty_t *p_tjetty = bondp_find_p_tjetty_const(bdp_tjetty, send_idx, target_idx);
+    const bondp_p_target_jetty_t *p_tjetty =
+        bondp_find_p_tjetty_const(bdp_tjetty, (uint32_t)send_idx, (uint32_t)target_idx);
     return p_tjetty != NULL ? p_tjetty->p_tjetty : NULL;
 }
 
