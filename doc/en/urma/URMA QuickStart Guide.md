@@ -241,6 +241,14 @@ yum install -y umdk-urma-tools-26.06.0-0.aarch64
 yum install -y umdk-urma-devel-26.06.0-0.aarch64
 ```
 
+### Method 4: Build, package, and install using the Bazel script
+
+```bash
+cd src/urma
+./urma_bazel.sh compile --config=release --config=arm64 --define=build_udma=true
+./urma_bazel.sh install urma-bazel-<timestamp>.tar.gz
+```
+
 ## 2.4 URMA RPM Package Installation
 
 The URMA subsystem provides high-bandwidth, low-latency data services within the UBUS system and supports running on UBUS-native hardware platforms. The driver for UBUS-native hardware must be provided by HiSilicon.
@@ -275,14 +283,6 @@ rpm -ivh umdk-urma-bin-26.06.0-B004.oe2403sp3.aarch64.rpm
 rpm -ivh umdk-urma-devel-26.06.0-B004.oe2403sp3.aarch64.rpm
 rpm -ivh umdk-urma-tools-26.06.0-B004.oe2403sp3.aarch64.rpm
 rpm -ivh umdk-urma-example-26.06.0-B004.oe2403sp3.aarch64.rpm
-```
-
-### Method 4: Build, package, and install using the Bazel script
-
-```bash
-cd src/urma
-./urma_bazel.sh compile --config=release --config=arm64 --define=build_udma=true
-./urma_bazel.sh install urma-bazel-<timestamp>.tar.gz
 ```
 
 ## 2.5 Kernel-mode ko Installation
