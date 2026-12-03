@@ -398,39 +398,6 @@ workspace_var()
     echo "${value}"
 }
 
-metadata_var()
-{
-    local name="$1"
-    local file="${SCRIPT_DIR}/${METADATA_DIR}/urma_version"
-    local value=""
-
-    if [ -f "${file}" ]; then
-        value=$(sed -n "s/^${name}=\\(.*\\)$/\\1/p" "${file}" | head -n 1)
-    fi
-    echo "${value}"
-}
-
-config_var()
-{
-    local name="$1"
-    local value=""
-
-    if [ -f "${WORKSPACE_DIR}/WORKSPACE" ]; then
-        value=$(sed -n "s/^${name}[[:space:]]*=[[:space:]]*\"\\(.*\\)\"[[:space:]]*$/\\1/p" "${WORKSPACE_DIR}/WORKSPACE" | head -n 1)
-    fi
-    if [ -z "${value}" ] && [ -f "${WORKSPACE_DIR}/bazel/urma_deps.bzl" ]; then
-        value=$(sed -n "s/^${name}[[:space:]]*=[[:space:]]*\"\\(.*\\)\"[[:space:]]*$/\\1/p" "${WORKSPACE_DIR}/bazel/urma_deps.bzl" | head -n 1)
-    fi
-    if [ -z "${value}" ]; then
-        value=$(metadata_var "${name}")
-    fi
-    if [ -z "${value}" ]; then
-        echo "Error: ${name} is not configured in WORKSPACE, bazel/urma_deps.bzl, or metadata/urma_version" >&2
-        exit 1
-    fi
-    echo "${value}"
-}
-
 extract_cmake_version()
 {
     local file="$1"
@@ -453,39 +420,6 @@ extract_cmake_version()
         echo "Error: cannot determine project version from ${file}" >&2
         exit 1
     fi
-}
-
-project_version()
-{
-    local key="$1"
-    local cmake_file="$2"
-    local value
-
-    if [ -f "${cmake_file}" ]; then
-        extract_cmake_version "${cmake_file}"
-        return
-    fi
-
-    value=$(metadata_var "${key}")
-    if [ -n "${value}" ]; then
-        echo "${value}"
-    else
-        echo "Error: ${key} is not available in source CMakeLists.txt or metadata/urma_version" >&2
-        exit 1
-    fi
-}
-
-stage_versioned_so()
-{
-    local src="$1"
-    local dir="$2"
-    local name="$3"
-    local version="$4"
-    local major="${5:-${version%%.*}}"
-
-    install -D -m 0755 "${src}" "${dir}/${name}.so.${version}"
-    ln -sfn "${name}.so.${version}" "${dir}/${name}.so.${major}"
-    ln -sfn "${name}.so.${major}" "${dir}/${name}.so"
 }
 
 prepare_libummu()
@@ -553,13 +487,8 @@ stage_libummu_payload()
 {
     local rootfs="$1"
     local bin_dir="$2"
-    local libummu_version
-    local libummu_abi_version
 
-    libummu_version=$(config_var LIBUMMU_VERSION)
-    libummu_abi_version=$(config_var LIBUMMU_ABI_VERSION)
-
-    stage_versioned_so "${bin_dir}/libummu.so" "${rootfs}${LIBDIR}" "libummu" "${libummu_version}" "${libummu_abi_version}"
+    copy_exec "${bin_dir}/libummu.so" "${rootfs}${LIBDIR}/libummu.so"
     copy_file "${LIBUMMU_DIR}/include/ummu_api.h" "${rootfs}${UMMU_INCLUDEDIR}/ummu_api.h"
     copy_file "${LIBUMMU_DIR}/kernel_headers/ummu_core.h" "${rootfs}${UMMU_INCLUDEDIR}/ummu_core.h"
     copy_file "${LIBUMMU_DIR}/README.md" "${rootfs}${UMMU_DOCDIR}/README.md"
@@ -614,19 +543,14 @@ stage_payload()
     local stage_dir="$1"
     local bin_dir="${WORKSPACE_DIR}/bazel-bin"
     local rootfs="${stage_dir}/${ROOTFS_DIR}"
-    local common_version
-    local library_version
-
-    common_version=$(project_version COMMON_VERSION "${WORKSPACE_DIR}/../CMakeLists.txt")
-    library_version=$(project_version URMA_VERSION "${WORKSPACE_DIR}/lib/urma/core/CMakeLists.txt")
 
     rm -rf "${stage_dir}"
     mkdir -p "${rootfs}${LIBDIR}" "${rootfs}${BINDIR}" "${rootfs}${INCLUDEDIR}/udma"
 
-    stage_versioned_so "${bin_dir}/liburma.so" "${rootfs}${LIBDIR}" "liburma" "${library_version}"
-    stage_versioned_so "${bin_dir}/liburma_common.so" "${rootfs}${LIBDIR}" "liburma_common" "${common_version}"
-    stage_versioned_so "${bin_dir}/libtpsa.so" "${rootfs}${LIBDIR}" "libtpsa" "${library_version}"
-    stage_versioned_so "${bin_dir}/liburma_ubagg.so" "${rootfs}${LIBDIR}" "liburma_ubagg" "${library_version}"
+    copy_exec "${bin_dir}/liburma.so" "${rootfs}${LIBDIR}/liburma.so"
+    copy_exec "${bin_dir}/liburma_common.so" "${rootfs}${LIBDIR}/liburma_common.so"
+    copy_exec "${bin_dir}/libtpsa.so" "${rootfs}${LIBDIR}/libtpsa.so"
+    copy_exec "${bin_dir}/liburma_ubagg.so" "${rootfs}${LIBDIR}/liburma_ubagg.so"
     copy_exec "${bin_dir}/liburma-udma.so" "${rootfs}${LIBDIR}/liburma-udma.so"
     stage_libummu_payload "${rootfs}" "${bin_dir}"
 
