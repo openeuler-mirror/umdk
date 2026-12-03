@@ -8,6 +8,8 @@
 {
     maxage 365
     rotate 30
+    dateext
+    dateformat -%Y%m%d-%H%M%S
     notifempty
     compress
     copytruncate
