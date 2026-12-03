@@ -18,6 +18,8 @@
 #include "uvs_types.h"
 
 #define UVS_MAX_DEV_NAME_LEN 64
+#define UVS_LEGACY_TOPO_NODE_CAPACITY \
+    (sizeof(((urma_topo_map_t *)0)->topo_infos) / sizeof(struct urma_topo_node))
 
 typedef enum uvs_ubagg_cmd {
     UVS_UBAGG_CMD_SET_TOPO_INFO = 1,
@@ -65,12 +67,17 @@ struct uvs_ubagg_set_topo_info {
     } in;
 };
 
-typedef struct uvs_ubagg_topo_info_out {
-    struct urma_topo_node topo_info[MAX_NODE_NUM];
-    uint32_t node_num;
-} uvs_ubagg_topo_info_out_t;
-
 struct uvs_ubagg_get_topo_info_arg {
+    struct {
+        void *topo;
+        uint32_t topo_num;
+    } out;
+};
+
+struct uvs_ubagg_get_topo_info_v2_arg {
+    struct {
+        uint32_t cap;
+    } in;
     struct {
         void *topo;
         uint32_t topo_num;
@@ -80,7 +87,12 @@ struct uvs_ubagg_get_topo_info_arg {
 int uvs_ubagg_ioctl_create_agg_dev(uvs_eid_t *agg_eid, const char *dev_name);
 int uvs_ubagg_ioctl_delete_agg_dev(uvs_eid_t *agg_eid);
 int uvs_ubagg_ioctl_get_dev_name_by_eid(uvs_eid_t *eid, char *buf, size_t len);
-int uvs_ubagg_ioctl_get_topo_info(uvs_ubagg_topo_info_out_t *topo_info);
+int uvs_ubagg_ioctl_get_topo_info(urma_topo_map_t *topo_info);
+/* nodes must hold at least UVS_LEGACY_TOPO_NODE_CAPACITY entries. */
+int uvs_ubagg_ioctl_get_topo_info_legacy(struct urma_topo_node *nodes, uint32_t *node_num);
+/* A count probe rejected with EINVAL returns -EOPNOTSUPP, unlike local validation errors. */
+int uvs_ubagg_ioctl_get_topo_info_v2(struct urma_topo_node *nodes, uint32_t cap,
+    uint32_t *node_num);
 int uvs_ubagg_ioctl_set_topo(void *topo_info, int topo_num);
 int uvs_ubcore_ioctl_set_topo(void *topo_info, int topo_num);
 int uvs_ubcore_ioctl_insert_main_ue_eid(const uvs_main_ue_eid_entry_t *entry);

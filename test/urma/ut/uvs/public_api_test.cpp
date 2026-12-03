@@ -29,7 +29,11 @@ TEST_F(UrmaUvsTest, PublicApisRejectInvalidParameters)
     EXPECT_EQ(-EINVAL, uvs_lookup_main_ue_eid(&eid, nullptr));
     EXPECT_EQ(-EINVAL, uvs_set_topo_info(nullptr, sizeof(urma_topo_node), 1));
     EXPECT_EQ(-EINVAL, uvs_set_share_topo_info(nullptr, sizeof(urma_topo_node), 1));
-    EXPECT_EQ(-EINVAL, uvs_get_topo_info(nullptr));
+    urma_topo_node *nodes = nullptr;
+    uint32_t nodeNum = 0;
+    EXPECT_EQ(-EINVAL, uvs_get_topo_info_v2(nullptr, nullptr));
+    EXPECT_EQ(-EINVAL, uvs_get_topo_info_v2(&nodes, nullptr));
+    EXPECT_EQ(-EINVAL, uvs_get_topo_info_v2(nullptr, &nodeNum));
     EXPECT_EQ(-EINVAL, uvs_get_path_set(nullptr, &eid, UVS_RTP, false, &pathSet));
     EXPECT_EQ(-EINVAL, uvs_get_path_set(&eid, nullptr, UVS_RTP, false, &pathSet));
     EXPECT_EQ(-EINVAL, uvs_get_path_set(&eid, &eid, UVS_RTP, false, nullptr));
@@ -43,10 +47,10 @@ TEST_F(UrmaUvsTest, PublicApisPropagateMissingDeviceFailure)
     uvs_main_ue_eid_batch_entry_t batch = {};
     char devName[UVS_MAX_DEV_NAME_LEN] = {};
     uvs_path_set_t pathSet = {};
-    auto *topo = static_cast<urma_topo_map_t *>(std::calloc(1, sizeof(urma_topo_map_t)));
+    urma_topo_node *topo = nullptr;
+    uint32_t topoNum = 0;
     auto *node = static_cast<urma_topo_node *>(std::calloc(1, sizeof(urma_topo_node)));
     uvs_host_eid_batch_entry_t hostBatch = {};
-    ASSERT_NE(nullptr, topo);
     ASSERT_NE(nullptr, node);
 
     batch.main_ue_eid = MakeEid(5);
@@ -58,7 +62,7 @@ TEST_F(UrmaUvsTest, PublicApisPropagateMissingDeviceFailure)
     EXPECT_EQ(-1, uvs_get_device_name_by_eid(&eid, devName, sizeof(devName)));
     EXPECT_EQ(-1, uvs_set_topo_info(node, sizeof(*node), 1));
     EXPECT_EQ(-1, uvs_set_share_topo_info(node, sizeof(*node), 1));
-    EXPECT_EQ(-1, uvs_get_topo_info(topo));
+    EXPECT_EQ(-1, uvs_get_topo_info_v2(&topo, &topoNum));
     EXPECT_EQ(-1, uvs_insert_main_ue_eid(&entry));
     EXPECT_EQ(-EOPNOTSUPP, uvs_insert_main_ue_eid_batch(&batch));
     EXPECT_EQ(-1, uvs_delete_main_ue_eid(&eid));
@@ -81,10 +85,10 @@ TEST_F(UrmaUvsTest, PublicApisSucceedWithMockedDevices)
     uvs_eid_t dstEid = MakeEid(72);
     char devName[UVS_MAX_DEV_NAME_LEN] = {};
     uvs_path_set_t pathSet = {};
-    auto *topo = static_cast<uvs_ubagg_topo_info_out_t *>(std::calloc(1, sizeof(uvs_ubagg_topo_info_out_t)));
     auto *node = static_cast<urma_topo_node *>(std::calloc(1, sizeof(urma_topo_node)));
     auto *shareNode = static_cast<urma_topo_node *>(std::calloc(1, sizeof(urma_topo_node)));
-    ASSERT_NE(nullptr, topo);
+    urma_topo_node *topo = nullptr;
+    uint32_t topoNum = 0;
     ASSERT_NE(nullptr, node);
     ASSERT_NE(nullptr, shareNode);
 
@@ -95,7 +99,9 @@ TEST_F(UrmaUvsTest, PublicApisSucceedWithMockedDevices)
     EXPECT_EQ(0, uvs_delete_agg_dev(&eid));
     EXPECT_EQ(0, uvs_get_device_name_by_eid(&eid, devName, sizeof(devName)));
     EXPECT_EQ(0, uvs_set_topo_info(node, sizeof(*node), 1));
-    EXPECT_EQ(0, uvs_get_topo_info(topo));
+    EXPECT_EQ(0, uvs_get_topo_info_v2(&topo, &topoNum));
+    EXPECT_EQ(1U, topoNum);
+    ASSERT_NE(nullptr, topo);
     EXPECT_EQ(0, uvs_get_path_set(&eid, &dstEid, UVS_RTP, false, &pathSet));
 
     g_uvsIoctl.topoNode.node_id = 0x81;
@@ -107,6 +113,256 @@ TEST_F(UrmaUvsTest, PublicApisSucceedWithMockedDevices)
     std::free(shareNode);
     std::free(node);
     std::free(topo);
+}
+
+TEST_F(UrmaUvsTest, LegacyTopoApiPreservesFixed1024NodeLayout)
+{
+    struct GuardedTopoMap {
+        urma_topo_map_t map;
+        uint64_t guard;
+    };
+    auto *out = static_cast<GuardedTopoMap *>(std::calloc(1, sizeof(GuardedTopoMap)));
+    ASSERT_NE(nullptr, out);
+    out->guard = 0x123456789abcdef0ULL;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.ubaggTopoNum = 1024;
+    g_uvsIoctl.topoNode.node_id = 0x61;
+
+    EXPECT_EQ(1024, UVS_LEGACY_TOPO_NODE_CAPACITY);
+    EXPECT_EQ(1024U, sizeof(out->map.topo_infos) / sizeof(urma_topo_node));
+    EXPECT_EQ(sizeof(urma_topo_node) * 1024, offsetof(urma_topo_map_t, node_num));
+    EXPECT_EQ(-EINVAL, uvs_get_topo_info(nullptr));
+    EXPECT_EQ(0, uvs_get_topo_info(&out->map));
+    EXPECT_EQ(1024U, out->map.node_num);
+    EXPECT_EQ(0x61U, out->map.topo_infos[0].node_id);
+    EXPECT_EQ(0x61U, out->map.topo_infos[1023].node_id);
+    EXPECT_EQ(0x123456789abcdef0ULL, out->guard);
+    std::free(out);
+}
+
+TEST_F(UrmaUvsTest, LegacyTopoApiPropagatesDeviceFailure)
+{
+    auto *topo = static_cast<urma_topo_map_t *>(std::calloc(1, sizeof(urma_topo_map_t)));
+    ASSERT_NE(nullptr, topo);
+    EXPECT_EQ(-1, uvs_get_topo_info(topo));
+    std::free(topo);
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2ReturnsEmptyTopologyWithoutAllocation)
+{
+    urma_topo_node *nodes = nullptr;
+    uint32_t nodeNum = 99;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.ubaggTopoNum = 0;
+
+    EXPECT_EQ(0, uvs_get_topo_info_v2(&nodes, &nodeNum));
+    EXPECT_EQ(nullptr, nodes);
+    EXPECT_EQ(0U, nodeNum);
+    EXPECT_EQ((std::vector<uint32_t>{0}), g_uvsIoctl.topoCapacities);
+    std::free(nodes);
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2RejectsOversizedTopology)
+{
+    urma_topo_node *nodes = nullptr;
+    uint32_t nodeNum = 0;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.ubaggTopoNum = MAX_NODE_NUM + 1;
+
+    EXPECT_EQ(-EINVAL, uvs_get_topo_info_v2(&nodes, &nodeNum));
+    EXPECT_EQ(nullptr, nodes);
+    EXPECT_EQ(0U, nodeNum);
+    std::free(nodes);
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2ReturnsAll4096Nodes)
+{
+    urma_topo_node *nodes = nullptr;
+    uint32_t nodeNum = 0;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.ubaggTopoNum = 4096;
+    g_uvsIoctl.topoNode.node_id = 0x71;
+
+    EXPECT_EQ(4096, MAX_NODE_NUM);
+    EXPECT_EQ(0, uvs_get_topo_info_v2(&nodes, &nodeNum));
+    EXPECT_EQ(4096U, nodeNum);
+    EXPECT_EQ((std::vector<uint32_t>{0, 4096}), g_uvsIoctl.topoCapacities);
+    if (nodes != nullptr && nodeNum == 4096) {
+        EXPECT_EQ(0x71U, nodes[0].node_id);
+        EXPECT_EQ(0x71U, nodes[4095].node_id);
+    } else {
+        ADD_FAILURE() << "v2 did not return the full topology";
+    }
+    std::free(nodes);
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2FallsBackToLegacyForOldKernel)
+{
+    for (uint32_t expectedNum : {1U, 1024U, 0U}) {
+        SCOPED_TRACE(expectedNum);
+        ResetUvSioctl();
+        g_uvsIoctl.mockDeviceOpen = true;
+        g_uvsIoctl.topoV2Errno = EINVAL;
+        g_uvsIoctl.ubaggTopoNum = expectedNum;
+        g_uvsIoctl.topoNode.node_id = 0x91;
+        urma_topo_node *nodes = nullptr;
+        uint32_t nodeNum = 99;
+
+        EXPECT_EQ(0, uvs_get_topo_info_v2(&nodes, &nodeNum));
+        EXPECT_EQ(expectedNum, nodeNum);
+        EXPECT_EQ((std::vector<TopoProtocol>{TopoProtocol::V2, TopoProtocol::Legacy}),
+            g_uvsIoctl.topoProtocols);
+        EXPECT_EQ((std::vector<uint32_t>{0, UVS_LEGACY_TOPO_NODE_CAPACITY}), g_uvsIoctl.topoCapacities);
+        EXPECT_EQ(2U, g_uvsIoctl.callCount);
+        if (expectedNum == 0) {
+            EXPECT_EQ(nullptr, nodes);
+        } else if (nodes != nullptr && nodeNum == expectedNum) {
+            EXPECT_EQ(0x91U, nodes[0].node_id);
+            EXPECT_EQ(0x91U, nodes[expectedNum - 1].node_id);
+        } else {
+            ADD_FAILURE() << "legacy fallback did not return the full topology";
+        }
+        std::free(nodes);
+    }
+}
+
+TEST_F(UrmaUvsTest, ShareTopoApiFallsBackToLegacyForOldKernel)
+{
+    auto *shareNode = static_cast<urma_topo_node *>(std::calloc(1, sizeof(urma_topo_node)));
+    ASSERT_NE(nullptr, shareNode);
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.topoV2Errno = EINVAL;
+    g_uvsIoctl.topoNode.node_id = 0x81;
+    FillTopoUe(&g_uvsIoctl.topoNode.agg_devs[0].ues[0], 9, 8, 7, 76, 77, 78);
+    shareNode->node_id = 0x81;
+    FillTopoUe(&shareNode->agg_devs[0].ues[0], 9, 8, 7, 79, 79, 80);
+
+    EXPECT_EQ(0, uvs_set_share_topo_info(shareNode, sizeof(*shareNode), 1));
+    EXPECT_EQ((std::vector<TopoProtocol>{TopoProtocol::V2, TopoProtocol::Legacy}),
+        g_uvsIoctl.topoProtocols);
+    EXPECT_EQ((std::vector<uint32_t>{0, UVS_LEGACY_TOPO_NODE_CAPACITY}), g_uvsIoctl.topoCapacities);
+    std::free(shareNode);
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2DoesNotFallBackForOtherIoctlErrors)
+{
+    for (int ioctlErrno : {EACCES, ENXIO, ENOMEM}) {
+        SCOPED_TRACE(ioctlErrno);
+        ResetUvSioctl();
+        g_uvsIoctl.mockDeviceOpen = true;
+        g_uvsIoctl.topoV2Errno = ioctlErrno;
+        urma_topo_node *nodes = nullptr;
+        uint32_t nodeNum = 0;
+
+        EXPECT_EQ(-1, uvs_get_topo_info_v2(&nodes, &nodeNum));
+        EXPECT_EQ(nullptr, nodes);
+        EXPECT_EQ(0U, nodeNum);
+        EXPECT_EQ((std::vector<TopoProtocol>{TopoProtocol::V2}), g_uvsIoctl.topoProtocols);
+        EXPECT_EQ((std::vector<uint32_t>{0}), g_uvsIoctl.topoCapacities);
+        EXPECT_EQ(1U, g_uvsIoctl.callCount);
+        std::free(nodes);
+    }
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2DoesNotFallBackForOpenFailure)
+{
+    urma_topo_node *nodes = nullptr;
+    uint32_t nodeNum = 0;
+    g_uvsIoctl.topoV2Errno = EINVAL;
+
+    EXPECT_EQ(-1, uvs_get_topo_info_v2(&nodes, &nodeNum));
+    EXPECT_EQ(nullptr, nodes);
+    EXPECT_EQ(0U, nodeNum);
+    EXPECT_TRUE(g_uvsIoctl.topoProtocols.empty());
+    EXPECT_TRUE(g_uvsIoctl.topoCapacities.empty());
+    EXPECT_EQ(0U, g_uvsIoctl.callCount);
+    std::free(nodes);
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2LegacyFallbackPropagatesIoctlFailure)
+{
+    urma_topo_node *nodes = nullptr;
+    uint32_t nodeNum = 0;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.topoV2Errno = EINVAL;
+    g_uvsIoctl.topoLegacyErrno = EACCES;
+
+    EXPECT_EQ(-1, uvs_get_topo_info_v2(&nodes, &nodeNum));
+    EXPECT_EQ(nullptr, nodes);
+    EXPECT_EQ(0U, nodeNum);
+    EXPECT_EQ((std::vector<TopoProtocol>{TopoProtocol::V2, TopoProtocol::Legacy}),
+        g_uvsIoctl.topoProtocols);
+    EXPECT_EQ((std::vector<uint32_t>{0, UVS_LEGACY_TOPO_NODE_CAPACITY}), g_uvsIoctl.topoCapacities);
+    EXPECT_EQ(2U, g_uvsIoctl.callCount);
+    std::free(nodes);
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2LegacyFallbackRejectsOversizedTopology)
+{
+    urma_topo_node *nodes = nullptr;
+    uint32_t nodeNum = 0;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.topoV2Errno = EINVAL;
+    g_uvsIoctl.ubaggTopoNum = UVS_LEGACY_TOPO_NODE_CAPACITY + 1;
+
+    EXPECT_EQ(-EINVAL, uvs_get_topo_info_v2(&nodes, &nodeNum));
+    EXPECT_EQ(nullptr, nodes);
+    EXPECT_EQ(0U, nodeNum);
+    EXPECT_EQ((std::vector<TopoProtocol>{TopoProtocol::V2, TopoProtocol::Legacy}),
+        g_uvsIoctl.topoProtocols);
+    EXPECT_EQ((std::vector<uint32_t>{0, UVS_LEGACY_TOPO_NODE_CAPACITY}), g_uvsIoctl.topoCapacities);
+    EXPECT_EQ(2U, g_uvsIoctl.callCount);
+    std::free(nodes);
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2DoesNotFallBackForLocalOversizeValidation)
+{
+    urma_topo_node *nodes = nullptr;
+    uint32_t nodeNum = 0;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.ubaggTopoNum = MAX_NODE_NUM + 1;
+
+    EXPECT_EQ(-EINVAL, uvs_get_topo_info_v2(&nodes, &nodeNum));
+    EXPECT_EQ(nullptr, nodes);
+    EXPECT_EQ(0U, nodeNum);
+    EXPECT_EQ((std::vector<TopoProtocol>{TopoProtocol::V2}), g_uvsIoctl.topoProtocols);
+    EXPECT_EQ((std::vector<uint32_t>{0}), g_uvsIoctl.topoCapacities);
+    EXPECT_EQ(1U, g_uvsIoctl.callCount);
+    std::free(nodes);
+}
+
+TEST_F(UrmaUvsTest, TopoIoctlV2DistinguishesUnsupportedProbeFromLocalInvalidParameters)
+{
+    uint32_t nodeNum = 0;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.topoV2Errno = EINVAL;
+
+    EXPECT_EQ(-EOPNOTSUPP, uvs_ubagg_ioctl_get_topo_info_v2(nullptr, 0, &nodeNum));
+    EXPECT_EQ((std::vector<TopoProtocol>{TopoProtocol::V2}), g_uvsIoctl.topoProtocols);
+    EXPECT_EQ((std::vector<uint32_t>{0}), g_uvsIoctl.topoCapacities);
+    EXPECT_EQ(1U, g_uvsIoctl.callCount);
+
+    EXPECT_EQ(-EINVAL,
+        uvs_ubagg_ioctl_get_topo_info_v2(&g_uvsIoctl.topoNode, MAX_NODE_NUM + 1, &nodeNum));
+    EXPECT_EQ(1U, g_uvsIoctl.callCount);
+    EXPECT_EQ((std::vector<TopoProtocol>{TopoProtocol::V2}), g_uvsIoctl.topoProtocols);
+}
+
+TEST_F(UrmaUvsTest, TopoApiV2DoesNotFallBackOrRetryAfterFetchIoctlFailure)
+{
+    urma_topo_node *nodes = nullptr;
+    uint32_t nodeNum = 0;
+    g_uvsIoctl.mockDeviceOpen = true;
+    g_uvsIoctl.topoV2FetchErrno = EINVAL;
+
+    EXPECT_EQ(-1, uvs_get_topo_info_v2(&nodes, &nodeNum));
+    EXPECT_EQ(nullptr, nodes);
+    EXPECT_EQ(0U, nodeNum);
+    EXPECT_EQ((std::vector<TopoProtocol>{TopoProtocol::V2, TopoProtocol::V2}),
+        g_uvsIoctl.topoProtocols);
+    EXPECT_EQ((std::vector<uint32_t>{0, 1}), g_uvsIoctl.topoCapacities);
+    EXPECT_EQ(2U, g_uvsIoctl.callCount);
+    std::free(nodes);
 }
 
 TEST_F(UrmaUvsTest, LogAndLockHelpersAreStable)

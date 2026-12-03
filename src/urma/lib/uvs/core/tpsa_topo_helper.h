@@ -9,6 +9,11 @@
 
 #include "uvs_api.h"
 
+/* No API locking; outputs must be non-NULL. The caller frees *nodes on success.
+ * An empty topology succeeds with *nodes = NULL and *node_num = 0.
+ */
+int uvs_get_topo_info_alloc(struct urma_topo_node **nodes, uint32_t *node_num);
+
 int uvs_update_main_ue_eid_table_by_topo(const struct urma_topo_node *topo,
     uint32_t topo_num);
 int uvs_update_host_eid_table_by_share_topo(
