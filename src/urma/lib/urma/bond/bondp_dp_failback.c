@@ -55,7 +55,7 @@ struct bondp_fb_ctx {
 #endif
 };
 
-bool bondp_fb_need_switch_path(bondp_comp_t *bdp_comp)
+bool bondp_fb_need_switch_path(const bondp_comp_t *bdp_comp)
 {
     if (!bdp_comp->bondp_ctx->enable_failback) {
         return false;

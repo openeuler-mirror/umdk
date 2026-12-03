@@ -447,7 +447,7 @@ static int bondp_user_ctl_fill_user_tseg(urma_context_t *ctx, urma_user_ctl_in_t
 }
 
 static int bondp_user_ctl_set_bonding_port(urma_context_t *ctx, urma_user_ctl_in_t *in,
-                                           urma_user_ctl_out_t *out)
+                                           const urma_user_ctl_out_t *out)
 {
     (void)out;
 
