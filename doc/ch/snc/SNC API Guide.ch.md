@@ -113,29 +113,34 @@ SNC（SuperNode Network Controller）模块提供 SuperNode 拓扑管理、路�
 
 | 方法 | 参数 | 返回值 | 描述 | 异常说明 |
 |------|------|--------|------|---------|
-| `notifyLinkEvent` | `SuperNode supernode, LinkEvent event` | `void` | 通知链路 up/down 事件，更新端口 `linkStatus` 与 `updateAt`，并触发 **BFS 路由收敛**（`RouteConvergeService.converge`）在互联转发节点间传播可达性变化 | INIT/UNINIT → `SNCStateException`（走 `checkNotUninit`） |
+| `notifyLinkEvent` | `SuperNode supernode, Map<String, Map<String, RoutingEntry>> routeMap, LinkEvent event` | `void` | 通知链路 up/down 事件，更新端口 `linkStatus` 与 `updateAt`，并基于入参 `routeMap` 触发 **BFS 路由收敛**（`RouteConvergeService.converge`）在互联转发节点间传播可达性变化 | INIT/UNINIT → `SNCStateException`（走 `checkNotUninit`） |
 | | | | | `supernode` 为 null → `IllegalArgumentException` |
 | | | | | `event` 为 null → `IllegalArgumentException` |
+| | | | | `routeMap` **未做 null 校验**：应传入 `makeRoutes` 返回的路由表；传 null 将在收敛阶段触发 NPE |
 | | | | | `event.deviceName` / `event.portName` 为 null/空 → `IllegalArgumentException` |
 | | | | | `event.eventType` 非 `"up"`/`"down"` → `IllegalArgumentException` |
 | | | | | 设备或端口在拓扑中不存在 → `IllegalStateException` |
-| | | | | **路由收敛算法**：定位事件端口所属 chip，刷新该 chip 路由表中以该端口为出端口的 `OutPortInfo.convergedFlag`（down=置 PASSIVE，up=清 PASSIVE）并调用 `RoutingEntry.refreshReachable()`；reachable 变化的前缀通过 chip 其他 up 端口向对端转发节点传播，迭代直到无 reachable 变化（BFS）。同一设备不同 forwardingChip 转发隔离，收敛只在端口所属 chip 路由表内传播 |
-| | | | | **作用对象**：`SncService` 持有的 `instantiationRouteMap`（由 `makeRoutes` 填充），收敛结果影响后续 `getNodeRoute` 查询 |
-| `routeCalculate` | 无 | `void` | **同步方法**（`synchronized`）：基于内置拓扑模板（`128_npu_rack.json`、`128_npu_inter_rack.json`）计算并实例化路由模板，填充 `routes`。**幂等**：已计算过则直接返回 | INIT/UNINIT → `SNCStateException`（走 `checkNotUninit`） |
-| | | | | 计算流程：`TopoTemplateService.parseTemplateFile` 解析模板 → `RouteMspService.routeMsp` 按最短路径策略生成模板路由 → `RouteInstantiationService.instantiateXpodRoute` 按机框实例化 |
-| | | | | **必须在 `makeRoutes` 之前调用**，否则 `makeRoutes` 抛 `IllegalStateException("calculate routeCalculate first")` |
-| | | | | **不依赖 SuperNode 已下发**：可在 `init` 后任意时刻（非 INIT/UNINIT）调用 |
-| `makeRoutes` | `SuperNode superNode` | `Map<String, Map<String, RoutingEntry>>` | 基于已计算的路由模板，为 SuperNode 中的 NPU/L1SW/L2SW 设备生成实例化路由表，存入 `instantiationRouteMap` 并返回副本 | INIT/UNINIT → `SNCStateException`（走 `checkNotUninit`） |
-| | | | | `routeCalculate` 未调用 → `IllegalStateException("calculate routeCalculate first")` |
-| | | | | `superNode` 为 null → `IllegalArgumentException` |
+| | | | | **路由收敛算法**：定位事件端口所属 chip，刷新 `routeMap` 中该 chip 路由表里以该端口为出端口的 `OutPortInfo.convergedFlag`（down=置 PASSIVE，up=清 PASSIVE）并调用 `RoutingEntry.refreshReachable()`；reachable 变化的前缀通过 chip 其他 up 端口向对端转发节点传播，迭代直到无 reachable 变化（BFS）。同一设备不同 forwardingChip 转发隔离，收敛只在端口所属 chip 路由表内传播 |
+| | | | | **作用对象**：调用方传入的 `routeMap`（通常为 `makeRoutes` 的返回值）。收敛结果直接写回该 Map，`SncService` 不再内部持有路由表，由调用方负责保存与后续下发 |
+| `makeRoutes` | `SuperNode superNode, String superNodeType` | `Map<String, Map<String, RoutingEntry>>` | 按 `superNodeType` 计算并实例化 Galaxy 路由模板（方法内部完成，**无需先单独调用其他初始化方法**），为 SuperNode 中的 NPU/L1SW/L2SW 设备生成路由表并返回 | INIT/UNINIT → `SNCStateException`（走 `checkNotUninit`） |
+| | | | | `superNode` 为 null → `IllegalArgumentException("superNode is null")` |
+| | | | | `superNodeType` 为 null/空 → `IllegalArgumentException("super node type is null or empty")` |
+| | | | | 支持的 `superNodeType`：`atlas950_galaxy_rack32_supernode_128` / `atlas950_galaxy_rack32_supernode_512`（即 `SuperNodeType.getValue()`）；其他取值下路由模板为空，设备实例化时抛 `IllegalArgumentException("route not found for label ...")`，无设备时返回空 Map |
 | | | | | **返回值 key**：`"deviceName#chipIndex"`（由 `RouteInstantiationService.buildRouteTableKey` 构建）；value 为该 chip 的路由前缀 → `RoutingEntry` 映射 |
 | | | | | **实例化规则**：NPU 按 `chassis/slot/ubpu/die` 标签匹配模板；L1SW 按 `chassis/index` 匹配；L2SW 按 `index/chip` 匹配，4 框实例化时 L2SW 的出端口索引/名称按框间拓扑重映射 |
-| | | | | **深拷贝**：`RouteInstantiationService.deepCopyRoutingEntry` 保证内部 `instantiationRouteMap` 与返回值互不影响 |
-| `getNodeRoute` | `String deviceName, int chipIndex` | `Map<String, RoutingEntry>` | 查询单个设备单芯片的实例化路由表（从 `instantiationRouteMap` 读取） | INIT/UNINIT → `SNCStateException`（走 `checkNotUninit`） |
-| | | | | `deviceName` 为 null → `IllegalArgumentException` |
-| | | | | key `"deviceName#chipIndex"` 在 `instantiationRouteMap` 中不存在 → `IllegalArgumentException("not found route for " + key)` |
-| | | | | **典型用途**：路由收敛（`notifyLinkEvent`）后查询收敛后的可达性状态 |
-| `routeMSP` (static) | 无 | `Map<String, Map<String, RouteTable>>` | 工具方法：解析内置拓扑模板并生成路由模板（不写入 `routes`），返回 `xpodType → (nodeLabel → RouteTable)` | 无状态校验（静态方法） |
+| | | | | **不持有内部状态**：每次调用重新计算模板并返回新建的路由表；如需路由收敛，应将该返回值作为 `notifyLinkEvent` 的 `routeMap` 入参 |
+| `routeConvergence` | `SuperNode supernode, DrainEvent event` | `ConvergedRouteResult` | **路由收敛切流**：按 `event.eventType` 分发为设备切流（`device`）或链路切流（`link`），在 `supernode` 已实例化的芯片路由表上计算受影响路由并返回收敛明细 | INIT/UNINIT → `SNCStateException`（走 `checkNotUninit`） |
+| | | | | `supernode` 为 null 或 `supernode.name` 为 null → `IllegalArgumentException` |
+| | | | | `supernode.npuDevices` 或 `swDevices` 为 null/空 → `IllegalArgumentException`（两者均须非空） |
+| | | | | 设备 key 与 `deviceName` 不一致、`forwardingChips` 为空、chip key 与 `chipIndex` 不一致、`ports` 为空、port key 与 `portName` 不一致、端口 `remoteDevice`/`remotePort` 为 null → `IllegalArgumentException` |
+| | | | | `event` 为 null → `IllegalArgumentException("event is null")` |
+| | | | | `event.action` 非 `disable`/`enable` → `IllegalArgumentException("invalid action")` |
+| | | | | `event.eventType` 非 `device`/`link` → `IllegalArgumentException("invalid event type")` |
+| | | | | `event.deviceName` 为 null/空 → `IllegalArgumentException("invalid device name")` |
+| | | | | 设备切流（`device`）：仅交换机支持，`deviceName` 不在 `swDevices` 中 → `IllegalArgumentException("only sw device supports drain, device=<X>")` |
+| | | | | 链路切流（`link`）：`portNames` 为 null/空或含 null → `IllegalArgumentException`；端口不存在或无对端设备 → `IllegalArgumentException`；所有端口的对端不是同一设备 → `IllegalArgumentException` |
+| | | | | 依赖 `supernode` 芯片路由表已实例化：某 chip 无路由表或路由为空 → `IllegalArgumentException("<device>#<chipIndex> route is null")` |
+| | | | | **返回值**：`routeMap`（key=设备名，value=`ConvergedNodeRoute`，含 `deviceName`、`action` 与 `portPrefixes`）；无路由受影响时为空 Map，不视为失败 |
 
 ---
 
@@ -147,11 +152,10 @@ SNC（SuperNode Network Controller）模块提供 SuperNode 拓扑管理、路�
      │                                │                                 │
      │                                │ 增量操作 (add/remove/get/…)       │ planPath (可多次并发)
      │                                │ setSuperNode                     │ planPathsCoverage / planPathsCoverageEx
-     │                                │ routeCalculate                   │ setSuperNode (可更新)
-     │                                │ makeRoutes                       │ 增量操作 (add/remove/get/…)
-     │                                │ getNodeRoute                     │ notifyLinkEvent
-     │                                │ notifyLinkEvent                  │ routeCalculate (幂等)
-     │                                │ uninit()                         │ makeRoutes / getNodeRoute / notifyLinkEvent
+     │                                │ makeRoutes                       │ setSuperNode (可更新)
+     │                                │ notifyLinkEvent                  │ 增量操作 (add/remove/get/…)
+     │                                │ uninit()                         │ makeRoutes
+     │                                │                                 │ notifyLinkEvent
      │                                │                                 │ uninit()
      └──── uninit() ───▶ UNINIT ◀───────────────────────────────────────┘
 ```
@@ -159,7 +163,7 @@ SNC（SuperNode Network Controller）模块提供 SuperNode 拓扑管理、路�
 | 状态 | 说明 | 允许的操作 |
 |:-----|:-----|:----------|
 | `INIT` | 初始状态（未初始化） | init()、uninit() |
-| `READY` | 就绪状态（已初始化，数据未就绪） | setSuperNode；所有增量操作（addNpuDevices、addSwDevices、removeDevices、addRoutingEntries、removeRoutingEntries）；所有查询操作（getSuperNode）；removeSuperNode；routeCalculate；makeRoutes（需先 routeCalculate）；getNodeRoute（需先 makeRoutes）；notifyLinkEvent；uninit |
+| `READY` | 就绪状态（已初始化，数据未就绪） | setSuperNode；所有增量操作（addNpuDevices、addSwDevices、removeDevices、addRoutingEntries、removeRoutingEntries）；所有查询操作（getSuperNode）；removeSuperNode；makeRoutes；notifyLinkEvent；routeConvergence；uninit |
 | `DATAREADY` | 数据就绪状态（拓扑已下发） | 同 READY，追加 planPath / planPathsCoverage / planPathsCoverageEx |
 | `UNINIT` | 已去初始化 | （无，调用任何操作均抛 SNCStateException） |
 
@@ -168,9 +172,8 @@ SNC（SuperNode Network Controller）模块提供 SuperNode 拓扑管理、路�
 - `uninit()`: INIT / READY / DATAREADY → UNINIT（INIT 状态调用仅清空状态标记，无副作用）
 - `setSuperNode()`: READY → DATAREADY（拓扑下发后自动迁移）
 - `setSuperNode()`: DATAREADY → DATAREADY（数据就绪态可继续更新数据）
-- `routeCalculate()`: READY/DATAREADY 内部迁移不变，仅设置 `routeCalculated = true`（幂等，重复调用直接返回）
 - `planPath()` / `planPathsCoverage()` / `planPathsCoverageEx()`: 仅在 **DATAREADY** 状态下可用，非 DATAREADY 时抛 `SNCStateException`，消息为 `"SNC is not in DATAREADY state, current state: <STATE>"`（**注意**：这三个方法不走 `checkNotUninit`，自有状态判断，消息格式与其他方法不同）
-- `notifyLinkEvent()` / `routeCalculate()` / `makeRoutes()` / `getNodeRoute()`: 走 `checkNotUninit`，READY/DATAREADY 均可调用（INIT/UNINIT 抛 `"SNC is in INIT state"` / `"SNC is in UNINIT state"`）
+- `notifyLinkEvent()` / `makeRoutes()` / `routeConvergence()`: 走 `checkNotUninit`，READY/DATAREADY 均可调用（INIT/UNINIT 抛 `"SNC is in INIT state"` / `"SNC is in UNINIT state"`）
 
 ---
 
@@ -222,7 +225,7 @@ addNpuDevices("sn1", Arrays.asList(
 
 所有方法（除 `init` 外）在错误状态调用时抛出 `SNCStateException`：
 
-> ⚠️ **planPath / planPathsCoverage / planPathsCoverageEx 例外**：这三个方法不走 `checkNotUninit` 拦截，自有 `state != DATAREADY` 判断，统一抛 `"SNC is not in DATAREADY state, current state: <STATE>"`（INIT/READY/UNINIT 同形）。其余方法（`notifyLinkEvent` / `routeCalculate` / `makeRoutes` / `getNodeRoute` 等）走 `checkNotUninit`，消息为 `"SNC is in INIT state"` 或 `"SNC is in UNINIT state"`。
+> ⚠️ **planPath / planPathsCoverage / planPathsCoverageEx 例外**：这三个方法不走 `checkNotUninit` 拦截，自有 `state != DATAREADY` 判断，统一抛 `"SNC is not in DATAREADY state, current state: <STATE>"`（INIT/READY/UNINIT 同形）。其余方法（`notifyLinkEvent` / `makeRoutes` 等）走 `checkNotUninit`，消息为 `"SNC is in INIT state"` 或 `"SNC is in UNINIT state"`。
 
 | 当前状态 | 调用 `init` | 调用 `uninit` | 调用其他方法 |
 |----------|------------|--------------|-------------|
@@ -233,7 +236,7 @@ addNpuDevices("sn1", Arrays.asList(
 
 ### 3b.2 参数校验异常
 
-**有校验的方法**（setSuperNode、addNpuDevices、addSwDevices、removeDevices、addRoutingEntries、removeRoutingEntries、planPath、planPathsCoverage、planPathsCoverageEx、notifyLinkEvent、makeRoutes、getNodeRoute、getSuperNode、removeSuperNode）：
+**有校验的方法**（setSuperNode、addNpuDevices、addSwDevices、removeDevices、addRoutingEntries、removeRoutingEntries、planPath、planPathsCoverage、planPathsCoverageEx、notifyLinkEvent、makeRoutes、getSuperNode、removeSuperNode）：
 
 | 检查项 | 条件 | 异常 |
 |--------|------|------|
@@ -397,40 +400,25 @@ addNpuDevices("sn1", Arrays.asList(d1, d2, null, d3));
 | 设备在拓扑中不存在 | `LinkEventService` 查不到设备 | `IllegalStateException("Device not found: <deviceName>")` |
 | 端口在设备上不存在 | `findPortByName` 返回 null | `IllegalStateException("Port not found: <portName> in device <deviceName>")` |
 | 事件端口无路由变化 | `processLocalChip` 返回空集 | 直接 return，不传播（日志 `"converge finished: ... no reachable change on start"`） |
-| `instantiationRouteMap` 为空（未调 `makeRoutes`） | `RouteConvergeService.converge` 中 `routeMap.get(...)` 返回 null，`updateOutPortOnChip` 返回空集 | 端口状态仍被更新（`port.setLinkStatus/setUpdateAt`），但无路由收敛传播 |
+| `routeMap` 为空（未传 `makeRoutes` 返回值） | `RouteConvergeService.converge` 中 `routeMap.get(...)` 返回 null，`updateOutPortOnChip` 返回空集 | 端口状态仍被更新（`port.setLinkStatus/setUpdateAt`），但无路由收敛传播 |
+| `routeMap == null` | `RouteConvergeService.converge` 内部访问该 Map | `NullPointerException`（`SncService` 未校验） |
 | 对端 chip 不存在 | `findChipByPort` 返回 null | 跳过该对端（日志 warning，不入队） |
 | 对端端口链路状态为 down | `propagateToPeers` 跳过 down 端口 | 不向该对端传播（避免 down 端口传递可达性） |
 
-### 3c.12 routeCalculate 异常场景
+### 3c.12 makeRoutes 异常场景
 
 | 场景 | 行为 | 结果 |
 |------|------|------|
 | 状态为 INIT/UNINIT | `checkNotUninit` 拦截 | `SNCStateException` |
-| 拓扑模板文件不存在 | `TopoTemplateService.parseTemplateFile` 抛异常 | 异常向上传播 |
-| 拓扑 `label.names["type"]` 为 null | `calculateDefaultTemplateRoute` 抛 `IllegalArgumentException("find invalid xpod type")` | 异常向上传播 |
-| 重复调用 | `routeCalculated == true` 直接 return | 日志 `"route has calculated"`，幂等无副作用 |
-| 调用后立即 `uninit` 再 `init` | `init` 重建实例，`routeCalculated` 重置为 false | 需重新调用 `routeCalculate` |
-
-### 3c.13 makeRoutes 异常场景
-
-| 场景 | 行为 | 结果 |
-|------|------|------|
-| 状态为 INIT/UNINIT | `checkNotUninit` 拦截 | `SNCStateException` |
-| `routeCalculate` 未调用 | `routeCalculated == false` | `IllegalStateException("calculate routeCalculate first")` |
 | `superNode == null` | `SncService` 拦截 | `IllegalArgumentException("superNode is null")` |
+| `superNodeType` 为 null/空 | `SncService` 拦截 | `IllegalArgumentException("super node type is null or empty")` |
+| 拓扑模板文件不存在 | 方法内部计算模板时 `TopoTemplateService.parseTemplateFile` 抛异常 | 异常向上传播 |
+| 拓扑 `label.names["type"]` 为 null | `calculateDefaultTemplateRoute` 抛 `IllegalArgumentException("find invalid xpod type")` | 异常向上传播 |
+| `superNodeType` 不匹配内置模板 | 路由模板为空 | 设备实例化时 `IllegalArgumentException("route not found for label <label>")`；无设备时返回空 Map |
 | NPU 设备无 forwardingChips | `makeNpuRoutes` 抛 `IllegalArgumentException("npu device <X> has no forwarding chips")` | 异常向上传播 |
 | L1SW/L2SW 设备无 forwardingChips | `makeL1SwRoutes`/`makeL2SwRoutes` 抛 `IllegalArgumentException` | 异常向上传播 |
-| 模板中找不到设备对应的路由 label | `makeNpuRoutes`/`makeL1SwRoutes`/`makeL2SwRoutes` 日志 error 后 `continue` | 该芯片路由缺失，不放入 `instantiationRouteMap`；其他设备正常处理 |
+| 模板中找不到设备对应的路由 label | `makeChipRoute` 抛 `IllegalArgumentException("route not found for label <label>")` | 异常向上传播 |
 | `rack` 格式无法解析数字 | `extractRackNumber` 抛 `IllegalArgumentException("invalid rack format: <X>")` | 异常向上传播 |
-
-### 3c.14 getNodeRoute 异常场景
-
-| 场景 | 行为 | 结果 |
-|------|------|------|
-| 状态为 INIT/UNINIT | `checkNotUninit` 拦截 | `SNCStateException` |
-| `deviceName == null` | `SncService` 拦截 | `IllegalArgumentException("device info is null")` |
-| key `"deviceName#chipIndex"` 不在 `instantiationRouteMap` 中 | `SncService` 抛异常 | `IllegalArgumentException("not found route for <key>")` |
-| `makeRoutes` 未调用（`instantiationRouteMap` 为空） | 同上 | 同上 |
 
 ---
 
@@ -701,19 +689,18 @@ EID 对的路径类型标识（`CoveredEidPair.type`），按 NPU/L1/L2 层级�
 
 | 方法 | 参数 | 返回值 |
 |------|------|--------|
-| `converge` | `Map<String, Map<String, RoutingEntry>> instantiationRouteMap, SuperNode supernode, LinkEvent event` | `void` |
+| `converge` | `Map<String, Map<String, RoutingEntry>> routeMap, SuperNode supernode, LinkEvent event` | `void` |
 
-> BFS 路由收敛算法。**作用对象**为 `SncService.instantiationRouteMap`（由 `makeRoutes` 填充），收敛结果影响后续 `getNodeRoute` 查询。
+> BFS 路由收敛算法。**作用对象**为调用方传入的 `routeMap`（通常为 `makeRoutes` 的返回值），收敛结果直接写回该 Map，由调用方负责保存与后续下发。
 
 ### `RouteInstantiationService`
 
 | 方法 | 参数 | 返回值 | 说明 |
 |------|------|--------|------|
-| `instantiateXpodRoute` (static) | `Map<String, SncTopology>, Map<String, Map<String, RouteTable>>, Map<String, RouteTable>` | `void` | 按机框实例化模板路由到 `routes` |
+| `instantiateGalaxyXpodRoute` (static) | `Map.Entry<SuperNodeType, SuperNodeType>, Map<String, SncTopology>, Map<String, Map<String, RouteTable>>` | `Map<String, RouteTable>` | 按 Galaxy 机框模板实例化路由并返回 |
 | `makeNpuRoutes` | `NpuDevice, Map<String, RouteTable>, Map<String, Map<String, RoutingEntry>>` | `void` | 为单台 NPU 设备生成实例化路由 |
 | `makeSwRoutes` | `SwDevice, Map<String, RouteTable>, Map<String, Map<String, RoutingEntry>>` | `void` | 为单台 SW 设备生成实例化路由（按 L1/L2 分发） |
 | `buildRouteTableKey` (static) | `String deviceName, int chipIndex` | `String` | 构造 key：`"deviceName#chipIndex"` |
-| `deepCopyRoutingEntry` (static) | `Map<String, Map<String, RoutingEntry>>` | 同类型 | 深拷贝（保证内部 `instantiationRouteMap` 与返回值互不影响） |
 
 ### `RouteMspService`
 
