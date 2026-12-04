@@ -113,29 +113,34 @@ Package path: `com.huawei.umdk.snc.SNCService`
 
 | Method | Parameters | Return Value | Description | Exception Notes |
 |------|------|--------|------|---------|
-| `notifyLinkEvent` | `SuperNode supernode, LinkEvent event` | `void` | Notify link up/down events, update port `linkStatus` and `updateAt`, and trigger **BFS route convergence** (`RouteConvergeService.converge`) to propagate reachability changes among interconnected forwarding nodes | INIT/UNINIT → `SNCStateException` (via `checkNotUninit`) |
+| `notifyLinkEvent` | `SuperNode supernode, Map<String, Map<String, RoutingEntry>> routeMap, LinkEvent event` | `void` | Notify link up/down events, update port `linkStatus` and `updateAt`, and trigger **BFS route convergence** (`RouteConvergeService.converge`) on the provided `routeMap` to propagate reachability changes among interconnected forwarding nodes | INIT/UNINIT → `SNCStateException` (via `checkNotUninit`) |
 | | | | | `supernode` is null → `IllegalArgumentException` |
 | | | | | `event` is null → `IllegalArgumentException` |
+| | | | | `routeMap` is **not null-checked**: pass the routing table returned by `makeRoutes`; null will cause an NPE during convergence |
 | | | | | `event.deviceName` / `event.portName` is null/empty → `IllegalArgumentException` |
 | | | | | `event.eventType` not `"up"`/`"down"` → `IllegalArgumentException` |
 | | | | | Device or port not found in topology → `IllegalStateException` |
-| | | | | **Route convergence algorithm**: Locate the chip owning the event port, refresh `OutPortInfo.convergedFlag` for entries in that chip's routing table using the port as outport (down=set PASSIVE, up=clear PASSIVE) and call `RoutingEntry.refreshReachable()`; prefixes with reachability changes are propagated to peer forwarding nodes via other up ports on the chip, iterating until no reachability changes (BFS). Different forwardingChips on the same device are isolated; convergence propagates only within the chip's routing table that owns the port |
-| | | | | **Target**: `SncService`'s `instantiationRouteMap` (populated by `makeRoutes`); convergence results affect subsequent `getNodeRoute` queries |
-| `routeCalculate` | None | `void` | **Synchronized method** (`synchronized`): Computes and instantiates route templates based on built-in topology templates (`128_npu_rack.json`, `128_npu_inter_rack.json`), populating `routes`. **Idempotent**: returns directly if already calculated | INIT/UNINIT → `SNCStateException` (via `checkNotUninit`) |
-| | | | | Calculation flow: `TopoTemplateService.parseTemplateFile` parses template → `RouteMspService.routeMsp` generates template routes by shortest path strategy → `RouteInstantiationService.instantiateXpodRoute` instantiates by chassis |
-| | | | | **Must be called before `makeRoutes`**, otherwise `makeRoutes` throws `IllegalStateException("calculate routeCalculate first")` |
-| | | | | **Does not require SuperNode to be loaded**: Can be called at any time after `init` (non-INIT/UNINIT) |
-| `makeRoutes` | `SuperNode superNode` | `Map<String, Map<String, RoutingEntry>>` | Generates instantiated routing tables for NPU/L1SW/L2SW devices in the SuperNode based on pre-computed route templates, stores them in `instantiationRouteMap` and returns a copy | INIT/UNINIT → `SNCStateException` (via `checkNotUninit`) |
-| | | | | `routeCalculate` not called → `IllegalStateException("calculate routeCalculate first")` |
-| | | | | `superNode` is null → `IllegalArgumentException` |
+| | | | | **Route convergence algorithm**: Locate the chip owning the event port, refresh `OutPortInfo.convergedFlag` for entries in that chip's routing table (inside `routeMap`) using the port as outport (down=set PASSIVE, up=clear PASSIVE) and call `RoutingEntry.refreshReachable()`; prefixes with reachability changes are propagated to peer forwarding nodes via other up ports on the chip, iterating until no reachability changes (BFS). Different forwardingChips on the same device are isolated; convergence propagates only within the chip's routing table that owns the port |
+| | | | | **Target**: the caller-provided `routeMap` (usually the return value of `makeRoutes`). Convergence results are written back into that Map; `SncService` no longer keeps an internal routing table, so the caller is responsible for storing and distributing it |
+| `makeRoutes` | `SuperNode superNode, String superNodeType` | `Map<String, Map<String, RoutingEntry>>` | Computes and instantiates the Galaxy route template for `superNodeType` (done internally, **no prior separate call needed**), generates routing tables for NPU/L1SW/L2SW devices in the SuperNode and returns them | INIT/UNINIT → `SNCStateException` (via `checkNotUninit`) |
+| | | | | `superNode` is null → `IllegalArgumentException("superNode is null")` |
+| | | | | `superNodeType` is null/empty → `IllegalArgumentException("super node type is null or empty")` |
+| | | | | Supported `superNodeType`: `atlas950_galaxy_rack32_supernode_128` / `atlas950_galaxy_rack32_supernode_512` (i.e. `SuperNodeType.getValue()`); other values produce an empty route template, and device instantiation throws `IllegalArgumentException("route not found for label ...")` (returns an empty Map when there are no devices) |
 | | | | | **Return value key**: `"deviceName#chipIndex"` (built by `RouteInstantiationService.buildRouteTableKey`); value is the chip's route prefix → `RoutingEntry` mapping |
 | | | | | **Instantiation rules**: NPU matches template by `chassis/slot/ubpu/die` labels; L1SW matches by `chassis/index`; L2SW matches by `index/chip`; when instantiating 4 chassis, L2SW outport indices/names are remapped per inter-chassis topology |
-| | | | | **Deep copy**: `RouteInstantiationService.deepCopyRoutingEntry` ensures internal `instantiationRouteMap` and return value do not affect each other |
-| `getNodeRoute` | `String deviceName, int chipIndex` | `Map<String, RoutingEntry>` | Query the instantiated routing table of a single device's single chip (read from `instantiationRouteMap`) | INIT/UNINIT → `SNCStateException` (via `checkNotUninit`) |
-| | | | | `deviceName` is null → `IllegalArgumentException` |
-| | | | | key `"deviceName#chipIndex"` not found in `instantiationRouteMap` → `IllegalArgumentException("not found route for " + key)` |
-| | | | | **Typical usage**: Query converged reachability state after route convergence (`notifyLinkEvent`) |
-| `routeMSP` (static) | None | `Map<String, Map<String, RouteTable>>` | Utility method: parses built-in topology template and generates route template (does not write to `routes`), returns `xpodType → (nodeLabel → RouteTable)` | No state validation (static method) |
+| | | | | **No internal state**: each call recomputes the template and returns newly built routing tables; pass its return value as `notifyLinkEvent`'s `routeMap` argument when route convergence is needed |
+| `routeConvergence` | `SuperNode supernode, DrainEvent event` | `ConvergedRouteResult` | **Route convergence-based traffic switching**: dispatches to device drain (`device`) or link drain (`link`) by `event.eventType`, computes affected routes on the `supernode`'s instantiated chip routing tables and returns the convergence details | INIT/UNINIT → `SNCStateException` (via `checkNotUninit`) |
+| | | | | `supernode` is null or `supernode.name` is null → `IllegalArgumentException` |
+| | | | | `supernode.npuDevices` or `swDevices` is null/empty → `IllegalArgumentException` (both must be non-empty) |
+| | | | | Device key ≠ `deviceName`, `forwardingChips` empty, chip key ≠ `chipIndex`, `ports` empty, port key ≠ `portName`, or port `remoteDevice`/`remotePort` null → `IllegalArgumentException` |
+| | | | | `event` is null → `IllegalArgumentException("event is null")` |
+| | | | | `event.action` not `disable`/`enable` → `IllegalArgumentException("invalid action")` |
+| | | | | `event.eventType` not `device`/`link` → `IllegalArgumentException("invalid event type")` |
+| | | | | `event.deviceName` is null/empty → `IllegalArgumentException("invalid device name")` |
+| | | | | Device drain (`device`): only switches are supported; `deviceName` not in `swDevices` → `IllegalArgumentException("only sw device supports drain, device=<X>")` |
+| | | | | Link drain (`link`): `portNames` null/empty or containing null → `IllegalArgumentException`; port not found or has no remote device → `IllegalArgumentException`; all ports must peer the same device → `IllegalArgumentException` |
+| | | | | Requires the `supernode` chip routing tables to be instantiated: a chip with no routing table or empty routes → `IllegalArgumentException("<device>#<chipIndex> route is null")` |
+| | | | | **Return value**: `routeMap` (key=device name, value=`ConvergedNodeRoute` containing `deviceName`, `action` and `portPrefixes`); empty Map when no route is affected, which is not a failure |
 
 ---
 
@@ -147,11 +152,10 @@ Package path: `com.huawei.umdk.snc.SNCService`
      │                                │                                 │
      │                                │ Incremental ops (add/remove/get/…) │ planPath (may be called multiple times concurrently)
      │                                │ setSuperNode                     │ planPathsCoverage / planPathsCoverageEx
-     │                                │ routeCalculate                   │ setSuperNode (may update data)
-     │                                │ makeRoutes                       │ Incremental ops (add/remove/get/…)
-     │                                │ getNodeRoute                     │ notifyLinkEvent
-     │                                │ notifyLinkEvent                  │ routeCalculate (idempotent)
-     │                                │ uninit()                         │ makeRoutes / getNodeRoute / notifyLinkEvent
+     │                                │ makeRoutes                       │ setSuperNode (may update data)
+     │                                │ notifyLinkEvent                  │ Incremental ops (add/remove/get/…)
+     │                                │ uninit()                         │ makeRoutes
+     │                                │                                 │ notifyLinkEvent
      │                                │                                 │ uninit()
      └──── uninit() ───▶ UNINIT ◀───────────────────────────────────────┘
 ```
@@ -159,7 +163,7 @@ Package path: `com.huawei.umdk.snc.SNCService`
 | State | Description | Allowed Operations |
 |:-----|:-----|:----------|
 | `INIT` | Initial state (not initialized) | init(), uninit() |
-| `READY` | Ready state (initialized, data not ready) | setSuperNode; all incremental operations (addNpuDevices, addSwDevices, removeDevices, addRoutingEntries, removeRoutingEntries); all query operations (getSuperNode); removeSuperNode; routeCalculate; makeRoutes (requires routeCalculate first); getNodeRoute (requires makeRoutes first); notifyLinkEvent; uninit |
+| `READY` | Ready state (initialized, data not ready) | setSuperNode; all incremental operations (addNpuDevices, addSwDevices, removeDevices, addRoutingEntries, removeRoutingEntries); all query operations (getSuperNode); removeSuperNode; makeRoutes; notifyLinkEvent; routeConvergence; uninit |
 | `DATAREADY` | Data ready state (topology has been loaded) | Same as READY, plus planPath / planPathsCoverage / planPathsCoverageEx |
 | `UNINIT` | Deinitialized | (None — any operation throws SNCStateException) |
 
@@ -168,9 +172,8 @@ Package path: `com.huawei.umdk.snc.SNCService`
 - `uninit()`: INIT / READY / DATAREADY → UNINIT (calling in INIT state only clears state markers, no side effects)
 - `setSuperNode()`: READY → DATAREADY (auto-transition after topology has been loaded)
 - `setSuperNode()`: DATAREADY → DATAREADY (data can still be updated in data-ready state)
-- `routeCalculate()`: No state transition within READY/DATAREADY; only sets `routeCalculated = true` (idempotent, repeated calls return directly)
 - `planPath()` / `planPathsCoverage()` / `planPathsCoverageEx()`: Only available in **DATAREADY** state; throws `SNCStateException` if not in DATAREADY, message is `"SNC is not in DATAREADY state, current state: <STATE>"` (**Note**: these three methods do not use `checkNotUninit`, have their own state check, message format differs from other methods)
-- `notifyLinkEvent()` / `routeCalculate()` / `makeRoutes()` / `getNodeRoute()`: Use `checkNotUninit`; callable in both READY/DATAREADY (INIT/UNINIT throws `"SNC is in INIT state"` / `"SNC is in UNINIT state"`)
+- `notifyLinkEvent()` / `makeRoutes()` / `routeConvergence()`: Use `checkNotUninit`; callable in both READY/DATAREADY (INIT/UNINIT throws `"SNC is in INIT state"` / `"SNC is in UNINIT state"`)
 
 ---
 
@@ -222,7 +225,7 @@ Complete validation boundary principles:
 
 All methods (except `init`) throw `SNCStateException` when called in an incorrect state:
 
-> ⚠️ **planPath / planPathsCoverage / planPathsCoverageEx exception**: These three methods do not use `checkNotUninit` interception; they have their own `state != DATAREADY` check, uniformly throwing `"SNC is not in DATAREADY state, current state: <STATE>"` (same format for INIT/READY/UNINIT). Other methods (`notifyLinkEvent` / `routeCalculate` / `makeRoutes` / `getNodeRoute` etc.) use `checkNotUninit`, with messages `"SNC is in INIT state"` or `"SNC is in UNINIT state"`.
+> ⚠️ **planPath / planPathsCoverage / planPathsCoverageEx exception**: These three methods do not use `checkNotUninit` interception; they have their own `state != DATAREADY` check, uniformly throwing `"SNC is not in DATAREADY state, current state: <STATE>"` (same format for INIT/READY/UNINIT). Other methods (`notifyLinkEvent` / `makeRoutes` etc.) use `checkNotUninit`, with messages `"SNC is in INIT state"` or `"SNC is in UNINIT state"`.
 
 | Current State | Call `init` | Call `uninit` | Call Other Methods |
 |----------|------------|--------------|-------------|
@@ -233,7 +236,7 @@ All methods (except `init`) throw `SNCStateException` when called in an incorrec
 
 ### 3b.2 Parameter Validation Exceptions
 
-**Methods with validation** (setSuperNode, addNpuDevices, addSwDevices, removeDevices, addRoutingEntries, removeRoutingEntries, planPath, planPathsCoverage, planPathsCoverageEx, notifyLinkEvent, makeRoutes, getNodeRoute, getSuperNode, removeSuperNode):
+**Methods with validation** (setSuperNode, addNpuDevices, addSwDevices, removeDevices, addRoutingEntries, removeRoutingEntries, planPath, planPathsCoverage, planPathsCoverageEx, notifyLinkEvent, makeRoutes, getSuperNode, removeSuperNode):
 
 | Check | Condition | Exception |
 |--------|------|------|
@@ -397,40 +400,25 @@ Batch operations use a **pre-validate + all-commit (two-phase)** design: Phase 1
 | Device not found in topology | `LinkEventService` cannot find device | `IllegalStateException("Device not found: <deviceName>")` |
 | Port not found on device | `findPortByName` returns null | `IllegalStateException("Port not found: <portName> in device <deviceName>")` |
 | Event port has no route changes | `processLocalChip` returns empty set | Direct return, no propagation (log `"converge finished: ... no reachable change on start"`) |
-| `instantiationRouteMap` empty (`makeRoutes` not called) | `RouteConvergeService.converge` `routeMap.get(...)` returns null, `updateOutPortOnChip` returns empty set | Port status still updated (`port.setLinkStatus/setUpdateAt`), but no route convergence propagation |
+| `routeMap` empty (did not pass `makeRoutes` return value) | `RouteConvergeService.converge` `routeMap.get(...)` returns null, `updateOutPortOnChip` returns empty set | Port status still updated (`port.setLinkStatus/setUpdateAt`), but no route convergence propagation |
+| `routeMap == null` | `RouteConvergeService.converge` accesses the Map internally | `NullPointerException` (not validated by `SncService`) |
 | Peer chip not found | `findChipByPort` returns null | Skip that peer (log warning, not enqueued) |
 | Peer port link status is down | `propagateToPeers` skips down ports | Does not propagate to that peer (avoids propagating reachability via down ports) |
 
-### 3c.12 routeCalculate Exception Scenarios
+### 3c.12 makeRoutes Exception Scenarios
 
 | Scenario | Behavior | Result |
 |------|------|------|
 | State is INIT/UNINIT | `checkNotUninit` intercepts | `SNCStateException` |
-| Topology template file not found | `TopoTemplateService.parseTemplateFile` throws exception | Exception propagates upward |
-| Topology `label.names["type"]` is null | `calculateDefaultTemplateRoute` throws `IllegalArgumentException("find invalid xpod type")` | Exception propagates upward |
-| Repeated call | `routeCalculated == true` returns directly | Log `"route has calculated"`, idempotent with no side effects |
-| Call then `uninit` then `init` | `init` rebuilds instance, `routeCalculated` reset to false | Must call `routeCalculate` again |
-
-### 3c.13 makeRoutes Exception Scenarios
-
-| Scenario | Behavior | Result |
-|------|------|------|
-| State is INIT/UNINIT | `checkNotUninit` intercepts | `SNCStateException` |
-| `routeCalculate` not called | `routeCalculated == false` | `IllegalStateException("calculate routeCalculate first")` |
 | `superNode == null` | `SncService` intercepts | `IllegalArgumentException("superNode is null")` |
+| `superNodeType` is null/empty | `SncService` intercepts | `IllegalArgumentException("super node type is null or empty")` |
+| Topology template file not found | `TopoTemplateService.parseTemplateFile` throws exception during internal template computation | Exception propagates upward |
+| Topology `label.names["type"]` is null | `calculateDefaultTemplateRoute` throws `IllegalArgumentException("find invalid xpod type")` | Exception propagates upward |
+| `superNodeType` does not match a built-in template | Route template is empty | Device instantiation throws `IllegalArgumentException("route not found for label <label>")`; returns empty Map when there are no devices |
 | NPU device has no forwardingChips | `makeNpuRoutes` throws `IllegalArgumentException("npu device <X> has no forwarding chips")` | Exception propagates upward |
 | L1SW/L2SW device has no forwardingChips | `makeL1SwRoutes`/`makeL2SwRoutes` throws `IllegalArgumentException` | Exception propagates upward |
-| Template has no matching route label for device | `makeNpuRoutes`/`makeL1SwRoutes`/`makeL2SwRoutes` logs error then `continue` | That chip's route is missing, not placed in `instantiationRouteMap`; other devices processed normally |
+| Template has no matching route label for device | `makeChipRoute` throws `IllegalArgumentException("route not found for label <label>")` | Exception propagates upward |
 | `rack` format cannot parse number | `extractRackNumber` throws `IllegalArgumentException("invalid rack format: <X>")` | Exception propagates upward |
-
-### 3c.14 getNodeRoute Exception Scenarios
-
-| Scenario | Behavior | Result |
-|------|------|------|
-| State is INIT/UNINIT | `checkNotUninit` intercepts | `SNCStateException` |
-| `deviceName == null` | `SncService` intercepts | `IllegalArgumentException("device info is null")` |
-| key `"deviceName#chipIndex"` not in `instantiationRouteMap` | `SncService` throws exception | `IllegalArgumentException("not found route for <key>")` |
-| `makeRoutes` not called (`instantiationRouteMap` empty) | Same | Same |
 
 ---
 
@@ -701,19 +689,18 @@ Aggregate statistics (covering all layers), with field semantics consistent with
 
 | Method | Parameters | Return Value |
 |------|------|--------|
-| `converge` | `Map<String, Map<String, RoutingEntry>> instantiationRouteMap, SuperNode supernode, LinkEvent event` | `void` |
+| `converge` | `Map<String, Map<String, RoutingEntry>> routeMap, SuperNode supernode, LinkEvent event` | `void` |
 
-> BFS route convergence algorithm. **Target** is `SncService.instantiationRouteMap` (populated by `makeRoutes`); convergence results affect subsequent `getNodeRoute` queries.
+> BFS route convergence algorithm. **Target** is the caller-provided `routeMap` (usually the return value of `makeRoutes`); convergence results are written back into that Map, and the caller is responsible for storing and distributing it.
 
 ### `RouteInstantiationService`
 
 | Method | Parameters | Return Value | Description |
 |------|------|--------|------|
-| `instantiateXpodRoute` (static) | `Map<String, SncTopology>, Map<String, Map<String, RouteTable>>, Map<String, RouteTable>` | `void` | Instantiate template routes into `routes` by chassis |
+| `instantiateGalaxyXpodRoute` (static) | `Map.Entry<SuperNodeType, SuperNodeType>, Map<String, SncTopology>, Map<String, Map<String, RouteTable>>` | `Map<String, RouteTable>` | Instantiate routes by Galaxy chassis template and return them |
 | `makeNpuRoutes` | `NpuDevice, Map<String, RouteTable>, Map<String, Map<String, RoutingEntry>>` | `void` | Generate instantiated routes for a single NPU device |
 | `makeSwRoutes` | `SwDevice, Map<String, RouteTable>, Map<String, Map<String, RoutingEntry>>` | `void` | Generate instantiated routes for a single SW device (dispatched by L1/L2) |
 | `buildRouteTableKey` (static) | `String deviceName, int chipIndex` | `String` | Build key: `"deviceName#chipIndex"` |
-| `deepCopyRoutingEntry` (static) | `Map<String, Map<String, RoutingEntry>>` | Same type | Deep copy (ensures internal `instantiationRouteMap` and return value do not affect each other) |
 
 ### `RouteMspService`
 
