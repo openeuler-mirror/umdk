@@ -1261,8 +1261,19 @@ static int process_req_msg(
     urpc_req_head_t *req_hdr = (urpc_req_head_t *)(uintptr_t)ctx->sges[0].addr;
     req_ctx_t *req_ctx = NULL;
 
-    if (fill_sgl_length(ctx->sges, ctx->sge_num, urpc_req_parse_req_total_size(req_hdr)) < 0) {
+    if (URPC_UNLIKELY(q_msg->len < sizeof(urpc_req_head_t))) {
         queue_error_stats_record(queue, ERR_STATS_TYPE_INVALID_HEADER_LENGTH);
+        URPC_LIB_LIMIT_LOG_ERR("req completion len(%u) is less than head size(%zu)\n",
+            q_msg->len, sizeof(urpc_req_head_t));
+        goto ERROR_EXIT;
+    }
+
+    uint32_t req_total_size = urpc_req_parse_req_total_size(req_hdr);
+    if (URPC_UNLIKELY(req_total_size > q_msg->len) ||
+        fill_sgl_length(ctx->sges, ctx->sge_num, req_total_size) < 0) {
+        queue_error_stats_record(queue, ERR_STATS_TYPE_INVALID_HEADER_LENGTH);
+        URPC_LIB_LIMIT_LOG_ERR("req total size(%u) is larger than completion len(%u)\n",
+            req_total_size, q_msg->len);
         goto ERROR_EXIT;
     }
 
@@ -1333,8 +1344,19 @@ void urpc_process_rsp_callback(req_entry_t *entry, int err_code)
 static int process_rsp_msg(struct rx_user_ctx *ctx, queue_t *queue, queue_msg_t *q_msg, urpc_poll_msg_t *msg)
 {
     urpc_rsp_head_t *rsp_hdr = (urpc_rsp_head_t *)(uintptr_t)ctx->sges[0].addr;
-    if (fill_sgl_length(ctx->sges, ctx->sge_num, urpc_rsp_parse_response_total_size(rsp_hdr)) < 0) {
+    if (URPC_UNLIKELY(q_msg->len < sizeof(urpc_rsp_head_t))) {
         queue_error_stats_record(queue, ERR_STATS_TYPE_INVALID_HEADER_LENGTH);
+        URPC_LIB_LIMIT_LOG_ERR("rsp completion len(%u) is less than head size(%zu)\n",
+            q_msg->len, sizeof(urpc_rsp_head_t));
+        goto PUT_BUF;
+    }
+
+    uint32_t rsp_total_size = urpc_rsp_parse_response_total_size(rsp_hdr);
+    if (URPC_UNLIKELY(rsp_total_size > q_msg->len) ||
+        fill_sgl_length(ctx->sges, ctx->sge_num, rsp_total_size) < 0) {
+        queue_error_stats_record(queue, ERR_STATS_TYPE_INVALID_HEADER_LENGTH);
+        URPC_LIB_LIMIT_LOG_ERR("rsp total size(%u) is larger than completion len(%u)\n",
+            rsp_total_size, q_msg->len);
         goto PUT_BUF;
     }
 
@@ -1484,8 +1506,19 @@ static uint32_t transform_rsp_status(uint8_t status)
 static int process_ack_and_rsp_msg(struct rx_user_ctx *ctx, queue_t *queue, queue_msg_t *q_msg, urpc_poll_msg_t *msg)
 {
     urpc_rsp_head_t *rsp_hdr = (urpc_rsp_head_t *)(uintptr_t)ctx->sges[0].addr;
-    if (fill_sgl_length(ctx->sges, ctx->sge_num, urpc_rsp_parse_response_total_size(rsp_hdr)) < 0) {
+    if (URPC_UNLIKELY(q_msg->len < sizeof(urpc_rsp_head_t))) {
         queue_error_stats_record(queue, ERR_STATS_TYPE_INVALID_HEADER_LENGTH);
+        URPC_LIB_LIMIT_LOG_ERR("ack rsp completion len(%u) is less than head size(%zu)\n",
+            q_msg->len, sizeof(urpc_rsp_head_t));
+        goto PUT_BUF;
+    }
+
+    uint32_t rsp_total_size = urpc_rsp_parse_response_total_size(rsp_hdr);
+    if (URPC_UNLIKELY(rsp_total_size > q_msg->len) ||
+        fill_sgl_length(ctx->sges, ctx->sge_num, rsp_total_size) < 0) {
+        queue_error_stats_record(queue, ERR_STATS_TYPE_INVALID_HEADER_LENGTH);
+        URPC_LIB_LIMIT_LOG_ERR("ack rsp total size(%u) is larger than completion len(%u)\n",
+            rsp_total_size, q_msg->len);
         goto PUT_BUF;
     }
 
@@ -1608,6 +1641,13 @@ static int process_rx_msg(queue_t *queue, queue_msg_t *q_msg, urpc_poll_msg_t *m
     struct rx_user_ctx *ctx = (struct rx_user_ctx *)q_msg->data;
     if (q_msg->status != URPC_SUCCESS) {
         return process_rx_error_msg(queue, q_msg, msg, urpc_chid);
+    }
+
+    if (URPC_UNLIKELY(q_msg->len < sizeof(urpc_rsp_head_t))) {
+        queue_error_stats_record(queue, ERR_STATS_TYPE_INVALID_HEADER_LENGTH);
+        URPC_LIB_LIMIT_LOG_ERR("rx completion len(%u) is less than min head size(%zu)\n",
+            q_msg->len, sizeof(urpc_rsp_head_t));
+        goto PROTO_ERR;
     }
 
     urpc_req_head_t *head = (urpc_req_head_t *)(uintptr_t)ctx->sges[0].addr;
