@@ -1793,6 +1793,10 @@ static int attach_server_final_step(urpc_async_task_ctx_t *task)
         }
     }
     if (ctx->cap.dp_encrypt == URPC_TRUE) {
+        if (ctx->neg_ctx.neg_msg_v1.crypto_key == NULL) {
+            URPC_LIB_LOG_ERR("crypto key is null when dp encrypt enabled\n");
+            return URPC_FAIL;
+        }
         int ret = init_cipher_for_server_node(
             ctx->client.channel, &task->endpoints.server, ctx->neg_ctx.neg_msg_v1.crypto_key);
         if (ret != URPC_SUCCESS) {

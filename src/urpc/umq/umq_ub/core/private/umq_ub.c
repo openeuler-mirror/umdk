@@ -103,6 +103,13 @@ int umq_ub_bind_info_check(ub_queue_t *queue, umq_ub_bind_info_t *info)
         return -UMQ_ERR_EINVAL;
     }
 
+    if (queue_info->rjetty_size < sizeof(urma_rjetty_t)) {
+        UMQ_VLOG_ERR(VLOG_UMQ, "UMQ(ID:%u), remote umq_id: %u, remote pid: %u, "
+            "rjetty size %u is less than %zu\n", queue->umq_id, queue_info->umq_id, dev_info->pid,
+            queue_info->rjetty_size, sizeof(urma_rjetty_t));
+        return -UMQ_ERR_EINVAL;
+    }
+
     if (queue->flow_control != NULL && info->fc_info == NULL) {
         UMQ_VLOG_ERR(VLOG_UMQ, "UMQ(ID:%u), remote umq_id: %u, remote pid: %u, "
                      "fc_info does not exist\n", queue->umq_id, queue_info->umq_id, dev_info->pid);
@@ -1133,9 +1140,11 @@ int umq_ub_bind_info_deserialize(uint8_t *bind_info_buf, uint32_t bind_info_size
                     return -UMQ_ERR_EINVAL;
                 }
                 bind_info->queue_info = (umq_ub_bind_queue_info_t *)(uintptr_t)info_tlv_head->value;
-                if (info_tlv_head->len < (sizeof(umq_ub_bind_queue_info_t) + bind_info->queue_info->rjetty_size)) {
-                    UMQ_VLOG_ERR(VLOG_UMQ, "bind queue info size insufficient, size: %u, rjetty_size: %u\n",
-                        info_tlv_head->len, bind_info->queue_info->rjetty_size);
+                if (bind_info->queue_info->rjetty_size < sizeof(urma_rjetty_t) ||
+                    info_tlv_head->len < (sizeof(umq_ub_bind_queue_info_t) + bind_info->queue_info->rjetty_size)) {
+                    UMQ_VLOG_ERR(VLOG_UMQ, "bind queue info size insufficient, tlv_len: %u, rjetty_size: %u, "
+                        "min rjetty size: %zu\n", info_tlv_head->len, bind_info->queue_info->rjetty_size,
+                        sizeof(urma_rjetty_t));
                     return -UMQ_ERR_EINVAL;
                 }
                 break;
