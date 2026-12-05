@@ -279,9 +279,6 @@ static void hc_set_local_idx_jettys_hc_valid(bondp_context_t *bdp_ctx, uint32_t 
      * pjettys are all cold/faulty still needs to be told to create one. */
     pthread_rwlock_rdlock(&bdp_ctx->vjetty_list_lock);
     UB_LIST_FOR_EACH (comp, vjetty_node, &bdp_ctx->vjetty_list) {
-        if (comp == NULL) {
-            continue;
-        }
         if (bondp_coldhot_active(comp)) {
             /* Cold/hot standby owns the pjetty lifecycle: a recovery only
              * arms a failback request for the manager thread, which promotes
@@ -321,7 +318,7 @@ static void hc_set_local_idx_jettys_hc_valid(bondp_context_t *bdp_ctx, uint32_t 
  * stays correct when one local vjetty imports several tjettys. Called under
  * ctx->mutex.
  */
-bool bondp_hc_tjettys_all_registered(struct bondp_context *bdp_ctx)
+bool bondp_hc_tjettys_all_registered(const struct bondp_context *bdp_ctx)
 {
     bondp_hc_ctx_t *hc_ctx = atomic_load(&bdp_ctx->hc_ctx);
     if (hc_ctx == NULL) {
@@ -363,8 +360,6 @@ static void hc_post_fault_local_idx(bondp_context_t *bdp_ctx, uint32_t local_idx
 
     pthread_rwlock_rdlock(&bdp_ctx->vjetty_list_lock);
     UB_LIST_FOR_EACH (comp, vjetty_node, &bdp_ctx->vjetty_list) {
-        if (comp == NULL)
-            continue;
         if (!bondp_coldhot_active(comp))
             continue;
         if (atomic_load(&comp->pjetty_state[local_idx]) != BONDP_PJETTY_HOT)
@@ -1193,7 +1188,7 @@ ERR_ROLLBACK:
     return -1;
 }
 
-static bondp_target_jetty_t *hc_find_tjetty_for_path(bondp_hc_node_t *node, uint32_t local_idx,
+static bondp_target_jetty_t *hc_find_tjetty_for_path(const bondp_hc_node_t *node, uint32_t local_idx,
                                                      uint32_t target_idx, struct ub_list *start)
 {
     struct ub_list *entry = start;

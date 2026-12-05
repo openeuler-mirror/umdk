@@ -48,6 +48,7 @@ static double gettime_get_cpu_mhz(bool cpu_freq_warn)
     int i;
     double b; /* cycles per microsecond */
     struct timespec ts1, ts2;
+    time_t elapsed_us;
     uint64_t start_cycle;
     double sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
     double tx, ty;
@@ -77,12 +78,14 @@ static double gettime_get_cpu_mhz(bool cpu_freq_warn)
                 }
                 goto free_mem;
             }
-        } while ((ts2.tv_sec - ts1.tv_sec) * CLOCK_SEC_TO_USEC +
-                     (ts2.tv_nsec - ts1.tv_nsec) / CLOCK_NSEC_TO_USEC <
-                 CLOCK_USEC_START + i * CLOCK_USEC_STEP);
+            elapsed_us = (ts2.tv_sec - ts1.tv_sec) * CLOCK_SEC_TO_USEC +
+                         (ts2.tv_nsec - ts1.tv_nsec) / CLOCK_NSEC_TO_USEC;
+            if (elapsed_us < 0) {
+                goto free_mem;
+            }
+        } while (elapsed_us < CLOCK_USEC_START + i * CLOCK_USEC_STEP);
 
-        x[i] = (ts2.tv_sec - ts1.tv_sec) * CLOCK_SEC_TO_USEC +
-               (ts2.tv_nsec - ts1.tv_nsec) / CLOCK_NSEC_TO_USEC;
+        x[i] = (uint64_t)elapsed_us;
         y_cycle[i] = get_cycles() - start_cycle;
     }
 

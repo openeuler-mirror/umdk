@@ -288,7 +288,7 @@ urma_status_t bondp_get_async_event_internal(urma_context_t *ctx, urma_async_eve
         URMA_LOG_ERR("bondp get error epoll_event=0x%x.\n", event.events);
         return URMA_FAIL;
     }
-    if (event.events & EPOLLIN) {
+    if ((event.events & EPOLLIN) != 0) {
         urma_context_t *p_contex = (urma_context_t *)event.data.ptr;
         p_event = calloc(1, sizeof(urma_async_event_t));
         if (p_event == NULL) {
@@ -333,9 +333,9 @@ urma_status_t bondp_get_async_event(urma_context_t *ctx, urma_async_event_t *eve
     return bondp_get_async_event_internal(ctx, event, port_id);
 }
 
-urma_status_t bondp_get_async_event_sched(urma_context_t *ctx, urma_async_event_t *v_event)
+urma_status_t bondp_get_async_event_sched(urma_context_t *ctx, urma_async_event_t *event)
 {
-    return bondp_get_async_event_internal(ctx, v_event, NULL);
+    return bondp_get_async_event_internal(ctx, event, NULL);
 }
 
 void bondp_ack_async_event(urma_async_event_t *event)

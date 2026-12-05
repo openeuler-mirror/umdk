@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <unistd.h>
 
+#include "ub_util.h"
+
 #include "admin_file_ops.h"
 #include "admin_netlink.h"
 
@@ -127,9 +129,8 @@ static int cmd_dev_set(admin_config_t *cfg)
         {NULL, cmd_dev_usage},
         {"ns", cmd_dev_set_ns},
         {"sl", cmd_dev_set_sl},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }
 
 static int cmd_dev_expose(admin_config_t *cfg)
@@ -192,9 +193,8 @@ int admin_cmd_dev(admin_config_t *cfg)
         {"set", cmd_dev_set},
         {"expose", cmd_dev_expose},
         {"unexpose", cmd_dev_unexpose},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }
 
 // Legacy cmd

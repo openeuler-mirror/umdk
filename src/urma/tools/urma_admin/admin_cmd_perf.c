@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ub_util.h"
 #include "urma_cmd.h"
 #include "urma_private.h"
 #include "urma_types.h"
@@ -345,7 +346,6 @@ int admin_cmd_perf(admin_config_t *cfg)
         {"start", cmd_perf_start},
         {"stop", cmd_perf_stop},
         {"show", cmd_perf_show},
-        {0},
     };
-    return exec_cmd(cfg, perf_cmds);
+    return exec_cmd(cfg, perf_cmds, ARRAY_SIZE(perf_cmds));
 }

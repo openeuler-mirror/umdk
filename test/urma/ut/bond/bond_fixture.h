@@ -837,7 +837,7 @@ inline urma_token_id_t *MockAllocPhysicalTokenId(urma_context_t *ctx)
         return nullptr;
     }
 
-    auto *tokenId = static_cast<urma_token_id_t *>(std::calloc(1, sizeof(*tokenId)));
+    auto *tokenId = static_cast<urma_token_id_t *>(std::calloc(1, sizeof(urma_token_id_t)));
     if (tokenId == nullptr) {
         return nullptr;
     }

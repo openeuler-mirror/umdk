@@ -229,20 +229,21 @@ static inline void decode_imm_data(uint64_t imm_data, uint32_t *cr_opcode, uint3
     }
 }
 
-static inline urma_target_jetty_t *get_p_tjetty(urma_target_jetty_t *tjetty, int send_idx, int target_idx)
+static inline urma_target_jetty_t *get_p_tjetty(urma_target_jetty_t *tjetty,
+                                              uint32_t send_idx, uint32_t target_idx)
 {
-    if (tjetty == NULL) {
+    if (tjetty == NULL || send_idx >= URMA_UBAGG_DEV_MAX_NUM || target_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         return NULL;
     }
     bondp_target_jetty_t *bdp_tjetty = CONTAINER_OF_FIELD(tjetty, bondp_target_jetty_t, v_tjetty);
     const bondp_p_target_jetty_t *p_tjetty =
-        bondp_find_p_tjetty_const(bdp_tjetty, (uint32_t)send_idx, (uint32_t)target_idx);
+        bondp_find_p_tjetty_const(bdp_tjetty, send_idx, target_idx);
     return p_tjetty != NULL ? p_tjetty->p_tjetty : NULL;
 }
 
-static inline urma_target_seg_t *get_p_tseg(urma_target_seg_t *tseg, int local_idx, int remote_idx)
+static inline urma_target_seg_t *get_p_tseg(urma_target_seg_t *tseg, uint32_t local_idx, uint32_t remote_idx)
 {
-    if (tseg == NULL) {
+    if (tseg == NULL || local_idx >= URMA_UBAGG_DEV_MAX_NUM || remote_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         return NULL;
     }
     /* Use token_id to distinguish local register seg and imported seg
@@ -316,10 +317,10 @@ const urma_bond_user_tseg_ext_v0_t *bondp_user_tseg_get_ext(const urma_user_tseg
     return ext;
 }
 
-int bondp_user_tseg_lookup_token(const urma_bond_user_tseg_ext_v0_t *ext, int target_idx,
+int bondp_user_tseg_lookup_token(const urma_bond_user_tseg_ext_v0_t *ext, uint32_t target_idx,
                                  uint32_t *token_id)
 {
-    if (ext == NULL || token_id == NULL || target_idx < 0 || target_idx >= URMA_UBAGG_DEV_MAX_NUM) {
+    if (ext == NULL || token_id == NULL || target_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         return -1;
     }
 
@@ -478,14 +479,14 @@ urma_status_t bondp_clone_wr_user_tseg(urma_jfs_wr_t *wr, uint8_t *ut_ext_slots,
     return URMA_SUCCESS;
 }
 
-static int check_local_sge(const urma_sge_t *sge, int send_idx, int target_idx)
+static int check_local_sge(const urma_sge_t *sge, uint32_t send_idx, uint32_t target_idx)
 {
     /* Case 1: no tseg at all - the caller put nothing (or a user_tseg) on a
      * local SGE. Local memory must be described by a registered tseg. */
     if (sge == NULL || sge->tseg == NULL) {
         URMA_LOG_ERR_RL("Local sge has no tseg (sge=%p, tseg=%p, user_tseg=%p): local SGEs "
                         "must use a registered tseg, user_tseg is not allowed. "
-                        "send_idx=%d, target_idx=%d.\n",
+                        "send_idx=%u, target_idx=%u.\n",
                         (const void *)sge, sge != NULL ? (void *)sge->tseg : NULL,
                         sge != NULL ? (void *)sge->user_tseg : NULL, send_idx, target_idx);
         return -1;
@@ -509,17 +510,17 @@ static int check_local_sge(const urma_sge_t *sge, int send_idx, int target_idx)
         } else {
             (void)snprintf(covered, sizeof(covered), "<imported seg>");
         }
-        URMA_LOG_ERR_RL("Local seg not registered on slave %d (covered slaves: [%s]): "
+        URMA_LOG_ERR_RL("Local seg not registered on slave %u (covered slaves: [%s]): "
                         "the seg was registered before the bonding mode/level was applied "
                         "on this context, or belongs to another context. "
-                        "send_idx=%d, target_idx=%d.\n",
+                        "send_idx=%u, target_idx=%u.\n",
                         send_idx, covered, send_idx, target_idx);
         return -1;
     }
     return 0;
 }
 
-static int check_remote_sge(const urma_sge_t *sge, int send_idx, int target_idx)
+static int check_remote_sge(const urma_sge_t *sge, uint32_t send_idx, uint32_t target_idx)
 {
     if (sge == NULL) {
         return -1;
@@ -527,7 +528,7 @@ static int check_remote_sge(const urma_sge_t *sge, int send_idx, int target_idx)
     if (sge->tseg != NULL) {
         /* Import path: user_tseg is ignored when both are set (API contract). */
         if (get_p_tseg(sge->tseg, send_idx, target_idx) == NULL) {
-            URMA_LOG_ERR_RL("Failed to bind remote seg to path, send_idx=%d, target_idx=%d.\n",
+            URMA_LOG_ERR_RL("Failed to bind remote seg to path, send_idx=%u, target_idx=%u.\n",
                             send_idx, target_idx);
             return -1;
         }
@@ -552,19 +553,19 @@ static int check_remote_sge(const urma_sge_t *sge, int send_idx, int target_idx)
             (const bondp_user_tseg_peer_ctx_t *)((uintptr_t)ext + sizeof(*ext));
         for (uint32_t i = 0; i < ext->peer_cnt && i < URMA_UBAGG_DEV_MAX_NUM; ++i) {
             URMA_LOG_ERR_RL("Import-free ext peer[%u]: peer_idx=%u, token_id=%u "
-                            "(need target_idx=%d).\n",
+                            "(need target_idx=%u).\n",
                             i, peer_ctx[i].peer_idx,
                             peer_ctx[i].token_id, target_idx);
         }
-        URMA_LOG_ERR_RL("Failed to bind import-free seg to path, no peer for target_idx=%d, "
-                        "send_idx=%d, peer_cnt=%u.\n",
+        URMA_LOG_ERR_RL("Failed to bind import-free seg to path, no peer for target_idx=%u, "
+                        "send_idx=%u, peer_cnt=%u.\n",
                         target_idx, send_idx, ext->peer_cnt);
         return -1;
     }
     return 0;
 }
 
-static int check_sg_path(const urma_sg_t *sg, bool remote, int send_idx, int target_idx)
+static int check_sg_path(const urma_sg_t *sg, bool remote, uint32_t send_idx, uint32_t target_idx)
 {
     for (uint32_t i = 0; i < sg->num_sge; ++i) {
         int ret = remote ? check_remote_sge(&sg->sge[i], send_idx, target_idx)
@@ -576,7 +577,7 @@ static int check_sg_path(const urma_sg_t *sg, bool remote, int send_idx, int tar
     return 0;
 }
 
-static int check_send_wr_path(urma_jfs_wr_t *send_wr, int send_idx, int target_idx)
+static int check_send_wr_path(urma_jfs_wr_t *send_wr, uint32_t send_idx, uint32_t target_idx)
 {
     /* SEND variants only have local src SGEs. */
     if (send_wr->send.src.num_sge > 0 && send_wr->send.src.sge != NULL &&
@@ -586,7 +587,7 @@ static int check_send_wr_path(urma_jfs_wr_t *send_wr, int send_idx, int target_i
     return 0;
 }
 
-static int check_write_wr_path(urma_jfs_wr_t *send_wr, int send_idx, int target_idx)
+static int check_write_wr_path(urma_jfs_wr_t *send_wr, uint32_t send_idx, uint32_t target_idx)
 {
     /* READ: src is remote, dst is local; WRITE variants: the other way round. */
     bool src_remote = jfs_wr_sge_is_remote(send_wr, true);
@@ -597,7 +598,8 @@ static int check_write_wr_path(urma_jfs_wr_t *send_wr, int send_idx, int target_
     return 0;
 }
 
-static int check_atomic_wr_path(const urma_sge_t *src, const urma_sge_t *dst, int send_idx, int target_idx)
+static int check_atomic_wr_path(const urma_sge_t *src, const urma_sge_t *dst,
+                                uint32_t send_idx, uint32_t target_idx)
 {
     /* Atomic src is local, dst is remote (possibly import-free). */
     if (src == NULL || dst == NULL ||
@@ -650,10 +652,10 @@ static int check_user_tseg_opcode(urma_jfs_wr_t *wr)
     return 0;
 }
 
-urma_status_t check_jfs_wr_path(urma_jfs_wr_t *wr, int send_idx, int target_idx)
+urma_status_t check_jfs_wr_path(urma_jfs_wr_t *wr, uint32_t send_idx, uint32_t target_idx)
 {
     if (get_p_tjetty(wr->tjetty, send_idx, target_idx) == NULL) {
-        URMA_LOG_ERR_RL("Failed to bind WR to path, pjetty is NULL, send_idx=%d, target_idx=%d.\n",
+        URMA_LOG_ERR_RL("Failed to bind WR to path, pjetty is NULL, send_idx=%u, target_idx=%u.\n",
                         send_idx, target_idx);
         return URMA_EINVAL;
     }
@@ -693,7 +695,7 @@ urma_status_t check_jfs_wr_path(urma_jfs_wr_t *wr, int send_idx, int target_idx)
  * in sync even when the mapping fails (check_jfs_wr_path should have caught
  * such WRs earlier).
  */
-static void map_user_tseg_sge_to_path(urma_sge_t *sge, int target_idx,
+static void map_user_tseg_sge_to_path(urma_sge_t *sge, uint32_t target_idx,
                                       urma_user_tseg_t *bare_ut_scratch,
                                       urma_user_tseg_t **ut_ext_ptr_save, uint32_t *slot_idx)
 {
@@ -713,7 +715,7 @@ static void map_user_tseg_sge_to_path(urma_sge_t *sge, int target_idx,
     if (ext == NULL || bondp_user_tseg_lookup_token(ext, target_idx, &peer_token_id) != 0) {
         /* Unreachable after check_jfs_wr_path; keep the virtual-form copy so
          * the provider fails the WR instead of crashing on a NULL deref. */
-        URMA_LOG_ERR_RL("No peer token for target_idx=%d on import-free seg "
+        URMA_LOG_ERR_RL("No peer token for target_idx=%u on import-free seg "
                         "(ext=%p, outer token_id=%u, has_user_info=%u).\n",
                         target_idx, ext, copied->token_id, copied->attr.bs.has_user_info);
         (*slot_idx)++;
@@ -744,7 +746,7 @@ static void restore_user_tseg_sge(urma_sge_t *sge, urma_user_tseg_t **ut_ext_ptr
     (*slot_idx)++;
 }
 
-static void map_send_vwr_to_path(urma_jfs_wr_t *send_wr, int send_idx, int target_idx)
+static void map_send_vwr_to_path(urma_jfs_wr_t *send_wr, uint32_t send_idx, uint32_t target_idx)
 {
     /* SEND variants only have local src SGEs. */
     if (send_wr->send.src.num_sge > 0 && send_wr->send.src.sge != NULL) {
@@ -767,7 +769,7 @@ static void restore_send_pwr_to_vwr(urma_jfs_wr_t *send_wr, urma_target_jetty_t 
     send_wr->tjetty = vtjetty;
 }
 
-static void map_write_vwr_to_path(urma_jfs_wr_t *send_wr, int send_idx, int target_idx,
+static void map_write_vwr_to_path(urma_jfs_wr_t *send_wr, uint32_t send_idx, uint32_t target_idx,
                                   urma_user_tseg_t *bare_ut_scratch, urma_user_tseg_t **ut_ext_ptr_save,
                                   uint32_t *slot_idx)
 {
@@ -842,7 +844,7 @@ static void restore_faa_pwr_to_vwr(urma_jfs_wr_t *send_wr, urma_target_jetty_t *
     send_wr->tjetty = vtjetty;
 }
 
-static void map_cas_vwr_to_path(urma_jfs_wr_t *send_wr, int send_idx, int target_idx,
+static void map_cas_vwr_to_path(urma_jfs_wr_t *send_wr, uint32_t send_idx, uint32_t target_idx,
                                 urma_user_tseg_t *bare_ut_scratch, urma_user_tseg_t **ut_ext_ptr_save,
                                 uint32_t *slot_idx)
 {
@@ -854,7 +856,7 @@ static void map_cas_vwr_to_path(urma_jfs_wr_t *send_wr, int send_idx, int target
     send_wr->tjetty = get_p_tjetty(send_wr->tjetty, send_idx, target_idx);
 }
 
-static void map_fadd_vwr_to_path(urma_jfs_wr_t *send_wr, int send_idx, int target_idx,
+static void map_fadd_vwr_to_path(urma_jfs_wr_t *send_wr, uint32_t send_idx, uint32_t target_idx,
                                  urma_user_tseg_t *bare_ut_scratch, urma_user_tseg_t **ut_ext_ptr_save,
                                  uint32_t *slot_idx)
 {
@@ -910,7 +912,7 @@ void encode_jfs_wr_msn(urma_jfs_wr_t *wr, bondp_comp_t *bdp_comp, uint32_t msn, 
     }
 }
 
-void convert_jfs_vwr_to_pwr(urma_jfs_wr_t *wr, int send_idx, int target_idx,
+void convert_jfs_vwr_to_pwr(urma_jfs_wr_t *wr, uint32_t send_idx, uint32_t target_idx,
                             urma_user_tseg_t *bare_ut_scratch, urma_user_tseg_t **ut_ext_ptr_save)
 {
     uint32_t slot_idx = 0;
@@ -967,7 +969,7 @@ void convert_jfs_pwr_to_vwr(urma_jfs_wr_t *wr, urma_target_jetty_t *vtjetty,
     }
 }
 
-void convert_jfr_vwr_to_pwr(urma_jfr_wr_t *wr, int recv_idx)
+void convert_jfr_vwr_to_pwr(urma_jfr_wr_t *wr, uint32_t recv_idx)
 {
     for (int i = 0; i < wr->src.num_sge; ++i) {
         wr->src.sge[i].tseg = get_p_tseg(wr->src.sge[i].tseg, recv_idx, 0);

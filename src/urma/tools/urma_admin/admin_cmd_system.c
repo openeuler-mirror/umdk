@@ -17,6 +17,8 @@
 #include <netlink/socket.h>
 #include <stdio.h>
 
+#include "ub_util.h"
+
 #include "admin_netlink.h"
 
 #include "admin_cmd.h"
@@ -286,9 +288,8 @@ static int cmd_system_set(admin_config_t *cfg)
         {NULL, cmd_system_usage},
         {"dev_sharing", cmd_system_set_dev_sharing},
         {"eid_sharing", cmd_system_set_eid_sharing},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }
 
 int admin_cmd_system(admin_config_t *cfg)
@@ -300,7 +301,6 @@ int admin_cmd_system(admin_config_t *cfg)
         {NULL, cmd_system_usage},
         {"show", cmd_system_show},
         {"set", cmd_system_set},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }

@@ -1963,9 +1963,8 @@ static int cmd_show_dev(admin_config_t *cfg)
         {"seg", admin_cmd_show_dev_seg},
         {"tp", cmd_show_dev_tp},
         {"tpreuse", cmd_show_dev_tpreuse},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }
 
 int admin_cmd_show(admin_config_t *cfg)
@@ -1977,7 +1976,6 @@ int admin_cmd_show(admin_config_t *cfg)
         {NULL, cmd_show_default},  //
         {"dev", cmd_show_dev},     //
         {"topo", cmd_show_topo},   //
-        {0},                       //
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }

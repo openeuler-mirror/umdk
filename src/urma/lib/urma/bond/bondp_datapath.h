@@ -22,7 +22,7 @@ struct bondp_comp;
 struct jfs_wr_entry;
 
 int bondp_resend_jfs_wr(struct bondp_comp *bdp_comp, struct jfs_wr_entry *wr_entry,
-                        int send_idx, int target_idx);
+                        uint32_t send_idx, uint32_t target_idx);
 
 /* Replay WRs parked on the cold_pending queue after a COLD pjetty has been
  * promoted to HOT. Takes send_lock internally; caller must not hold it. */

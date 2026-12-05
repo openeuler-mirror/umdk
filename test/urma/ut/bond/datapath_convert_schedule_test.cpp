@@ -254,9 +254,9 @@ TEST(UrmaBondTest, DatapathEncodeBindAndUnbindWorkRequests)
 TEST(UrmaBondTest, DatapathScheduleCoversModesAndErrors)
 {
     BondPathFixture fixture;
-    int sendIdx = -1;
-    int targetIdx = -1;
-    int recvIdx = -1;
+    uint32_t sendIdx = BONDP_INVALID_IDX;
+    uint32_t targetIdx = BONDP_INVALID_IDX;
+    uint32_t recvIdx = BONDP_INVALID_IDX;
     bondp_chip_id_info_t chipInfo = { BONDP_CHIP_ID_MIN, BONDP_CHIP_ID_MIN };
 
     fixture.comp.v_jetty.remote_jetty = &fixture.target.v_tjetty;
@@ -293,8 +293,8 @@ TEST(UrmaBondTest, DatapathScheduleCoversAffinityAndBatchReceiveBoundaries)
 {
     BondPathFixture fixture;
     bondp_comp_t sharedJfr = {};
-    int sendIdx = -1;
-    int targetIdx = -1;
+    uint32_t sendIdx = BONDP_INVALID_IDX;
+    uint32_t targetIdx = BONDP_INVALID_IDX;
     uint32_t recvCnt[URMA_UBAGG_DEV_MAX_NUM] = {};
     bondp_chip_id_info_t chipInfo = { BONDP_CHIP_ID_MIN, BONDP_CHIP_ID_MIN };
 
@@ -312,6 +312,14 @@ TEST(UrmaBondTest, DatapathScheduleCoversAffinityAndBatchReceiveBoundaries)
     EXPECT_EQ(0, schedule_send(&fixture.target.v_tjetty, &fixture.comp, &sendIdx, &targetIdx, nullptr));
 
     fixture.comp.comp_type = BONDP_COMP_JETTY;
+    /* v_jfs/v_jfr/v_jetty share one union: the writes above clobbered the
+     * virtual jetty view, so re-establish the fields this test relies on. */
+    fixture.comp.v_jetty.jetty_cfg.flag.bs.share_jfr = URMA_SHARE_JFR;
+    fixture.comp.v_jetty.jetty_cfg.jfs_cfg.trans_mode = URMA_TM_RC;
+    /* sendIdx/targetIdx are reused across the calls above; reset them so this
+     * call is not treated as a retry of a previous (non-zero) path. */
+    sendIdx = BONDP_INVALID_IDX;
+    targetIdx = BONDP_INVALID_IDX;
     fixture.ctx.bonding_level = BONDP_BONDING_LEVEL_PORT;
     EXPECT_EQ(URMA_FAIL, schedule_send(&fixture.target.v_tjetty, &fixture.comp, &sendIdx, &targetIdx, &chipInfo));
 
@@ -335,7 +343,7 @@ TEST(UrmaBondTest, DatapathScheduleCoversAffinityAndBatchReceiveBoundaries)
 TEST(UrmaBondTest, DatapathScheduleSendFixedPinsAndValidatesTargetPort)
 {
     BondPathFixture fixture;
-    int sendIdx = -1;
+    uint32_t sendIdx = BONDP_INVALID_IDX;
 
     /* Fixture topology: local 0 -> target 0, local 1 -> target 1. */
     EXPECT_EQ(0, schedule_send_fixed(&fixture.target.v_tjetty, &fixture.comp, 0, &sendIdx));
@@ -345,6 +353,10 @@ TEST(UrmaBondTest, DatapathScheduleSendFixedPinsAndValidatesTargetPort)
 
     /* No imported path names this target port: it is not part of the connection at all. */
     EXPECT_EQ(URMA_EINVAL, schedule_send_fixed(&fixture.target.v_tjetty, &fixture.comp, 2, &sendIdx));
+    EXPECT_EQ(URMA_EINVAL, schedule_send_fixed(&fixture.target.v_tjetty, &fixture.comp,
+                                            URMA_UBAGG_DEV_MAX_NUM, &sendIdx));
+    EXPECT_EQ(URMA_EINVAL, schedule_send_fixed(&fixture.target.v_tjetty, &fixture.comp,
+                                            BONDP_INVALID_IDX, &sendIdx));
 
     /* An invalid local port cannot serve as the egress even if the path exists. */
     fixture.comp.valid[1] = false;
