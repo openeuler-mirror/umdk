@@ -309,7 +309,6 @@ int admin_cmd_npu(admin_config_t *cfg)
         {NULL, cmd_npu_usage},
         {"show", cmd_npu_show},
         {"set", cmd_npu_set},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }

@@ -623,8 +623,7 @@ static int admin_h2d_query_res_list_cb(struct nl_msg *msg, void *arg)
         cb_arg->header_printed = true;
     }
 
-    nla_for_each_attr(nla, attr_ptr, len, rem)
-    {
+    for (nla = attr_ptr, rem = len; nla_ok(nla, rem) != 0; nla = nla_next(nla, &rem)) {
         int attr = nla_type(nla);
 
         switch (cb_arg->type) {

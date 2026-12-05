@@ -128,7 +128,7 @@ static bondp_comp_t *get_recv_count_comp(bondp_comp_t *recv_comp)
     return recv_comp;
 }
 
-static urma_status_t comp_post_send(bondp_comp_t *comp, int send_idx, int target_idx,
+static urma_status_t comp_post_send(bondp_comp_t *comp, uint32_t send_idx, uint32_t target_idx,
                                     urma_jfs_wr_t *send_wr, urma_jfs_wr_t **bad_wr, int wr_count)
 {
     urma_status_t ret;
@@ -148,7 +148,7 @@ static urma_status_t comp_post_send(bondp_comp_t *comp, int send_idx, int target
     return ret;
 }
 
-static urma_status_t comp_post_recv(bondp_comp_t *comp, int recv_idx, urma_jfr_wr_t *recv_wr, urma_jfr_wr_t **bad_wr,
+static urma_status_t comp_post_recv(bondp_comp_t *comp, uint32_t recv_idx, urma_jfr_wr_t *recv_wr, urma_jfr_wr_t **bad_wr,
                                     int wr_count)
 {
     if (bad_wr != NULL) {
@@ -378,7 +378,7 @@ static urma_status_t post_send_check_wr_list_valid(bondp_comp_t *bdp_send_comp, 
 }
 
 static urma_status_t schedule_send_wr(const urma_jfs_wr_t *wr, bondp_comp_t *bdp_comp,
-                                      int *send_idx, int *target_idx, const bondp_wr_hint_t *hint)
+                                      uint32_t *send_idx, uint32_t *target_idx, const bondp_wr_hint_t *hint)
 {
     /* A hint with a full dst triple pins the remote port; only the local egress
      * is scheduled. Resolve the remote id by pure coordinate math: the local end
@@ -392,8 +392,8 @@ static urma_status_t schedule_send_wr(const urma_jfs_wr_t *wr, bondp_comp_t *bdp
             /* Static coordinate error: retrying cannot help. */
             return URMA_EINVAL;
         }
-        *target_idx = (int)fixed_target_idx;
-        return schedule_send_fixed(wr->tjetty, bdp_comp, (int)fixed_target_idx, send_idx);
+        *target_idx = fixed_target_idx;
+        return schedule_send_fixed(wr->tjetty, bdp_comp, fixed_target_idx, send_idx);
     }
     if (!wr->flag.bs.has_drv_ext) {
         return schedule_send(wr->tjetty, bdp_comp, send_idx, target_idx, NULL);
@@ -423,8 +423,8 @@ static void failback_resend_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *resend_wr
     uint32_t old_send_idx = resend_wr_entry->send_idx;
     uint32_t old_target_idx = resend_wr_entry->target_idx;
     uint32_t target_vjetty_id = resend_wr_entry->target_vjetty->v_tjetty.id.id;
-    int new_send_idx = -1;
-    int new_target_idx = -1;
+    uint32_t new_send_idx = BONDP_INVALID_IDX;
+    uint32_t new_target_idx = BONDP_INVALID_IDX;
 
     if (schedule_send(&resend_wr_entry->target_vjetty->v_tjetty, bdp_comp,
                       &new_send_idx, &new_target_idx, NULL) != 0) {
@@ -435,15 +435,14 @@ static void failback_resend_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *resend_wr
         return;
     }
 
-    if (old_send_idx == (uint32_t)new_send_idx &&
-        old_target_idx == (uint32_t)new_target_idx) {
+    if (old_send_idx == new_send_idx && old_target_idx == new_target_idx) {
         return;
     }
 
     atomic_fetch_sub(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
     if (bondp_resend_jfs_wr(bdp_comp, resend_wr_entry, new_send_idx, new_target_idx) != 0) {
         URMA_LOG_ERR_RL("Failed failback resend on post, wr_id=%lu, vjetty_id=%u, tjetty_id=%u, "
-                        "from=[%u, %u], to=[%d, %d]\n",
+                        "from=[%u, %u], to=[%u, %u]\n",
                         resend_wr_id, bdp_comp->v_jetty.jetty_id.id,
                         target_vjetty_id, old_send_idx, old_target_idx, new_send_idx, new_target_idx);
         return;
@@ -455,7 +454,7 @@ static void failback_resend_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *resend_wr
 
 /* release_on_error == false: see bondp_resend_jfs_wr_impl. */
 static int bondp_resend_jfs_wr_impl(bondp_comp_t *bdp_comp, jfs_wr_entry_t *wr_entry,
-                                    int send_idx, int target_idx, bool release_on_error);
+                                    uint32_t send_idx, uint32_t target_idx, bool release_on_error);
 
 /*
  * A pinned WR is exempt from the failback resend and may still be in flight
@@ -485,10 +484,10 @@ static void failback_move_pinned_wrs(bondp_comp_t *bdp_comp, uint32_t moved_mask
         const uint32_t old_send_idx = wr_entry->send_idx;
         const uint32_t old_target_idx = wr_entry->target_idx;
         const uint32_t target_vjetty_id = wr_entry->target_vjetty->v_tjetty.id.id;
-        int new_send_idx = -1;
+        uint32_t new_send_idx = BONDP_INVALID_IDX;
         /* The vacated egress is invalid already, so a hit is another exit. */
         if (schedule_send_fixed(&wr_entry->target_vjetty->v_tjetty, bdp_comp,
-                                (int)old_target_idx, &new_send_idx) != 0) {
+                                old_target_idx, &new_send_idx) != 0) {
             URMA_LOG_DEBUG("No exit reaches the pinned target before vacated pjetty rebuild, "
                            "wr_id=%lu, vjetty_id=%u, tjetty_id=%u, path=[%u, %u]\n",
                            wr_id, bdp_comp->v_jetty.jetty_id.id, target_vjetty_id,
@@ -497,19 +496,19 @@ static void failback_move_pinned_wrs(bondp_comp_t *bdp_comp, uint32_t moved_mask
         }
         atomic_fetch_sub(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
         if (bondp_resend_jfs_wr_impl(bdp_comp, wr_entry, new_send_idx,
-                                     (int)old_target_idx, false) != 0) {
+                                     old_target_idx, false) != 0) {
             /* Keep the entry (and its old path accounting) so the copy still
              * in flight on the vacated pjetty reports its completion or the
              * rebuild flush through the normal completion handling. */
             atomic_fetch_add(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
             URMA_LOG_ERR("Failed to move pinned wr off vacated pjetty, wr_id=%lu, "
-                         "vjetty_id=%u, tjetty_id=%u, from=[%u, %u], to=[%d, %u]\n",
+                         "vjetty_id=%u, tjetty_id=%u, from=[%u, %u], to=[%u, %u]\n",
                          wr_id, bdp_comp->v_jetty.jetty_id.id, target_vjetty_id,
                          old_send_idx, old_target_idx, new_send_idx, old_target_idx);
             continue;
         }
         URMA_LOG_WARN("Moved pinned wr off vacated pjetty before rebuild, wr_id=%lu, "
-                      "vjetty_id=%u, tjetty_id=%u, from=[%u, %u], to=[%d, %u]\n",
+                      "vjetty_id=%u, tjetty_id=%u, from=[%u, %u], to=[%u, %u]\n",
                       wr_id, bdp_comp->v_jetty.jetty_id.id, target_vjetty_id,
                       old_send_idx, old_target_idx, new_send_idx, old_target_idx);
     }
@@ -692,8 +691,8 @@ static urma_status_t bondp_post_send_wr_no_store(bondp_comp_t *bdp_comp,
 
     urma_status_t ret = URMA_FAIL;
     for (int retry = 0; retry < BONDP_POST_SEND_MAX_RETRY; retry++) {
-        int send_idx = -1;
-        int target_idx = -1;
+        uint32_t send_idx = BONDP_INVALID_IDX;
+        uint32_t target_idx = BONDP_INVALID_IDX;
         ret = schedule_send_wr(wr, bdp_comp, &send_idx, &target_idx, hint);
         if (ret != 0) {
             if (hint != NULL && bad_wr != NULL) {
@@ -767,7 +766,8 @@ static urma_status_t bondp_post_send_wr_no_store(bondp_comp_t *bdp_comp,
                               (base_msn + (uint32_t)msn_idx) % BONDP_MAX_BITMAP_SIZE, msn_enable);
         }
         urma_jfs_wr_t *bad_pwr = NULL;
-        ret = comp_post_send(bdp_comp, send_idx, target_idx, prealloc_wr_list, &bad_pwr, wr_total);
+        ret = comp_post_send(bdp_comp, send_idx, target_idx,
+                             prealloc_wr_list, &bad_pwr, wr_total);
         if (ret != URMA_SUCCESS) {
             int posted_node = translate_send_bad_wr(prealloc_wr_list, wr, bad_pwr, bad_wr);
             atomic_fetch_add(&bdp_comp->sqe_cnt[send_idx][target_idx], posted_node);
@@ -791,10 +791,17 @@ static urma_status_t bondp_post_send_wr_pending(bondp_comp_t *bdp_comp, urma_jfs
                                                 urma_jfs_wr_t **bad_wr, int wr_total,
                                                 bondp_target_jetty_t *bdp_tjetty)
 {
+    if (wr_total <= 0 || wr_total > BONDP_BATCH_POST_MAX_NUM) {
+        if (bad_wr != NULL) {
+            *bad_wr = wr;
+        }
+        return URMA_EINVAL;
+    }
+    const uint32_t wr_num = (uint32_t)wr_total;
     jfs_wr_entry_t *wr_entries[BONDP_BATCH_POST_MAX_NUM];
 
-    uint32_t allocated = jfs_wr_buf_alloc_batch(&bdp_comp->send_wr_buf, wr_entries, wr_total);
-    if (allocated != (uint32_t)wr_total) {
+    uint32_t allocated = jfs_wr_buf_alloc_batch(&bdp_comp->send_wr_buf, wr_entries, wr_num);
+    if (allocated != wr_num) {
         jfs_wr_buf_release_batch(&bdp_comp->send_wr_buf, wr_entries, allocated);
         if (bad_wr != NULL) {
             *bad_wr = wr;
@@ -806,13 +813,13 @@ static urma_status_t bondp_post_send_wr_pending(bondp_comp_t *bdp_comp, urma_jfs
     bool msn_enable = (bdp_tjetty->mask & BONDP_TJETTY_FLAG_MSN_ENABLED) != 0;
     uint32_t base_msn = 0;
     if (msn_enable) {
-        base_msn = atomic_fetch_add(&bdp_comp->msn, (uint32_t)wr_total) % BONDP_MAX_BITMAP_SIZE;
+        base_msn = atomic_fetch_add(&bdp_comp->msn, wr_num) % BONDP_MAX_BITMAP_SIZE;
     }
 
     urma_jfs_wr_t *cur = wr;
-    int wr_count = 0;
+    uint32_t wr_count = 0;
     urma_status_t ret = URMA_SUCCESS;
-    for (int i = 0; i < wr_total; i++) {
+    for (uint32_t i = 0; i < wr_num; i++) {
         jfs_wr_entry_t *wr_entry = wr_entries[i];
         wr_entry->user_ctx = cur->user_ctx;
         wr_entry->target_vjetty = bdp_tjetty;
@@ -823,7 +830,7 @@ static urma_status_t bondp_post_send_wr_pending(bondp_comp_t *bdp_comp, urma_jfs
         wr_entry->fixed_port = false;
         wr_entry->send_idx = UINT32_MAX;
         wr_entry->target_idx = 0;
-        if (cur->flag.bs.has_drv_ext) {
+        if (cur->flag.bs.has_drv_ext != 0) {
             bondp_jfs_wr_t *bwr = CONTAINER_OF_FIELD(cur, bondp_jfs_wr_t, base);
             wr_entry->info.src_chip_id = bwr->src_chip_id;
             wr_entry->info.dst_chip_id = bwr->dst_chip_id;
@@ -850,7 +857,7 @@ static urma_status_t bondp_post_send_wr_pending(bondp_comp_t *bdp_comp, urma_jfs
             }
             goto CLEANUP;
         }
-        encode_jfs_wr_msn(pwr, bdp_comp, (base_msn + (uint32_t)i) % BONDP_MAX_BITMAP_SIZE, msn_enable);
+        encode_jfs_wr_msn(pwr, bdp_comp, (base_msn + i) % BONDP_MAX_BITMAP_SIZE, msn_enable);
         jfs_wr_get_refs(pwr);
         ret = check_wr_tseg_not_deleting(pwr);
         if (ret != URMA_SUCCESS) {
@@ -870,7 +877,7 @@ static urma_status_t bondp_post_send_wr_pending(bondp_comp_t *bdp_comp, urma_jfs
     }
 
     pthread_spin_lock(&bdp_comp->send_lock);
-    for (int i = 0; i < wr_total; i++) {
+    for (uint32_t i = 0; i < wr_num; i++) {
         wr_buf_entry_hdr_t *hdr = (wr_buf_entry_hdr_t *)wr_entries[i];
         hdr->entry_type = WR_BUF_ENTRY_JFS;
     }
@@ -880,7 +887,7 @@ static urma_status_t bondp_post_send_wr_pending(bondp_comp_t *bdp_comp, urma_jfs
     return URMA_SUCCESS;
 
 CLEANUP:
-    for (int j = 0; j < wr_count; j++) {
+    for (uint32_t j = 0; j < wr_count; j++) {
         jfs_wr_put_refs(&wr_entries[j]->wr);
     }
     jfs_wr_buf_release_batch(&bdp_comp->send_wr_buf, wr_entries, allocated);
@@ -923,8 +930,8 @@ static urma_status_t bondp_post_send_wr_list_and_store(bondp_comp_t *bdp_comp,
     for (int retry = 0; retry < BONDP_POST_SEND_MAX_RETRY; retry++) {
         urma_status_t ret = URMA_SUCCESS;
         int wr_count = 0;
-        int send_idx = -1;
-        int target_idx = -1;
+        uint32_t send_idx = BONDP_INVALID_IDX;
+        uint32_t target_idx = BONDP_INVALID_IDX;
         jfs_wr_entry_t *wr_entries[BONDP_BATCH_POST_MAX_NUM];
         ret = schedule_send_wr(wr, bdp_comp, &send_idx, &target_idx, hint);
         if (ret != 0) {
@@ -1040,7 +1047,7 @@ static urma_status_t bondp_post_send_wr_list_and_store(bondp_comp_t *bdp_comp,
         for (int i = 0; i < wr_total; i++) {
             ret = check_jfs_wr_path(&wr_entries[i]->wr, send_idx, target_idx);
             if (ret != URMA_SUCCESS) {
-                URMA_LOG_ERR_RL("Failed to bind WR to path, send_idx=%d, target_idx=%d.\n",
+                URMA_LOG_ERR_RL("Failed to bind WR to path, send_idx=%u, target_idx=%u.\n",
                                 send_idx, target_idx);
                 if (bad_wr != NULL) {
                     *bad_wr = user_wr;
@@ -1078,7 +1085,7 @@ static urma_status_t bondp_post_send_wr_list_and_store(bondp_comp_t *bdp_comp,
         }
         /* A hint-pinned WR ignores AUTO_SKIP BAD marks: the user explicitly
          * chose the remote port and takes the egress risk. */
-        if (!bondp_jetty_port_usable(bdp_comp, (uint32_t)send_idx,
+        if (!bondp_jetty_port_usable(bdp_comp, send_idx,
                                       auto_skip_active && hint == NULL)) {
             for (int i = 0; i < wr_total; i++) {
                 wr_buf_entry_hdr_t *hdr = (wr_buf_entry_hdr_t *)wr_entries[i];
@@ -1359,14 +1366,14 @@ urma_status_t urma_write_affinity(urma_jfs_t *jfs, urma_target_jetty_t *target_j
 
 static urma_status_t bondp_post_recv_wr_no_store(bondp_comp_t *bdp_comp,
                                                  urma_jfr_wr_t *wr, urma_jfr_wr_t **bad_wr,
-                                                 int fixed_recv_idx)
+                                                 uint32_t fixed_recv_idx)
 {
     urma_jfr_wr_t prealloc_wr_list[BONDP_MAX_WR_LIST_NUM];
     urma_sge_t prealloc_src_sge[BONDP_MAX_WR_LIST_NUM][BONDP_MAX_SGE_NUM + 1];
 
     urma_status_t ret = 0;
-    int recv_idx = fixed_recv_idx;
-    if (recv_idx < 0) {
+    uint32_t recv_idx = fixed_recv_idx;
+    if (recv_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         ret = schedule_recv(bdp_comp, &recv_idx);
         if (ret != 0) {
             return URMA_FAIL;
@@ -1409,7 +1416,7 @@ static urma_status_t bondp_post_recv_wr_no_store(bondp_comp_t *bdp_comp,
 }
 
 static urma_status_t bondp_post_recv_wr_list_without_backup(bondp_comp_t *bdp_comp, urma_jfr_wr_t *wr,
-                                                            urma_jfr_wr_t **bad_wr, int fixed_recv_idx)
+                                                            urma_jfr_wr_t **bad_wr, uint32_t fixed_recv_idx)
 {
     urma_jfr_wr_t prealloc_wr_list[BONDP_MAX_WR_LIST_NUM];
     urma_sge_t prealloc_src_sge[BONDP_MAX_WR_LIST_NUM][BONDP_MAX_SGE_NUM + 1];
@@ -1421,7 +1428,7 @@ static urma_status_t bondp_post_recv_wr_list_without_backup(bondp_comp_t *bdp_co
     urma_jfr_wr_t *cur = wr;
     urma_status_t ret = URMA_SUCCESS;
     uint32_t recv_wr_cnt[URMA_UBAGG_DEV_MAX_NUM] = {0};
-    uint32_t fixed_indices[1] = {(uint32_t)fixed_recv_idx};
+    uint32_t fixed_indices[1] = {fixed_recv_idx};
     const uint32_t *post_indices = bdp_comp->active_indices;
     uint32_t post_index_count = bdp_comp->active_count;
     int wr_count = 0;
@@ -1438,7 +1445,7 @@ static urma_status_t bondp_post_recv_wr_list_without_backup(bondp_comp_t *bdp_co
         return URMA_EINVAL;
     }
 
-    if (fixed_recv_idx >= 0) {
+    if (fixed_recv_idx < URMA_UBAGG_DEV_MAX_NUM) {
         recv_wr_cnt[fixed_recv_idx] = (uint32_t)wr_count;
         post_indices = fixed_indices;
         post_index_count = 1;
@@ -1452,16 +1459,15 @@ static urma_status_t bondp_post_recv_wr_list_without_backup(bondp_comp_t *bdp_co
     int index = 0;
     cur = wr;
     for (uint32_t i = 0; i < post_index_count; i++) {
-        uint32_t recv_idx_u = post_indices[i];
-        if (recv_idx_u >= URMA_UBAGG_DEV_MAX_NUM) {
-            URMA_LOG_ERR_RL("Invalid recv_idx=%u when post recv wr.\n", recv_idx_u);
+        uint32_t recv_idx = post_indices[i];
+        if (recv_idx >= URMA_UBAGG_DEV_MAX_NUM) {
+            URMA_LOG_ERR_RL("Invalid recv_idx=%u when post recv wr.\n", recv_idx);
             if (bad_wr != NULL) {
                 *bad_wr = cur;
             }
             return URMA_EINVAL;
         }
-        int recv_idx = (int)recv_idx_u;
-        uint32_t recv_cnt = recv_wr_cnt[recv_idx_u];
+        uint32_t recv_cnt = recv_wr_cnt[recv_idx];
 
         if (recv_cnt == 0) {
             continue;
@@ -1472,7 +1478,7 @@ static urma_status_t bondp_post_recv_wr_list_without_backup(bondp_comp_t *bdp_co
         urma_jfr_wr_t *post_wr_tail = NULL;
         for (uint32_t j = 0; j < recv_cnt; j++) {
             if (cur == NULL) {
-                URMA_LOG_ERR_RL("Unexpected WR list end, recv_idx=%d, recv_cnt=%u, cur_j=%u\n",
+                URMA_LOG_ERR_RL("Unexpected WR list end, recv_idx=%u, recv_cnt=%u, cur_j=%u\n",
                                 recv_idx, recv_cnt, j);
                 return URMA_EINVAL;
             }
@@ -1494,17 +1500,17 @@ static urma_status_t bondp_post_recv_wr_list_without_backup(bondp_comp_t *bdp_co
         }
 
         if (post_wr_tail == NULL) {
-            URMA_LOG_ERR_RL("Invalid empty recv wr segment, recv_idx=%d, recv_cnt=%u\n", recv_idx, recv_cnt);
+            URMA_LOG_ERR_RL("Invalid empty recv wr segment, recv_idx=%u, recv_cnt=%u\n", recv_idx, recv_cnt);
             return URMA_EINVAL;
         }
         post_wr_tail->next = NULL;
         urma_jfr_wr_t *bad_pwr = NULL;
         ret = comp_post_recv(bdp_comp, recv_idx, post_wr_head, &bad_pwr, (int)recv_cnt);
         if (ret != URMA_SUCCESS) {
-            URMA_LOG_ERR_RL("Failed to post recv wr without backup, recv_idx=%d, recv_cnt=%u, ret:%d\n",
+            URMA_LOG_ERR_RL("Failed to post recv wr without backup, recv_idx=%u, recv_cnt=%u, ret:%d\n",
                             recv_idx, recv_cnt, ret);
             int posted_node = translate_recv_bad_wr(post_wr_head, post_vwr_head, bad_pwr, bad_wr);
-            bdp_comp->rqe_cnt[recv_idx_u] += (uint32_t)posted_node;
+            bdp_comp->rqe_cnt[recv_idx] += (uint32_t)posted_node;
             return ret;
         }
     }
@@ -1516,13 +1522,13 @@ static urma_status_t bondp_post_recv_wr_list_without_backup(bondp_comp_t *bdp_co
  * link into a single WR chain, then submit with one comp_post_recv.
  */
 static urma_status_t bondp_post_recv_wr_list_and_store(bondp_comp_t *bdp_comp, urma_jfr_wr_t *wr,
-                                                       urma_jfr_wr_t **bad_wr, int fixed_recv_idx)
+                                                       urma_jfr_wr_t **bad_wr, uint32_t fixed_recv_idx)
 {
     urma_jfr_wr_t *cur = wr;
     urma_status_t ret = URMA_SUCCESS;
     jfr_wr_entry_t *wr_entries[BONDP_BATCH_POST_MAX_NUM];
     uint32_t recv_wr_cnt[URMA_UBAGG_DEV_MAX_NUM] = {0};
-    uint32_t fixed_indices[1] = {(uint32_t)fixed_recv_idx};
+    uint32_t fixed_indices[1] = {fixed_recv_idx};
     const uint32_t *post_indices = bdp_comp->active_indices;
     uint32_t post_index_count = bdp_comp->active_count;
     int wr_count = 0;
@@ -1558,7 +1564,7 @@ static urma_status_t bondp_post_recv_wr_list_and_store(bondp_comp_t *bdp_comp, u
         }
         return URMA_ENOMEM;
     }
-    if (fixed_recv_idx >= 0) {
+    if (fixed_recv_idx < URMA_UBAGG_DEV_MAX_NUM) {
         recv_wr_cnt[fixed_recv_idx] = (uint32_t)wr_count;
         post_indices = fixed_indices;
         post_index_count = 1;
@@ -1572,12 +1578,12 @@ static urma_status_t bondp_post_recv_wr_list_and_store(bondp_comp_t *bdp_comp, u
     }
     cur = wr;
     for (uint32_t i = 0; i < post_index_count; i++) {
-        int recv_idx = (int)post_indices[i];
+        uint32_t recv_idx = post_indices[i];
         uint32_t recv_cnt = recv_wr_cnt[recv_idx];
         for (uint32_t j = 0; j < recv_cnt; j++, cur = cur->next) {
             jfr_wr_entry_t *wr_entry = wr_entries[process_node];
             urma_jfr_wr_t *pwr = &wr_entry->wr;
-            wr_entry->recv_idx = (uint32_t)recv_idx;
+            wr_entry->recv_idx = recv_idx;
             wr_entry->user_ctx = cur->user_ctx;
             wr_entry->bdp_comp = bdp_comp;
             ret = copy_jfr_wr(cur, pwr, jfr_wr_entry_src_sge(wr_entry),
@@ -1599,7 +1605,7 @@ static urma_status_t bondp_post_recv_wr_list_and_store(bondp_comp_t *bdp_comp, u
         }
     }
     for (uint32_t i = 0; i < post_index_count; i++) {
-        int recv_idx = (int)post_indices[i];
+        uint32_t recv_idx = post_indices[i];
         uint32_t recv_cnt = recv_wr_cnt[recv_idx];
         if (recv_cnt == 0) {
             continue;
@@ -1685,17 +1691,24 @@ static urma_status_t post_recv_check_wr_list_valid(bondp_comp_t *bdp_recv_comp, 
     return URMA_SUCCESS;
 }
 
-/* fixed_recv_idx < 0: post WRs following the bond scheduler;
- * fixed_recv_idx >= 0: post all WRs to the given bond member only. */
+/* BONDP_INVALID_IDX follows the bond scheduler; a valid fixed_recv_idx posts
+ * all WRs to the given bond member only. */
 static urma_status_t bondp_post_recv_wr(bondp_comp_t *bdp_comp, urma_jfr_wr_t *wr,
-                                        urma_jfr_wr_t **bad_wr, int fixed_recv_idx)
+                                        urma_jfr_wr_t **bad_wr, uint32_t fixed_recv_idx)
 {
     urma_status_t ret;
+
+    if (fixed_recv_idx != BONDP_INVALID_IDX && fixed_recv_idx >= URMA_UBAGG_DEV_MAX_NUM) {
+        if (bad_wr != NULL) {
+            *bad_wr = wr;
+        }
+        return URMA_EINVAL;
+    }
 
     atomic_fetch_add(&bdp_comp->use_cnt.atomic_cnt, 1);
     if (atomic_load(&bdp_comp->deleting)) {
         atomic_fetch_sub(&bdp_comp->use_cnt.atomic_cnt, 1);
-        if (fixed_recv_idx >= 0 && bad_wr != NULL) {
+        if (fixed_recv_idx < URMA_UBAGG_DEV_MAX_NUM && bad_wr != NULL) {
             *bad_wr = wr;
         }
         return URMA_EAGAIN;
@@ -1722,7 +1735,7 @@ urma_status_t bondp_post_jetty_recv_wr_sched(urma_jetty_t *jetty, urma_jfr_wr_t 
     bondp_comp_t *bdp_jetty = CONTAINER_OF_FIELD(jetty, bondp_comp_t, v_jetty);
 
     PERF_PROFILING_START(BOND_JETTY_POST_RECV);
-    urma_status_t ret = bondp_post_recv_wr(bdp_jetty, wr, bad_wr, -1);
+    urma_status_t ret = bondp_post_recv_wr(bdp_jetty, wr, bad_wr, BONDP_INVALID_IDX);
     PERF_PROFILING_END(BOND_JETTY_POST_RECV);
     return ret;
 }
@@ -1732,7 +1745,7 @@ urma_status_t bondp_post_jfr_wr_sched(urma_jfr_t *jfr, urma_jfr_wr_t *wr, urma_j
     bondp_comp_t *bdp_jfr = CONTAINER_OF_FIELD(jfr, bondp_comp_t, v_jfr);
 
     PERF_PROFILING_START(BOND_POST_JFR_RECV);
-    urma_status_t ret = bondp_post_recv_wr(bdp_jfr, wr, bad_wr, -1);
+    urma_status_t ret = bondp_post_recv_wr(bdp_jfr, wr, bad_wr, BONDP_INVALID_IDX);
     PERF_PROFILING_END(BOND_POST_JFR_RECV);
     return ret;
 }
@@ -1742,7 +1755,7 @@ static urma_status_t bondp_post_recv_wr_by_port(bondp_comp_t *bdp_comp, urma_jfr
                                                 const bondp_wr_hint_t *hint, urma_jfr_wr_t **bad_wr)
 {
     if (hint->mask == 0) {
-        return bondp_post_recv_wr(bdp_comp, wr, bad_wr, -1);
+        return bondp_post_recv_wr(bdp_comp, wr, bad_wr, BONDP_INVALID_IDX);
     }
     bondp_port_id_t port_id = hint->local_id;
     uint32_t recv_idx = 0;
@@ -1773,7 +1786,7 @@ static urma_status_t bondp_post_recv_wr_by_port(bondp_comp_t *bdp_comp, urma_jfr
         }
         return URMA_EAGAIN;
     }
-    return bondp_post_recv_wr(bdp_comp, wr, bad_wr, (int)recv_idx);
+    return bondp_post_recv_wr(bdp_comp, wr, bad_wr, recv_idx);
 }
 
 urma_status_t bondp_post_jfr_wr(urma_jfr_t *jfr, bondp_wr_hint_t *hint,
@@ -1854,15 +1867,19 @@ typedef enum cr_convert_ret {
  * resend fails: the old copy may still be in flight on the old egress and its
  * completion (or the pjetty rebuild flush) must still match this entry. */
 static int bondp_resend_jfs_wr_impl(bondp_comp_t *bdp_comp, jfs_wr_entry_t *wr_entry,
-                                    int send_idx, int target_idx, bool release_on_error)
+                                    uint32_t send_idx, uint32_t target_idx, bool release_on_error)
 {
     int ret;
     uint32_t old_send_idx = wr_entry->send_idx;
     uint32_t old_target_idx = wr_entry->target_idx;
-
-    wr_entry->send_idx = (uint32_t)send_idx;
-    wr_entry->target_idx = (uint32_t)target_idx;
     urma_jfs_wr_t *wr = &wr_entry->wr;
+
+    if (send_idx >= URMA_UBAGG_DEV_MAX_NUM || target_idx >= URMA_UBAGG_DEV_MAX_NUM) {
+        ret = URMA_EINVAL;
+        goto release_wr_entry;
+    }
+    wr_entry->send_idx = send_idx;
+    wr_entry->target_idx = target_idx;
     urma_target_jetty_t *vtjetty = &wr_entry->target_vjetty->v_tjetty;
 
     ret = check_jfs_wr_path(wr, send_idx, target_idx);
@@ -1902,14 +1919,15 @@ release_wr_entry:
     return ret;
 }
 
-int bondp_resend_jfs_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *wr_entry, int send_idx, int target_idx)
+int bondp_resend_jfs_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *wr_entry,
+                        uint32_t send_idx, uint32_t target_idx)
 {
     return bondp_resend_jfs_wr_impl(bdp_comp, wr_entry, send_idx, target_idx, true);
 }
 
 static void resend_matched_jfs_wrs(bondp_comp_t *bdp_comp, uint64_t base_wr_id,
                                    uint32_t old_send_idx, uint32_t old_target_idx,
-                                   int new_send_idx, int new_target_idx, const char *reason)
+                                   uint32_t new_send_idx, uint32_t new_target_idx, const char *reason)
 {
     /*
      * Scan rotationally starting from the failover-triggering WR's slot: the CQE
@@ -1930,21 +1948,22 @@ static void resend_matched_jfs_wrs(bondp_comp_t *bdp_comp, uint64_t base_wr_id,
         }
 
         const uint64_t resend_wr_id = resend_wr_entry->wr_id;
-        int resend_send_idx = new_send_idx;
-        int resend_target_idx = new_target_idx;
+        uint32_t resend_send_idx = new_send_idx;
+        uint32_t resend_target_idx = new_target_idx;
         if (resend_wr_entry->fixed_port) {
             /* A pinned WR keeps its fixed target port and only switches the
              * local exit. The old egress is already invalid at this point, so
              * a miss here means no exit reaches the pinned target; the WR
              * stays put and its own CQE reports the error to the caller. */
-            resend_target_idx = (int)old_target_idx;
+            resend_target_idx = old_target_idx;
             if (schedule_send_fixed(&resend_wr_entry->target_vjetty->v_tjetty, bdp_comp,
                                     resend_target_idx, &resend_send_idx) != 0) {
                 continue;
             }
         }
         atomic_fetch_sub(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
-        if (bondp_resend_jfs_wr(bdp_comp, resend_wr_entry, resend_send_idx, resend_target_idx) != 0) {
+        if (bondp_resend_jfs_wr(bdp_comp, resend_wr_entry,
+                               resend_send_idx, resend_target_idx) != 0) {
             URMA_LOG_ERR_RL("Failed to resend %s jfs wr, wr_id=%lu\n", reason, resend_wr_id);
         }
     }
@@ -1974,7 +1993,7 @@ static void bondp_coldhot_pending_matched(bondp_comp_t *bdp_comp, uint64_t trig_
         }
         wr_entry->cold_pending = true;
         wr_entry->rnr_retry_pending = false;
-        wr_entry->send_idx = UINT32_MAX;
+        wr_entry->send_idx = BONDP_INVALID_IDX;
     }
 }
 
@@ -1996,11 +2015,11 @@ void bondp_coldhot_pending_idx(bondp_comp_t *bdp_comp, uint32_t send_idx)
             continue;
         }
         if (!wr_entry->rnr_retry_pending) {
-            atomic_fetch_sub(&bdp_comp->sqe_cnt[(int)send_idx][wr_entry->target_idx], 1);
+            atomic_fetch_sub(&bdp_comp->sqe_cnt[send_idx][wr_entry->target_idx], 1);
         }
         wr_entry->cold_pending = true;
         wr_entry->rnr_retry_pending = false;
-        wr_entry->send_idx = UINT32_MAX;
+        wr_entry->send_idx = BONDP_INVALID_IDX;
     }
     pthread_spin_unlock(&bdp_comp->send_lock);
 }
@@ -2019,23 +2038,24 @@ void bondp_coldhot_replay_pending(bondp_comp_t *bdp_comp)
             !wr_entry->cold_pending) {
             continue;
         }
-        int new_send_idx = -1;
-        int new_target_idx = -1;
+        uint32_t new_send_idx = BONDP_INVALID_IDX;
+        uint32_t new_target_idx = BONDP_INVALID_IDX;
         int schedule_ret;
         if (wr_entry->fixed_port) {
-            new_target_idx = (int)wr_entry->target_idx;
+            new_target_idx = wr_entry->target_idx;
             schedule_ret = schedule_send_fixed(&wr_entry->target_vjetty->v_tjetty, bdp_comp,
                                                new_target_idx, &new_send_idx);
         } else {
             schedule_ret = schedule_send(&wr_entry->target_vjetty->v_tjetty, bdp_comp,
                                          &new_send_idx, &new_target_idx,
-                                         wr_entry->wr.flag.bs.has_drv_ext ? &wr_entry->info : NULL);
+                                         wr_entry->wr.flag.bs.has_drv_ext != 0 ? &wr_entry->info : NULL);
         }
         if (schedule_ret != 0) {
             continue;
         }
         wr_entry->cold_pending = false;
-        if (bondp_resend_jfs_wr_impl(bdp_comp, wr_entry, new_send_idx, new_target_idx, false) != 0) {
+        if (bondp_resend_jfs_wr_impl(bdp_comp, wr_entry,
+                                    new_send_idx, new_target_idx, false) != 0) {
             wr_entry->cold_pending = true;
         }
     }
@@ -2301,7 +2321,9 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
     uint32_t send_idx = wr_entry->send_idx;
     uint32_t target_idx = wr_entry->target_idx;
 
-    if (idx != send_idx) {
+    /* Validate stored indices before array access and conversion to scheduler ints. */
+    if (idx < 0 || (uint32_t)idx != send_idx ||
+        send_idx >= URMA_UBAGG_DEV_MAX_NUM || target_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         put_comp(bdp_comp);
         return CONVERT_SKIP;
     }
@@ -2377,8 +2399,8 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
         (void)pthread_spin_lock(&bdp_comp->send_lock);
         atomic_store(&bdp_comp->valid[send_idx], false);
         if (cr->status == URMA_CR_LOC_ACCESS_ERR &&
-            send_idx >= 0 && (uint32_t)send_idx < URMA_UBAGG_DEV_MAX_NUM) {
-            bondp_set_port_status_bad(bdp_comp->bondp_ctx, (uint32_t)send_idx);
+            send_idx < URMA_UBAGG_DEV_MAX_NUM) {
+            bondp_set_port_status_bad(bdp_comp->bondp_ctx, send_idx);
         }
         bondp_target_jetty_t *bdp_tjetty = wr_entry->target_vjetty;
         bondp_hc_tjetty_sync_valid(bdp_tjetty);
@@ -2388,15 +2410,15 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
         }
 
         if (bondp_coldhot_active(bdp_comp)) {
-            uint32_t old_send_idx = (uint32_t)send_idx;
-            uint32_t old_target_idx = (uint32_t)target_idx;
+            uint32_t old_send_idx = send_idx;
+            uint32_t old_target_idx = target_idx;
             if (bondp_coldhot_has_cold(bdp_comp)) {
                 /* Park the triggering WR and every other in-flight WR of this
                  * path on the deferred queue; a COLD pjetty will be promoted
                  * and the queue replayed by the manager thread. */
                 atomic_fetch_sub(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
                 wr_entry->cold_pending = true;
-                wr_entry->send_idx = UINT32_MAX;
+                wr_entry->send_idx = BONDP_INVALID_IDX;
                 bondp_coldhot_pending_matched(bdp_comp, wr_id, old_send_idx, old_target_idx);
                 (void)pthread_spin_unlock(&bdp_comp->send_lock);
                 (void)bondp_coldhot_post_fault(bdp_comp->bondp_ctx, bdp_comp->v_jetty.jetty_id.id, old_send_idx);
@@ -2455,8 +2477,8 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
          * local exit can reach the target, the error CQE is returned to the user. */
         bool fixed_port = wr_entry->fixed_port;
         /* choose the failover route(0 or 1) through send_idx and target_idx */
-        int new_send_idx = send_idx;
-        int new_target_idx = target_idx;
+        uint32_t new_send_idx = send_idx;
+        uint32_t new_target_idx = target_idx;
         int schedule_ret;
         if (fixed_port) {
             schedule_ret = schedule_send_fixed(&wr_entry->target_vjetty->v_tjetty, bdp_comp,
@@ -2464,7 +2486,7 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
         } else {
             schedule_ret = schedule_send(&wr_entry->target_vjetty->v_tjetty, bdp_comp,
                                          &new_send_idx, &new_target_idx,
-                                         wr_entry->wr.flag.bs.has_drv_ext ? &wr_entry->info : NULL);
+                                         wr_entry->wr.flag.bs.has_drv_ext != 0 ? &wr_entry->info : NULL);
         }
         if (schedule_ret != 0) {
             /*
@@ -2485,7 +2507,7 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
 
         URMA_LOG_WARN("Path switched, resend=yes, wr_id=%lu, "
                       "vjetty_id=%u, vtjetty_id=%u, "
-                      "from=[%u, %u], to=[%d, %d], cr_status=%d, fixed_port=%d, "
+                      "from=[%u, %u], to=[%u, %u], cr_status=%d, fixed_port=%d, "
                       "local_eid=" EID_FMT ", remote_eid=" EID_FMT "\n",
                       wr_id, bdp_comp->v_jetty.jetty_id.id, wr_entry->target_vjetty->v_tjetty.id.id,
                       send_idx, target_idx, new_send_idx, new_target_idx, cr->status, fixed_port,
