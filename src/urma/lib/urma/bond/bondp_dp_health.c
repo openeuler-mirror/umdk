@@ -32,7 +32,7 @@
 #define HC_PATH_INIT_CAP         (8)
 /* Dump the status of all CRs received in a probe round every N rounds. If the
  * trigger round polls no CR, the print defers to the next round that does. */
-#define HC_STATUS_PRINT_INTERVAL (200)
+#define HC_STATUS_PRINT_INTERVAL (2000)
 /* ummu_grant requires page-aligned VA and a length multiple of the page size.
  * The probe payload is only HC_PROBE_BUF_LEN bytes, but the registered segment
  * must cover a full page; the data path keeps its 1-byte sge length. */
@@ -435,7 +435,7 @@ static void hc_print_cr_status(bondp_hc_ctx_t *hc_ctx, int local_idx, const urma
     uint32_t target_idx;
 
     hc_decode_user_ctx(cr->user_ctx, &node_idx, &target_idx);
-    URMA_LOG_INFO_RL("Health probe cr status: round=%u, node_idx=%u, path=[%u, %u], cr_status=%d.\n",
+    URMA_LOG_DEBUG_RL("Health probe cr status: round=%u, node_idx=%u, path=[%u, %u], cr_status=%d.\n",
                      hc_ctx->probe_round, node_idx, (uint32_t)local_idx, target_idx,
                      (int)cr->status);
     /* Clear only after a print, so a CR-less trigger round does not consume it. */
