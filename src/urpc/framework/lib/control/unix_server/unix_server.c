@@ -380,8 +380,18 @@ int unix_server_init(const char *unix_domain_file_path)
     }
 
     if (bind(g_urpc_unix_server.fd, (struct sockaddr *)&g_urpc_unix_server.addr, sizeof(struct sockaddr_un)) < 0) {
-        URPC_LIB_LOG_ERR("bind unix domain socket failed, %s\n", strerror(errno));
-        goto CLOSE_FD;
+        /* The bind path is namespaced by our own pid. A stale residual socket or a placeholder
+         * file of any type (skipped by unix_server_socket_file_clean) blocks bind, remove it
+         * and retry once. */
+        if (errno != EADDRINUSE ||
+            unlink(g_urpc_unix_server.addr.sun_path) != 0 ||
+            bind(g_urpc_unix_server.fd, (struct sockaddr *)&g_urpc_unix_server.addr,
+                sizeof(struct sockaddr_un)) < 0) {
+            URPC_LIB_LOG_ERR("bind unix domain socket failed, %s\n", strerror(errno));
+            goto CLOSE_FD;
+        }
+        URPC_LIB_LOG_WARN("bind %s failed with EADDRINUSE, removed stale file and retried\n",
+            g_urpc_unix_server.addr.sun_path);
     }
 
     if (listen(g_urpc_unix_server.fd, 1) < 0) {

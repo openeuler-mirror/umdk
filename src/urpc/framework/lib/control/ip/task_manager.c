@@ -463,8 +463,15 @@ static void task_manager_timeout_check(void *args)
         if (cur->workflow_type == WORKFLOW_TYPE_RELEASE_RESOURCE) {
             task_engine_task_process(false, NULL, NULL, cur);
         } else if (cur->workflow_type == WORKFLOW_TYPE_CONNECT_TIMER) {
+            urpc_server_accept_entry_t *entry = (urpc_server_accept_entry_t *)cur->transport_handle;
+            if (entry != NULL) {
+                // break the cross reference before freeing cur, preventing double destroy in shutdown
+                entry->connect_timer = NULL;
+            }
             transport_connect_timer_destroy(cur);
-            transport_acception_shutdown((urpc_server_accept_entry_t *)cur->transport_handle, true, false);
+            if (entry != NULL) {
+                transport_acception_shutdown(entry, true, false);
+            }
         } else {
             cur->result = URPC_ERR_TIMEOUT;
             if (task_can_stop_immediately(cur)) {
