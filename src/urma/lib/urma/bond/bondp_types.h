@@ -185,8 +185,10 @@ typedef struct bondp_context {
     pthread_rwlock_t vjetty_list_lock;
 #ifndef __cplusplus
     atomic_bool coldhot_canceling;
+    atomic_bool coldhot_enable;
 #else
     std::atomic_bool coldhot_canceling;
+    std::atomic_bool coldhot_enable;
 #endif
 } bondp_context_t;
 
@@ -460,14 +462,16 @@ static inline uint32_t bondp_coldhot_effective_cnt(const bondp_comp_t *bdp_comp)
     return cnt;
 }
 
-/* Cold/hot standby is only meaningful for an active_backup bonding Jetty whose
- * configured HOT count leaves at least one COLD pjetty. */
+/* Cold/hot standby is only active for an active_backup bonding Jetty on a
+ * context where the feature was enabled through user_ctl and the per-jetty HOT
+ * count leaves at least one COLD pjetty. */
 static inline bool bondp_coldhot_active(const bondp_comp_t *bdp_comp)
 {
     uint32_t cnt = atomic_load(&bdp_comp->hot_pjetty_cnt);
     return bdp_comp->comp_type == BONDP_COMP_JETTY &&
            bdp_comp->bondp_ctx != NULL &&
            bdp_comp->bondp_ctx->bonding_mode == BONDP_BONDING_MODE_ACTIVE_BACKUP &&
+           atomic_load(&bdp_comp->bondp_ctx->coldhot_enable) &&
            cnt != 0 && cnt < bdp_comp->enabled_count;
 }
 
