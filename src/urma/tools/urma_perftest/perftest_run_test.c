@@ -73,25 +73,47 @@ static const bi_exchange_info_t g_bi_exchange_info[] = {
 
 void catch_alarm(int sig)
 {
-    switch (g_duration_ctx->state) {
+    run_test_ctx_t *duration_ctx = g_duration_ctx;
+
+    if (duration_ctx == NULL) {
+        return;
+    }
+
+    switch (duration_ctx->state) {
         case WARMUP_STATE:
-            g_duration_ctx->state = START_STATE;
-            g_duration_ctx->tposted[0] = get_cycles();
-            (void)alarm(g_duration_ctx->duration / PERFTEST_DEF_TEST_TIME);
+            duration_ctx->state = START_STATE;
+            duration_ctx->tposted[0] = get_cycles();
+            (void)alarm(duration_ctx->duration / PERFTEST_DEF_TEST_TIME);
             break;
         case START_STATE:
-            g_duration_ctx->state = STOP_STATE;
-            g_duration_ctx->tcompleted[0] = get_cycles();
-            (void)alarm(g_duration_ctx->duration / PERFTEST_DEF_WARMUP_TIME);
+            duration_ctx->state = STOP_STATE;
+            duration_ctx->tcompleted[0] = get_cycles();
+            (void)alarm(duration_ctx->duration / PERFTEST_DEF_WARMUP_TIME);
             break;
         case STOP_STATE:
-            g_duration_ctx->state = END_STATE;
+            duration_ctx->state = END_STATE;
             break;
         case END_STATE:
             break;
         default:
             break;
     }
+}
+
+/* Stop the duration timer before run_ctx is freed. A pending SIGALRM must not
+ * reach catch_alarm() after tposted/tcompleted are released.
+ */
+void stop_duration_timer(void)
+{
+    sigset_t set;
+    sigset_t old_set;
+
+    sigemptyset(&set);
+    sigaddset(&set, SIGALRM);
+    (void)sigprocmask(SIG_BLOCK, &set, &old_set);
+    (void)alarm(0);
+    g_duration_ctx = NULL;
+    (void)sigprocmask(SIG_SETMASK, &old_set, NULL);
 }
 
 static void print_bw_header(const perftest_config_t *cfg)
