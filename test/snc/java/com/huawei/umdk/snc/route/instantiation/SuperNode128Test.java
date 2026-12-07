@@ -50,12 +50,12 @@ public class SuperNode128Test {
 
     @BeforeEach
     public void init() {
-        SncService.registerLogCallback(((level, msg) -> {
+        sncService = new SncService();
+        SNCConfig sncConfig = new SNCConfig();
+        sncConfig.setLogCallback(((level, msg) -> {
             System.out.printf("[%s] %s\n", level.getValue(), msg);
         }));
-
-        sncService = new SncService();
-        sncService.init(new SNCConfig());
+        sncService.init(sncConfig);
 
         topologyMap.putAll(TestUtils.parseTopoTemplate());
 
