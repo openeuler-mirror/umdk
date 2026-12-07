@@ -29,7 +29,7 @@ void bondp_ack_async_event(urma_async_event_t *event);
 
 /* be used by bondp_get_async_event */
 urma_status_t bondp_get_async_event_internal(urma_context_t *ctx, urma_async_event_t *v_event,
-    bondp_port_id_t *port_id);
+                                             bondp_port_id_t *port_id);
 #ifdef __cplusplus
 }
 #endif

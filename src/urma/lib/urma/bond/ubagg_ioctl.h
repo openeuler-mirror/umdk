@@ -14,10 +14,10 @@
 #include <stdint.h>
 
 #include "bondp_topo_info.h"
-#include "urma_ubagg.h"
 #include "urma_types.h"
+#include "urma_ubagg.h"
 
-#define UBAGG_MAX_DEV_NAME_LEN    (64)
+#define UBAGG_MAX_DEV_NAME_LEN (64)
 
 struct ubagg_set_topo_info {
     struct {
@@ -28,23 +28,23 @@ struct ubagg_set_topo_info {
 
 typedef enum ubagg_userctl_opcode {
     GET_SLAVE_DEVICE = 1,
-    GET_TOPO_INFO    = 2,
-    GET_RJETTY       = 9,
-    GET_SEG_CTX      = 10,
-    FAILBACK_START   = 11,
-    FAILBACK_RESULT  = 12,
+    GET_TOPO_INFO = 2,
+    GET_RJETTY = 9,
+    GET_SEG_CTX = 10,
+    FAILBACK_START = 11,
+    FAILBACK_RESULT = 12,
 } ubagg_userctl_opcode_t;
 
 typedef struct bondp_physical_device {
-	char dev_name[UBAGG_MAX_DEV_NAME_LEN];
-	uint32_t chip_id;
-	uint32_t primary_eid_idx;
-	uint32_t port_eid_idx[PORT_NUM];
+    char dev_name[UBAGG_MAX_DEV_NAME_LEN];
+    uint32_t chip_id;
+    uint32_t primary_eid_idx;
+    uint32_t port_eid_idx[PORT_NUM];
 } bondp_physical_device_t;
 
 typedef struct bondp_userctl_physical_device_out {
-	int physical_dev_num;
-	bondp_physical_device_t physical_devs[IODIE_NUM];
+    int physical_dev_num;
+    bondp_physical_device_t physical_devs[IODIE_NUM];
 } bondp_userctl_physical_device_out_t;
 
 struct ubagg_topo_info_out {

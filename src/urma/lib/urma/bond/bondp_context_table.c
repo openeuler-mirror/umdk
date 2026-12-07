@@ -7,11 +7,13 @@
  * Note:
  * History: 2025-03-11   Create File
  */
+
 #include "ub_hash.h"
 #include "urma_log.h"
 #include "urma_ubagg.h"
-#include "bondp_types.h"
+
 #include "bondp_context_table.h"
+#include "bondp_types.h"
 
 /* == bdp_p_vjetty_id_table == */
 
@@ -22,7 +24,7 @@ static bool bdp_p_vjetty_id_comp(struct ub_hmap_node *node, void *key)
     bdp_p_vjetty_id_t *item = CONTAINER_OF_FIELD(node, bdp_p_vjetty_id_t, hmap_node);
     bdp_p_vjetty_id_key_t *key_item = key;
     return memcmp(&item->key.pjetty_id, &key_item->pjetty_id, sizeof(urma_jetty_id_t)) == 0 &&
-        item->key.type == key_item->type;
+           item->key.type == key_item->type;
 }
 
 static void bdp_p_vjetty_id_free(struct ub_hmap_node *node)
@@ -49,13 +51,13 @@ int bdp_p_vjetty_id_table_destroy(bondp_hash_table_t *tbl)
 }
 
 int bdp_p_vjetty_id_table_add_without_lock(bondp_hash_table_t *tbl, urma_jetty_id_t pjetty_id, bdp_p_vjetty_type_t type,
-    uint32_t vjetty_id, bondp_comp_t *comp)
+                                           uint32_t vjetty_id, bondp_comp_t *comp)
 {
     bdp_p_vjetty_id_t *tmp = NULL;
     hmap_node_t *node = NULL;
     bdp_p_vjetty_id_key_t key = {
         .pjetty_id = pjetty_id,
-        .type = type
+        .type = type,
     };
     if (comp == NULL) {
         return BONDP_HASH_MAP_INVALID_PARAM_ERROR;
@@ -81,7 +83,7 @@ int bdp_p_vjetty_id_table_del_without_lock(bondp_hash_table_t *tbl, urma_jetty_i
     hmap_node_t *node = NULL;
     bdp_p_vjetty_id_key_t key = {
         .pjetty_id = pjetty_id,
-        .type = type
+        .type = type,
     };
     uint32_t hash = bdp_p_vjetty_id_hash(&key);
 
@@ -95,12 +97,12 @@ int bdp_p_vjetty_id_table_del_without_lock(bondp_hash_table_t *tbl, urma_jetty_i
 }
 
 struct bondp_comp *bdp_p_vjetty_id_table_lookup_comp_without_lock(bondp_hash_table_t *tbl,
-    urma_jetty_id_t pjetty_id, bdp_p_vjetty_type_t type)
+                                                                  urma_jetty_id_t pjetty_id, bdp_p_vjetty_type_t type)
 {
     hmap_node_t *node = NULL;
     bdp_p_vjetty_id_key_t key = {
         .pjetty_id = pjetty_id,
-        .type = type
+        .type = type,
     };
     uint32_t hash = bdp_p_vjetty_id_hash(&key);
     node = bondp_hash_table_lookup_without_lock(tbl, &key, hash);

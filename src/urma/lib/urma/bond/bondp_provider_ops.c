@@ -22,9 +22,9 @@
 #include "urma_provider.h"
 #include "urma_types.h"
 
-#include "bondp_cp_jetty.h"
 #include "bondp_context_table.h"
 #include "bondp_cp_coldhot.h"
+#include "bondp_cp_jetty.h"
 #include "bondp_cp_seg.h"
 #include "bondp_cp_tjetty.h"
 #include "bondp_cp_user_ctl.h"
@@ -646,7 +646,7 @@ EXIT:
 
 static bondp_set_ctx_cfg_in_t bondp_get_ctx_cfg(const bondp_context_t *bdp_ctx)
 {
-    return (bondp_set_ctx_cfg_in_t) {
+    return (bondp_set_ctx_cfg_in_t){
         .mask = BONDP_CTX_CFG_MASK_ALL,
         .enable_failover = bdp_ctx->enable_failover,
         .enable_failback = bdp_ctx->enable_failback,

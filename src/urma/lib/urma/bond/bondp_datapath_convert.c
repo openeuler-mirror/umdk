@@ -230,7 +230,7 @@ static inline void decode_imm_data(uint64_t imm_data, uint32_t *cr_opcode, uint3
 }
 
 static inline urma_target_jetty_t *get_p_tjetty(urma_target_jetty_t *tjetty,
-                                              uint32_t send_idx, uint32_t target_idx)
+                                                uint32_t send_idx, uint32_t target_idx)
 {
     if (tjetty == NULL || send_idx >= URMA_UBAGG_DEV_MAX_NUM || target_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         return NULL;

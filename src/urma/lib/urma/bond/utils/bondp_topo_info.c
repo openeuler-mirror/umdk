@@ -15,7 +15,7 @@
 
 #include "bondp_topo_info.h"
 
-#define TL_EID_CACHE_SLOTS    (8)
+#define TL_EID_CACHE_SLOTS (8)
 
 typedef struct eid_mapping_entry {
     urma_eid_t key_eid;
