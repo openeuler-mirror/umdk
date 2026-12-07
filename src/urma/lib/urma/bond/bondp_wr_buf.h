@@ -11,16 +11,15 @@
 #ifndef BONDP_WR_BUF_H
 #define BONDP_WR_BUF_H
 
-#include <stdbool.h>
-#include <stdint.h>
 #include <pthread.h>
+#include <stdint.h>
 
 #include "urma_private.h"
 #include "urma_types.h"
 #include "urma_ubagg.h"
 
-#define BONDP_MAX_SGE_NUM             (32)
-#define BONDP_BATCH_POST_MAX_NUM      (256)
+#define BONDP_MAX_SGE_NUM        (32)
+#define BONDP_BATCH_POST_MAX_NUM (256)
 
 /*
  * Import-free (user_tseg) support: a bonding user_tseg buffer is laid out as
@@ -30,13 +29,13 @@
  * The data path deep-copies the whole buffer into fixed-size slots so a WR
  * entry never keeps a pointer into the caller's (possibly stack) buffer.
  */
-#define BONDP_USER_TSEG_MAX_LEN                                                                     \
-    (sizeof(urma_user_tseg_t) + sizeof(urma_user_info_ext_hdr_t) +                                  \
-     sizeof(urma_bond_user_tseg_ext_v0_t) +                                                         \
+#define BONDP_USER_TSEG_MAX_LEN                                    \
+    (sizeof(urma_user_tseg_t) + sizeof(urma_user_info_ext_hdr_t) + \
+     sizeof(urma_bond_user_tseg_ext_v0_t) +                        \
      URMA_UBAGG_DEV_MAX_NUM * sizeof(bondp_user_tseg_peer_ctx_t))
 
 /* 8-byte aligned stride of one deep-copy slot. */
-#define BONDP_USER_TSEG_SLOT_STRIDE                                                                 \
+#define BONDP_USER_TSEG_SLOT_STRIDE \
     (((uint32_t)(BONDP_USER_TSEG_MAX_LEN) + 7u) & ~7u)
 
 #ifdef __cplusplus
@@ -143,13 +142,13 @@ static inline urma_user_tseg_t *jfs_wr_entry_bare_ut_scratch(jfs_wr_entry_t *e, 
 
 typedef struct wr_buf {
     uint32_t max_wr_num;
-    uint32_t latest_used;       /* deprecated: only used by WR_BUF_FOREACH, no longer updated */
+    uint32_t latest_used; /* deprecated: only used by WR_BUF_FOREACH, no longer updated */
     uint32_t wr_entry_size;
     void *entries;
-    uint32_t free_head;         /* index of first free entry, UINT32_MAX = empty */
-    uint32_t *next_free;        /* next_free[idx] = next free entry index, UINT32_MAX = end */
-    uint32_t *slot_gen;         /* slot_gen[idx]: incremented on each alloc, used in wr_id */
-    pthread_spinlock_t lock;    /* protects free_head, next_free and slot_gen */
+    uint32_t free_head;      /* index of first free entry, UINT32_MAX = empty */
+    uint32_t *next_free;     /* next_free[idx] = next free entry index, UINT32_MAX = end */
+    uint32_t *slot_gen;      /* slot_gen[idx]: incremented on each alloc, used in wr_id */
+    pthread_spinlock_t lock; /* protects free_head, next_free and slot_gen */
 } wr_buf_t;
 
 /*

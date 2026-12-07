@@ -51,7 +51,7 @@ urma_status_t bondp_modify_jetty(urma_jetty_t *jetty, urma_jetty_attr_t *attr);
 
 /* be used by bondp_modify_jfr */
 urma_status_t bondp_modify_jfr_internal(urma_jfr_t *jfr, urma_jfr_attr_t *attr,
-    bondp_wr_hint_t *hint);
+                                        bondp_wr_hint_t *hint);
 
 #ifdef __cplusplus
 }
