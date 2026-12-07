@@ -63,7 +63,7 @@ typedef struct bondp_seg_cache_entry {
 static bool seg_cache_key_equal(const bondp_seg_cache_entry_t *entry, const bondp_seg_cache_key_t *key)
 {
     return entry->key.token_id == key->token_id &&
-        memcmp(&entry->key.remote_eid, &key->remote_eid, sizeof(urma_eid_t)) == 0;
+           memcmp(&entry->key.remote_eid, &key->remote_eid, sizeof(urma_eid_t)) == 0;
 }
 
 int bondp_seg_cache_init(struct bondp_context *bdp_ctx)

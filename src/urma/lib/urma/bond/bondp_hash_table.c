@@ -4,10 +4,11 @@
  * Description: Bond provider hash table implementation
  */
 #include "urma_log.h"
+
 #include "bondp_hash_table.h"
 
 int bondp_hash_table_create(bondp_hash_table_t *tbl, uint32_t size,
-    comp_func_t comp_f, free_func_t free_f, hash_func_t hash_f)
+                            comp_func_t comp_f, free_func_t free_f, hash_func_t hash_f)
 {
     (void)pthread_rwlock_init(&tbl->lock, NULL);
     if (ub_hmap_init(&tbl->hmap, size) != 0) {
@@ -51,9 +52,9 @@ struct ub_hmap_node *bondp_hash_table_lookup(bondp_hash_table_t *tbl, void *key,
     node = ub_hmap_first_with_hash(&tbl->hmap, hash);
     if (node != NULL && tbl->comp_f == NULL) {
         /*
-        * if compare function is not set, return
-        * first node found when hash collision happen
-        */
+         * if compare function is not set, return
+         * first node found when hash collision happen
+         */
         (void)pthread_rwlock_unlock(&tbl->lock);
         return node;
     }
@@ -74,9 +75,9 @@ struct ub_hmap_node *bondp_hash_table_lookup_without_lock(bondp_hash_table_t *tb
     node = ub_hmap_first_with_hash(&tbl->hmap, hash);
     if (node != NULL && tbl->comp_f == NULL) {
         /*
-        * if compare function is not set, return
-        * first node found when hash collision happen
-        */
+         * if compare function is not set, return
+         * first node found when hash collision happen
+         */
         return node;
     }
     while (node != NULL) {

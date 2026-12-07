@@ -249,8 +249,8 @@ static int bondp_tjetty_ensure_paths(bondp_target_jetty_t **bdp_tjetty,
         return 0;
     }
     uint32_t path_num = count_connected_pairs(bdp_ctx, info);
-    bondp_target_jetty_t *new_tjetty = calloc(1,
-        sizeof(bondp_target_jetty_t) + path_num * sizeof(bondp_p_target_jetty_t));
+    bondp_target_jetty_t *new_tjetty = calloc(
+        1, sizeof(bondp_target_jetty_t) + path_num * sizeof(bondp_p_target_jetty_t));
     if (new_tjetty == NULL) {
         URMA_LOG_ERR("Failed to alloc target jetty for %u paths\n", path_num);
         return -1;
@@ -271,11 +271,13 @@ static int init_target_active_indices(bondp_context_t *bdp_ctx, bondp_target_jet
     /* loop rvjetty first to make target idx ordered */
     for (uint32_t m = 0; m < rvjetty_info->enabled_count; ++m) {
         uint32_t target_indice = rvjetty_info->enabled_indices[m];
-        uint32_t local_cnt = (bdp_ctx->port_cfg_enable) ? bdp_ctx->port_cfg.enabled_count :
-            bdp_ctx->enabled_count;
+        uint32_t local_cnt = (bdp_ctx->port_cfg_enable)
+                                 ? bdp_ctx->port_cfg.enabled_count
+                                 : bdp_ctx->enabled_count;
         for (uint32_t n = 0; n < local_cnt; ++n) {
-            uint32_t local_indice = (bdp_ctx->port_cfg_enable) ?
-                bdp_ctx->port_cfg.enabled_indices[n] : bdp_ctx->enabled_indices[n];
+            uint32_t local_indice = (bdp_ctx->port_cfg_enable)
+                                        ? bdp_ctx->port_cfg.enabled_indices[n]
+                                        : bdp_ctx->enabled_indices[n];
             if (bdp_ctx->port_cfg_enable && local_used[local_indice]) {
                 continue;
             }

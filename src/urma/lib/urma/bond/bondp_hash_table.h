@@ -17,8 +17,9 @@
 #else
 #include <atomic>
 #endif
-#include "ub_hmap.h"
+
 #include "ub_hash.h"
+#include "ub_hmap.h"
 #include "urma_types.h"
 #include "urma_ubagg.h"
 
@@ -26,16 +27,16 @@
 extern "C" {
 #endif
 
-#define BONDP_HASH_MAP_COLLIDE_ERROR (-2)
-#define BONDP_HASH_MAP_ALLOC_ERROR (-3)
-#define BONDP_HASH_MAP_NOT_FOUND_ERROR (-4)
+#define BONDP_HASH_MAP_COLLIDE_ERROR       (-2)
+#define BONDP_HASH_MAP_ALLOC_ERROR         (-3)
+#define BONDP_HASH_MAP_NOT_FOUND_ERROR     (-4)
 #define BONDP_HASH_MAP_INVALID_PARAM_ERROR (-22)
 
 typedef struct ub_hmap_node hmap_node_t;
 
 /* hmap api with lock */
 static inline void bondp_hmap_insert(struct ub_hmap *hmap, hmap_node_t *node,
-    uint32_t hash, pthread_rwlock_t *lock)
+                                     uint32_t hash, pthread_rwlock_t *lock)
 {
     (void)pthread_rwlock_wrlock(lock);
     ub_hmap_insert(hmap, node, hash);
@@ -43,20 +44,11 @@ static inline void bondp_hmap_insert(struct ub_hmap *hmap, hmap_node_t *node,
 }
 
 static inline void bondp_hmap_remove(struct ub_hmap *hmap, const hmap_node_t *node,
-    pthread_rwlock_t *lock)
+                                     pthread_rwlock_t *lock)
 {
     (void)pthread_rwlock_wrlock(lock);
     ub_hmap_remove(hmap, node);
     (void)pthread_rwlock_unlock(lock);
-}
-
-static inline hmap_node_t *bondp_hmap_first_with_hash(const struct ub_hmap *hmap, uint32_t hash,
-    pthread_rwlock_t *lock)
-{
-    (void)pthread_rwlock_rdlock(lock);
-    hmap_node_t *node = ub_hmap_first_with_hash(hmap, hash);
-    (void)pthread_rwlock_unlock(lock);
-    return node;
 }
 
 typedef bool (*comp_func_t)(hmap_node_t *node, void *key);
@@ -78,7 +70,7 @@ typedef struct bondp_hash_table {
 } bondp_hash_table_t;
 
 int bondp_hash_table_create(bondp_hash_table_t *tbl, uint32_t size,
-    comp_func_t comp_f, free_func_t free_f, hash_func_t hash_f);
+                            comp_func_t comp_f, free_func_t free_f, hash_func_t hash_f);
 
 static inline void bondp_hash_table_inc_gen(bondp_hash_table_t *tbl)
 {
@@ -96,7 +88,7 @@ static inline void bondp_hash_table_add_with_hash(bondp_hash_table_t *tbl, hmap_
 }
 
 static inline void bondp_hash_table_add_with_hash_without_lock(bondp_hash_table_t *tbl, hmap_node_t *node,
-    uint32_t hash)
+                                                               uint32_t hash)
 {
     ub_hmap_insert(&tbl->hmap, node, hash);
     bondp_hash_table_inc_gen(tbl);

@@ -49,9 +49,9 @@ static inline bool is_port_faulty_skip(const bondp_comp_t *bdp_comp, uint32_t lo
 }
 
 static int select_path_by_priority(const bondp_comp_t *bdp_comp,
-                                        const bondp_target_jetty_t *bdp_tjetty,
-                                        const bondp_chip_id_info_t *chip_pri,
-                                        bondp_path_t *path, bool auto_skip_active)
+                                   const bondp_target_jetty_t *bdp_tjetty,
+                                   const bondp_chip_id_info_t *chip_pri,
+                                   bondp_path_t *path, bool auto_skip_active)
 {
     uint32_t local_idx = 0;
     uint32_t target_idx = 0;
@@ -87,10 +87,10 @@ static int select_path_by_priority(const bondp_comp_t *bdp_comp,
 }
 
 static int select_path_by_chip(const bondp_comp_t *bdp_comp,
-                                    const bondp_target_jetty_t *bdp_tjetty,
-                                    const bondp_chip_id_info_t *info,
-                                    uint32_t route_id,
-                                    bondp_path_t *path, bool auto_skip_active)
+                               const bondp_target_jetty_t *bdp_tjetty,
+                               const bondp_chip_id_info_t *info,
+                               uint32_t route_id,
+                               bondp_path_t *path, bool auto_skip_active)
 {
     uint32_t src_chip_id = info->src_chip_id - 1;
     uint32_t dst_chip_id = info->dst_chip_id - 1;

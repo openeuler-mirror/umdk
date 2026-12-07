@@ -14,12 +14,12 @@
 #include <sys/epoll.h>
 #include <unistd.h>
 
-#include "urma_ubagg.h"
 #include "ub_util.h"
 #include "urma_api.h"
 #include "urma_cmd.h"
 #include "urma_log.h"
 #include "urma_private.h"
+#include "urma_ubagg.h"
 
 #include "bondp_connection.h"
 #include "bondp_context_table.h"
@@ -28,9 +28,9 @@
 #include "bondp_dp_health.h"
 #include "bondp_dp_rnr_retry.h"
 #include "bondp_hash_table.h"
+#include "bondp_provider_ops.h"
 #include "bondp_types.h"
 #include "urma_ubagg.h"
-#include "bondp_provider_ops.h"
 
 #include "bondp_cp_jetty.h"
 
@@ -1278,7 +1278,7 @@ urma_status_t bondp_delete_jfr(urma_jfr_t *jfr)
 }
 
 static urma_status_t bondp_hint_parse_local_idx(const bondp_context_t *bdp_ctx, const bondp_wr_hint_t *hint,
-    uint32_t *idx)
+                                                uint32_t *idx)
 {
     if ((hint->mask & BONDP_WR_HINT_MASK_SRC_CHIP_ID) == 0 ||
         (hint->mask & BONDP_WR_HINT_MASK_SRC_DIE_ID) == 0 ||
@@ -1299,7 +1299,7 @@ static urma_status_t bondp_hint_parse_local_idx(const bondp_context_t *bdp_ctx, 
 
     bondp_port_id_t port_id = {0};
     port_id.bs.chip_id = hint->local_id.bs.chip_id;
-    port_id.bs.die_id = 1;                    /* die 恒为 1，不依赖调用方填写 */
+    port_id.bs.die_id = 1; /* die 恒为 1，不依赖调用方填写 */
     port_id.bs.port_idx = hint->local_id.bs.port_idx;
     if (convert_bond_port_id_to_active_index(bdp_ctx, port_id, idx) != 0) {
         URMA_LOG_ERR("Failed to convert src port_id 0x%x to local idx.\n", port_id.value);
@@ -1309,7 +1309,7 @@ static urma_status_t bondp_hint_parse_local_idx(const bondp_context_t *bdp_ctx, 
 }
 
 urma_status_t bondp_modify_jfr_internal(urma_jfr_t *jfr, urma_jfr_attr_t *attr,
-    bondp_wr_hint_t *hint)
+                                        bondp_wr_hint_t *hint)
 {
     bondp_comp_t *bdp_jfr = CONTAINER_OF_FIELD(jfr, bondp_comp_t, v_jfr);
     if (bdp_jfr->comp_type != BONDP_COMP_JFR) {
@@ -1346,7 +1346,7 @@ urma_status_t bondp_modify_jfr_internal(urma_jfr_t *jfr, urma_jfr_attr_t *attr,
     }
     if (idx >= URMA_UBAGG_DEV_MAX_NUM || bdp_jfr->p_jfr[idx] == NULL) {
         URMA_LOG_ERR("Port is not a member of this jfr, idx=%u, jfr_id=%u\n",
-            idx, bdp_jfr->v_jfr.jfr_id.id);
+                     idx, bdp_jfr->v_jfr.jfr_id.id);
         result = URMA_EINVAL;
         goto OUT;
     }
@@ -1358,7 +1358,7 @@ OUT:
 }
 
 urma_status_t bondp_modify_jfr(urma_jfr_t *jfr, urma_jfr_attr_t *attr,
-    bondp_wr_hint_t *hint)
+                               bondp_wr_hint_t *hint)
 {
     if (jfr == NULL || jfr->urma_ctx == NULL || attr == NULL || hint == NULL) {
         return URMA_EINVAL;
@@ -1369,7 +1369,6 @@ urma_status_t bondp_modify_jfr(urma_jfr_t *jfr, urma_jfr_attr_t *attr,
     }
     return bondp_modify_jfr_internal(jfr, attr, hint);
 }
-
 
 urma_status_t bondp_modify_jfr_sched(urma_jfr_t *jfr, urma_jfr_attr_t *attr)
 {

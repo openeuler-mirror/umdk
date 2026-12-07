@@ -26,17 +26,17 @@
 
 #include "bondp_dp_health.h"
 
-#define HC_CQE_BATCH         (8)
-#define HC_PROBE_BUF_LEN     (1)
-#define HC_PROBE_QUEUE_DEPTH (1024)
-#define HC_PATH_INIT_CAP     (8)
+#define HC_CQE_BATCH             (8)
+#define HC_PROBE_BUF_LEN         (1)
+#define HC_PROBE_QUEUE_DEPTH     (1024)
+#define HC_PATH_INIT_CAP         (8)
 /* Dump the status of all CRs received in a probe round every N rounds. If the
  * trigger round polls no CR, the print defers to the next round that does. */
 #define HC_STATUS_PRINT_INTERVAL (200)
 /* ummu_grant requires page-aligned VA and a length multiple of the page size.
  * The probe payload is only HC_PROBE_BUF_LEN bytes, but the registered segment
  * must cover a full page; the data path keeps its 1-byte sge length. */
-#define HC_PROBE_SEG_LEN     (getpagesize())
+#define HC_PROBE_SEG_LEN         (getpagesize())
 
 typedef struct bondp_hc_ctx bondp_hc_ctx_t;
 
@@ -339,7 +339,8 @@ bool bondp_hc_tjettys_all_registered(const struct bondp_context *bdp_ctx)
     uint32_t imported_cnt = atomic_load(&bdp_ctx->imported_tjetty_cnt);
     if (imported_cnt != registered_cnt) {
         URMA_LOG_ERR("AUTO_SKIP enable rejected: imported tjetty cnt=%u, health check "
-                     "registered tjetty cnt=%u.\n", imported_cnt, registered_cnt);
+                     "registered tjetty cnt=%u.\n",
+                     imported_cnt, registered_cnt);
         return false;
     }
     return true;

@@ -21,9 +21,9 @@ extern "C" {
 #define BOND_CR_FLOW_CONTROL_NOTIFY 99
 
 /* For version compatibility */
-#define BONDP_USER_CTL_BONDING BONDP_USER_CTL_BONDING
+#define BONDP_USER_CTL_BONDING     BONDP_USER_CTL_BONDING
 #define BONDP_USER_CTL_SET_CTX_CFG BONDP_USER_CTL_SET_CTX_CFG
-#define BONDP_HAS_DATAPATH_QUERY BONDP_HAS_DATAPATH_QUERY
+#define BONDP_HAS_DATAPATH_QUERY   BONDP_HAS_DATAPATH_QUERY
 #define BONDP_HAS_AUTO_SKIP_FAULTY BONDP_HAS_AUTO_SKIP_FAULTY
 
 #define URMA_UBAGG_DEV_MAX_NUM        (20)
@@ -35,9 +35,9 @@ extern "C" {
 #define URMA_ACTIVE_PORT_MIN          (4)
 #define URMA_ACTIVE_PORT_MAX          (5)
 
-#define URMA_FAILOVER_LINK_NUM        (IODIE_NUM * URMA_ACTIVE_PORT_PER_DIE)
+#define URMA_FAILOVER_LINK_NUM (IODIE_NUM * URMA_ACTIVE_PORT_PER_DIE)
 
-#define BONDP_WR_HINT_VERSION_V0 0
+#define BONDP_WR_HINT_VERSION_V0          0
 #define BONDP_HAS_POST_JETTY_SEND_WR_HINT BONDP_HAS_POST_JETTY_SEND_WR_HINT
 
 typedef enum bondp_wr_hint_mask {
@@ -49,17 +49,17 @@ typedef enum bondp_wr_hint_mask {
     BONDP_WR_HINT_MASK_DST_PORT_ID = 1ULL << 5,
 } bondp_wr_hint_mask_t;
 
-#define BONDP_WR_HINT_MASK_ALL \
-        (BONDP_WR_HINT_MASK_SRC_CHIP_ID | BONDP_WR_HINT_MASK_SRC_DIE_ID | \
-         BONDP_WR_HINT_MASK_SRC_PORT_ID | BONDP_WR_HINT_MASK_DST_CHIP_ID | \
-         BONDP_WR_HINT_MASK_DST_DIE_ID | BONDP_WR_HINT_MASK_DST_PORT_ID)
+#define BONDP_WR_HINT_MASK_ALL                                         \
+    (BONDP_WR_HINT_MASK_SRC_CHIP_ID | BONDP_WR_HINT_MASK_SRC_DIE_ID |  \
+     BONDP_WR_HINT_MASK_SRC_PORT_ID | BONDP_WR_HINT_MASK_DST_CHIP_ID | \
+     BONDP_WR_HINT_MASK_DST_DIE_ID | BONDP_WR_HINT_MASK_DST_PORT_ID)
 
-#define BONDP_WR_HINT_MASK_SRC_ALL \
-        (BONDP_WR_HINT_MASK_SRC_CHIP_ID | BONDP_WR_HINT_MASK_SRC_DIE_ID | \
-         BONDP_WR_HINT_MASK_SRC_PORT_ID)
-#define BONDP_WR_HINT_MASK_DST_ALL \
-        (BONDP_WR_HINT_MASK_DST_CHIP_ID | BONDP_WR_HINT_MASK_DST_DIE_ID | \
-         BONDP_WR_HINT_MASK_DST_PORT_ID)
+#define BONDP_WR_HINT_MASK_SRC_ALL                                    \
+    (BONDP_WR_HINT_MASK_SRC_CHIP_ID | BONDP_WR_HINT_MASK_SRC_DIE_ID | \
+     BONDP_WR_HINT_MASK_SRC_PORT_ID)
+#define BONDP_WR_HINT_MASK_DST_ALL                                    \
+    (BONDP_WR_HINT_MASK_DST_CHIP_ID | BONDP_WR_HINT_MASK_DST_DIE_ID | \
+     BONDP_WR_HINT_MASK_DST_PORT_ID)
 
 typedef enum bondp_user_ctl_opcode {
     BONDP_USER_CTL_SET_BONDING_MODE_LEGACY = 4,
@@ -102,15 +102,15 @@ typedef enum bondp_user_ctl_opcode {
 
 typedef enum bondp_port_status_state {
     BONDP_PORT_STATUS_GOOD = 0,
-    BONDP_PORT_STATUS_BAD  = 1,
+    BONDP_PORT_STATUS_BAD = 1,
 } bondp_port_status_state_t;
 
 typedef struct bondp_port_status {
-    uint32_t chip_id;   /* [1, CHIP_NUM] */
-    uint32_t die_id;    /* always 1 while IODIE_NUM_PER_CHIP == 1 */
-    uint32_t port_idx;  /* [0, PORT_NUM], or UINT8_MAX for primary EID */
-    uint32_t status;    /* bondp_port_status_state_t */
-    uint64_t reserved;  /* always 0 */
+    uint32_t chip_id;  /* [1, CHIP_NUM] */
+    uint32_t die_id;   /* always 1 while IODIE_NUM_PER_CHIP == 1 */
+    uint32_t port_idx; /* [0, PORT_NUM], or UINT8_MAX for primary EID */
+    uint32_t status;   /* bondp_port_status_state_t */
+    uint64_t reserved; /* always 0 */
 } bondp_port_status_t;
 
 typedef struct bondp_query_port_status_out {
@@ -119,15 +119,15 @@ typedef struct bondp_query_port_status_out {
 } bondp_query_port_status_out_t;
 
 typedef enum bondp_ctx_cfg_mask {
-    BONDP_CTX_CFG_ENABLE_FAILOVER        = 1ULL << 0,
-    BONDP_CTX_CFG_ENABLE_FAILBACK        = 1ULL << 1,
-    BONDP_CTX_CFG_ENABLE_HEALTH_CHECK    = 1ULL << 2,
-    BONDP_CTX_CFG_HEALTH_CHECK_INTERVAL  = 1ULL << 3,
+    BONDP_CTX_CFG_ENABLE_FAILOVER = 1ULL << 0,
+    BONDP_CTX_CFG_ENABLE_FAILBACK = 1ULL << 1,
+    BONDP_CTX_CFG_ENABLE_HEALTH_CHECK = 1ULL << 2,
+    BONDP_CTX_CFG_HEALTH_CHECK_INTERVAL = 1ULL << 3,
     BONDP_CTX_CFG_HEALTH_CHECK_BATCH_NUM = 1ULL << 4,
-    BONDP_CTX_CFG_ENABLE_RNR_RETRY       = 1ULL << 5,
-    BONDP_CTX_CFG_RNR_SLEEP              = 1ULL << 6,
-    BONDP_CTX_CFG_RNR_MAX                = 1ULL << 7,
-    BONDP_CTX_CFG_RNR_JITTER_RATIO       = 1ULL << 8,
+    BONDP_CTX_CFG_ENABLE_RNR_RETRY = 1ULL << 5,
+    BONDP_CTX_CFG_RNR_SLEEP = 1ULL << 6,
+    BONDP_CTX_CFG_RNR_MAX = 1ULL << 7,
+    BONDP_CTX_CFG_RNR_JITTER_RATIO = 1ULL << 8,
 } bondp_ctx_cfg_mask_t;
 
 #define BONDP_CTX_CFG_MASK_ALL ((1ULL << 9) - 1)
@@ -209,12 +209,12 @@ typedef union bondp_port_id {
 } bondp_port_id_t;
 
 typedef struct bondp_wr_hint {
-    uint32_t version;         /* must be BONDP_WR_HINT_VERSION_V0 */
-    uint32_t size;            /* must match the bondp_wr_hint_t size expected by the loaded liburma */
-    uint64_t mask;            /* 0 means no port is pinned and the bond scheduler picks the path */
-    bondp_port_id_t local_id;   /* chip/die/port coordinates; sub-fields are selected by the SRC_* bits */
-    bondp_port_id_t remote_id;   /* chip/die/port coordinates; sub-fields are selected by the DST_* bits */
-    uint64_t reserved[4];     /* reserved for future extension; not validated in this version */
+    uint32_t version;          /* must be BONDP_WR_HINT_VERSION_V0 */
+    uint32_t size;             /* must match the bondp_wr_hint_t size expected by the loaded liburma */
+    uint64_t mask;             /* 0 means no port is pinned and the bond scheduler picks the path */
+    bondp_port_id_t local_id;  /* chip/die/port coordinates; sub-fields are selected by the SRC_* bits */
+    bondp_port_id_t remote_id; /* chip/die/port coordinates; sub-fields are selected by the DST_* bits */
+    uint64_t reserved[4];      /* reserved for future extension; not validated in this version */
 } bondp_wr_hint_t;
 
 // BONDP_USER_CTL_SET_BONDING_PORT
@@ -349,7 +349,7 @@ typedef struct urma_bond_seg_ext_v0 {
  */
 #pragma pack(push, 1)
 typedef struct bondp_user_tseg_peer_ctx {
-    uint8_t peer_idx; /* absolute device index; must match schedule target_idx */
+    uint8_t peer_idx;  /* absolute device index; must match schedule target_idx */
     uint32_t token_id; /* token_id of this slave device's p_tseg */
 } __attribute__((packed)) bondp_user_tseg_peer_ctx_t;
 
@@ -408,7 +408,7 @@ typedef struct bondp_path {
  * other value on error
  */
 urma_status_t bondp_post_jfs_wr(urma_jfs_t *jfs, bondp_wr_hint_t *hint,
-    urma_jfs_wr_t *wr, urma_jfs_wr_t **bad_wr);
+                                urma_jfs_wr_t *wr, urma_jfs_wr_t **bad_wr);
 /**
  * post a request to send data, consuming RQEs on the given target port. A WR
  * posted with a port hint is never rerouted to another target port: if the
@@ -427,7 +427,7 @@ urma_status_t bondp_post_jfs_wr(urma_jfs_t *jfs, bondp_wr_hint_t *hint,
  * other value on error
  */
 urma_status_t bondp_post_jetty_send_wr(urma_jetty_t *jetty, bondp_wr_hint_t *hint,
-    urma_jfs_wr_t *wr, urma_jfs_wr_t **bad_wr);
+                                       urma_jfs_wr_t *wr, urma_jfs_wr_t **bad_wr);
 /**
  * post a request to recv data on the bond member port.
  * @param[in] jfr: the jfr created before, which is used to put command;
@@ -440,7 +440,7 @@ urma_status_t bondp_post_jetty_send_wr(urma_jetty_t *jetty, bondp_wr_hint_t *hin
  * invalid, other value on error
  */
 urma_status_t bondp_post_jfr_wr(urma_jfr_t *jfr, bondp_wr_hint_t *hint,
-    urma_jfr_wr_t *wr, urma_jfr_wr_t **bad_wr);
+                                urma_jfr_wr_t *wr, urma_jfr_wr_t **bad_wr);
 /**
  * post a request to recv data on the bond member port.
  * @param[in] jetty: the jetty created before, which is used to put command;
@@ -453,8 +453,7 @@ urma_status_t bondp_post_jfr_wr(urma_jfr_t *jfr, bondp_wr_hint_t *hint,
  * invalid, other value on error
  */
 urma_status_t bondp_post_jetty_recv_wr(urma_jetty_t *jetty, bondp_wr_hint_t *hint,
-    urma_jfr_wr_t *wr, urma_jfr_wr_t **bad_wr);
-
+                                       urma_jfr_wr_t *wr, urma_jfr_wr_t **bad_wr);
 
 /**
  * Modify attributes of a bonding jfr. Only JFR_RX_THRESHOLD is supported for now.
@@ -466,7 +465,7 @@ urma_status_t bondp_post_jetty_recv_wr(urma_jetty_t *jetty, bondp_wr_hint_t *hin
  *      or attr->mask is unsupported; URMA_EAGAIN if the jfr is being deleted.
  */
 urma_status_t bondp_modify_jfr(urma_jfr_t *jfr, urma_jfr_attr_t *attr,
-    bondp_wr_hint_t *hint);
+                               bondp_wr_hint_t *hint);
 
 /**
  * Get an asynchronous event from a bonding context (non-blocking, same semantics
@@ -487,7 +486,7 @@ urma_status_t bondp_modify_jfr(urma_jfr_t *jfr, urma_jfr_attr_t *attr,
  *      cannot be mapped to a bonding object; URMA_FAIL for an epoll or event-channel error.
  */
 urma_status_t bondp_get_async_event(urma_context_t *ctx, urma_async_event_t *event,
-    bondp_port_id_t *port_id);
+                                    bondp_port_id_t *port_id);
 
 /* Return true when a bonding jetty has at least one valid physical jetty. */
 bool bondp_jetty_is_available(const urma_jetty_t *jetty);
