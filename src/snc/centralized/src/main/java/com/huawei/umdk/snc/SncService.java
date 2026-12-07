@@ -19,7 +19,6 @@ import com.huawei.umdk.snc.entity.DeviceEntity;
 import com.huawei.umdk.snc.entity.DrainEvent;
 import com.huawei.umdk.snc.entity.ForwardingChip;
 import com.huawei.umdk.snc.entity.PortEntity;
-import com.huawei.umdk.snc.log.LogCallback;
 import com.huawei.umdk.snc.log.Logger;
 import com.huawei.umdk.snc.config.HashTuple;
 import com.huawei.umdk.snc.config.SNCConfig;
@@ -78,11 +77,6 @@ public class SncService {
     private ActiveDrainService activeDrainService;
 
     private volatile boolean superNodeLoaded;
-
-    public static void registerLogCallback(LogCallback logCallback) {
-        Logger.registerLogCallback(logCallback);
-        LOG.info("register snc log callback success");
-    }
 
     public void init(SNCConfig config) {
         if (config != null && config.getLogCallback() != null) {
