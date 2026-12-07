@@ -193,7 +193,7 @@ static int build_pjetty_cfg(bondp_comp_t *comp, uint32_t idx, urma_jetty_cfg_t *
     bondp_comp_t *bdp_jfr = CONTAINER_OF_FIELD(v_cfg->shared.jfr, bondp_comp_t, base);
     p_cfg->jfs_cfg.jfc = bdp_jfs_jfc->p_jfc[idx];
     p_cfg->shared.jfr = bdp_jfr->p_jfr[idx];
-    if (comp->has_rplc_jfc && v_cfg->shared.jfc != NULL) {
+    if (comp->has_rplc_jfc != 0 && v_cfg->shared.jfc != NULL) {
         bondp_jfc_t *bdp_rplc_jfc = CONTAINER_OF_FIELD(v_cfg->shared.jfc, bondp_jfc_t, v_jfc);
         p_cfg->shared.jfc = bdp_rplc_jfc->p_jfc[idx];
     } else {

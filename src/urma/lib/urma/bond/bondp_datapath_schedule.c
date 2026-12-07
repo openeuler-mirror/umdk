@@ -48,14 +48,14 @@ static inline bool is_port_faulty_skip(const bondp_comp_t *bdp_comp, uint32_t lo
            atomic_load(&bdp_comp->bondp_ctx->port_status_bad[local_idx]);
 }
 
-static uint32_t select_path_by_priority(const bondp_comp_t *bdp_comp,
+static int select_path_by_priority(const bondp_comp_t *bdp_comp,
                                         const bondp_target_jetty_t *bdp_tjetty,
                                         const bondp_chip_id_info_t *chip_pri,
                                         bondp_path_t *path, bool auto_skip_active)
 {
     uint32_t local_idx = 0;
     uint32_t target_idx = 0;
-    for (int i = 0; i < CHIP_ROUTE_NUM; i++) {
+    for (uint32_t i = 0; i < CHIP_ROUTE_NUM; i++) {
         local_idx = chip_pri[i].src_chip_id - BONDP_CHIP_ID_MIN;
         if (!atomic_load(&bdp_comp->valid[local_idx])) {
             continue;
@@ -86,7 +86,7 @@ static uint32_t select_path_by_priority(const bondp_comp_t *bdp_comp,
     return URMA_FAIL;
 }
 
-static uint32_t select_path_by_chip(const bondp_comp_t *bdp_comp,
+static int select_path_by_chip(const bondp_comp_t *bdp_comp,
                                     const bondp_target_jetty_t *bdp_tjetty,
                                     const bondp_chip_id_info_t *info,
                                     uint32_t route_id,
@@ -101,7 +101,7 @@ static uint32_t select_path_by_chip(const bondp_comp_t *bdp_comp,
     // printf("src_chip_id=%u, dst_chip_id=%u\n", info->src_chip_id, info->dst_chip_id);
     const uint32_t *failover_route =
         g_bondp_env.failover_route[src_chip_id][dst_chip_id][route_id];
-    for (int i = 0; i < URMA_FAILOVER_LINK_NUM; i++) {
+    for (uint32_t i = 0; i < URMA_FAILOVER_LINK_NUM; i++) {
         path_idx = failover_route[i];
         if (path_idx > IODIE_NUM * IODIE_NUM * URMA_ACTIVE_PORT_PER_DIE) {
             break;
@@ -218,7 +218,7 @@ static uint32_t select_random_path(uint32_t candidate_cnt)
 }
 
 static int schedule_send_standalone(const bondp_comp_t *bdp_comp, const bondp_target_jetty_t *bdp_tjetty,
-                                    int *send_idx, int *target_idx)
+                                    uint32_t *send_idx, uint32_t *target_idx)
 {
     for (uint32_t i = 0; i < bdp_comp->active_count; i++) {
         uint32_t loc_idx = bdp_comp->active_indices[i];
@@ -233,8 +233,8 @@ static int schedule_send_standalone(const bondp_comp_t *bdp_comp, const bondp_ta
             if (!bondp_p_tjetty_available(&bdp_tjetty->p_tjettys[j])) {
                 continue;
             }
-            *send_idx = (int)loc_idx;
-            *target_idx = (int)tar_idx;
+            *send_idx = loc_idx;
+            *target_idx = tar_idx;
             return 0;
         }
     }
@@ -242,7 +242,7 @@ static int schedule_send_standalone(const bondp_comp_t *bdp_comp, const bondp_ta
 }
 
 static int schedule_send_active_backup(const bondp_comp_t *bdp_comp, const bondp_target_jetty_t *bdp_tjetty,
-                                       int *send_idx, int *target_idx)
+                                       uint32_t *send_idx, uint32_t *target_idx)
 {
     bool target_used[URMA_UBAGG_DEV_MAX_NUM] = {0};
 
@@ -261,8 +261,8 @@ static int schedule_send_active_backup(const bondp_comp_t *bdp_comp, const bondp
             if (atomic_load(&bdp_tjetty->p_tjettys[j].valid) &&
                 atomic_load(&bdp_comp->valid[loc_idx]) &&
                 !atomic_load(&bdp_comp->bondp_ctx->port_status_bad[loc_idx])) {
-                *send_idx = (int)loc_idx;
-                *target_idx = (int)tar_idx;
+                *send_idx = loc_idx;
+                *target_idx = tar_idx;
                 return 0;
             }
             break;
@@ -296,7 +296,7 @@ static bool is_in_failover_route(const bondp_chip_id_info_t *info, uint32_t rout
     uint32_t dst_chip_id = info->dst_chip_id - 1;
     const uint32_t *failover_route =
         g_bondp_env.failover_route[src_chip_id][dst_chip_id][route_id];
-    for (int i = 0; i < URMA_FAILOVER_LINK_NUM; i++) {
+    for (uint32_t i = 0; i < URMA_FAILOVER_LINK_NUM; i++) {
         uint32_t path_idx = failover_route[i];
         if (path_idx > IODIE_NUM * IODIE_NUM * URMA_ACTIVE_PORT_PER_DIE) {
             break;
@@ -327,8 +327,9 @@ static uint32_t select_affinity_path(
             least_load_cnt++;
         }
     } else if (bdp_comp->bondp_ctx->bonding_level == BONDP_BONDING_LEVEL_PORT) {
-        for (int i = 0; i < ACTIVE_PORT_PER_CHIP; i++) {
-            if (old_path->local_idx > 0 && old_path->target_idx > 0 &&
+        for (uint32_t i = 0; i < ACTIVE_PORT_PER_CHIP; i++) {
+            if (old_path->local_idx > 0 && old_path->local_idx < URMA_UBAGG_DEV_MAX_NUM &&
+                old_path->target_idx > 0 && old_path->target_idx < URMA_UBAGG_DEV_MAX_NUM &&
                 !is_in_failover_route(info, i, old_path)) {
                 continue;
             }
@@ -342,7 +343,7 @@ static uint32_t select_affinity_path(
 }
 
 static int schedule_send_balance(const bondp_comp_t *bdp_comp, const bondp_target_jetty_t *bdp_tjetty,
-                                 int *send_idx, int *target_idx, const bondp_chip_id_info_t *info)
+                                 uint32_t *send_idx, uint32_t *target_idx, const bondp_chip_id_info_t *info)
 {
     uint32_t min_active_count = MIN(bdp_comp->active_count, bdp_tjetty->active_count);
     bondp_path_t least_load_path[URMA_UBAGG_MAX_CONNECTION] = {{0, 0}};
@@ -360,8 +361,8 @@ static int schedule_send_balance(const bondp_comp_t *bdp_comp, const bondp_targe
     bool auto_skip_active = bondp_jetty_auto_skip_active(bdp_comp);
 
     if (info != NULL) {
-        bondp_path_t old_path = {0};
-        if (*send_idx >= 0 && *target_idx >= 0) {
+        bondp_path_t old_path = {BONDP_INVALID_IDX, BONDP_INVALID_IDX, 0};
+        if (*send_idx < URMA_UBAGG_DEV_MAX_NUM && *target_idx < URMA_UBAGG_DEV_MAX_NUM) {
             old_path.local_idx = *send_idx;
             old_path.target_idx = *target_idx;
         }
@@ -398,10 +399,10 @@ static int schedule_send_balance(const bondp_comp_t *bdp_comp, const bondp_targe
     return 0;
 }
 
-static int schedule_recv_standalone(const bondp_comp_t *bdp_comp, int *recv_idx)
+static int schedule_recv_standalone(const bondp_comp_t *bdp_comp, uint32_t *recv_idx)
 {
     if (bdp_comp->comp_type != BONDP_COMP_JETTY || bdp_comp->v_jetty.remote_jetty == NULL) {
-        *recv_idx = (int)bdp_comp->active_indices[0];
+        *recv_idx = bdp_comp->active_indices[0];
         return 0;
     }
 
@@ -420,16 +421,16 @@ static int schedule_recv_standalone(const bondp_comp_t *bdp_comp, int *recv_idx)
             if (!bondp_p_tjetty_available(&bdp_tjetty->p_tjettys[j])) {
                 continue;
             }
-            *recv_idx = (int)loc_idx;
+            *recv_idx = loc_idx;
             return 0;
         }
     }
     return -1;
 }
 
-static int schedule_recv_balance(const bondp_comp_t *bdp_comp, int *recv_idx)
+static int schedule_recv_balance(const bondp_comp_t *bdp_comp, uint32_t *recv_idx)
 {
-    int least_load_idx = -1;
+    uint32_t least_load_idx = BONDP_INVALID_IDX;
     uint32_t least_load = UINT32_MAX;
 
     for (uint32_t i = 0; i < bdp_comp->active_count; i++) {
@@ -443,11 +444,11 @@ static int schedule_recv_balance(const bondp_comp_t *bdp_comp, int *recv_idx)
         uint32_t rqe_cnt = bdp_comp->rqe_cnt[active_idx];
         if (rqe_cnt < least_load) {
             least_load = rqe_cnt;
-            least_load_idx = (int)active_idx;
+            least_load_idx = active_idx;
         }
     }
 
-    if (least_load_idx < 0) {
+    if (least_load_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         return -1;
     }
 
@@ -473,11 +474,11 @@ static bool local_port_enabled(const bondp_comp_t *bdp_comp, uint32_t local_idx)
 }
 
 static bool fixed_edge_exists(const bondp_comp_t *bdp_comp, const bondp_target_jetty_t *bdp_tjetty,
-                              int fixed_target_idx)
+                              uint32_t fixed_target_idx)
 {
     for (uint32_t i = 0; i < bdp_tjetty->p_tjetty_count; i++) {
         const bondp_p_target_jetty_t *path = &bdp_tjetty->p_tjettys[i];
-        if ((int)path->remote_indice != fixed_target_idx) {
+        if (path->remote_indice != fixed_target_idx) {
             continue;
         }
         /* The path table covers every connected pair of the context; only the ports this
@@ -489,7 +490,7 @@ static bool fixed_edge_exists(const bondp_comp_t *bdp_comp, const bondp_target_j
     return false;
 }
 
-int schedule_send(urma_target_jetty_t *tjetty, bondp_comp_t *bdp_comp, int *send_idx, int *target_idx,
+int schedule_send(urma_target_jetty_t *tjetty, bondp_comp_t *bdp_comp, uint32_t *send_idx, uint32_t *target_idx,
                   bondp_chip_id_info_t *info)
 {
     bondp_target_jetty_t *bdp_tjetty = CONTAINER_OF_FIELD(tjetty, bondp_target_jetty_t, v_tjetty);
@@ -522,8 +523,12 @@ int schedule_send(urma_target_jetty_t *tjetty, bondp_comp_t *bdp_comp, int *send
 }
 
 int schedule_send_fixed(urma_target_jetty_t *tjetty, bondp_comp_t *bdp_comp,
-                        int fixed_target_idx, int *send_idx)
+                        uint32_t fixed_target_idx, uint32_t *send_idx)
 {
+    if (fixed_target_idx >= URMA_UBAGG_DEV_MAX_NUM) {
+        return URMA_EINVAL;
+    }
+
     bondp_target_jetty_t *bdp_tjetty = CONTAINER_OF_FIELD(tjetty, bondp_target_jetty_t, v_tjetty);
     if (bdp_tjetty == NULL) {
         return -1;
@@ -537,7 +542,7 @@ int schedule_send_fixed(urma_target_jetty_t *tjetty, bondp_comp_t *bdp_comp,
                 continue;
             }
             uint32_t tar_idx = path->remote_indice;
-            if (path->p_tjetty == NULL || (int)tar_idx != fixed_target_idx) {
+            if (path->p_tjetty == NULL || tar_idx != fixed_target_idx) {
                 /* Keep scanning: this egress may hold other paths, and the
                  * fixed target may be reachable from a later local egress. */
                 continue;
@@ -556,7 +561,7 @@ int schedule_send_fixed(urma_target_jetty_t *tjetty, bondp_comp_t *bdp_comp,
                 bdp_comp->p_jetty[loc_idx]->remote_jetty != path->p_tjetty) {
                 continue;
             }
-            *send_idx = (int)loc_idx;
+            *send_idx = loc_idx;
             return 0;
         }
     }
@@ -566,7 +571,7 @@ int schedule_send_fixed(urma_target_jetty_t *tjetty, bondp_comp_t *bdp_comp,
     return fixed_edge_exists(bdp_comp, bdp_tjetty, fixed_target_idx) ? -1 : URMA_EINVAL;
 }
 
-int schedule_recv(bondp_comp_t *bdp_comp, int *recv_idx)
+int schedule_recv(bondp_comp_t *bdp_comp, uint32_t *recv_idx)
 {
     if (bdp_comp->active_count == 0) {
         URMA_LOG_ERR_RL("No active port\n");
@@ -616,7 +621,7 @@ int schedule_recv_n(bondp_comp_t *bdp_comp, uint32_t wr_num, uint32_t recv_wr_cn
     }
 
     for (uint32_t wr_idx = 0; wr_idx < wr_num; wr_idx++) {
-        int least_load_idx = -1;
+        uint32_t least_load_idx = BONDP_INVALID_IDX;
         uint32_t least_load = UINT32_MAX;
 
         for (uint32_t i = 0; i < bdp_comp->active_count; i++) {
@@ -627,11 +632,11 @@ int schedule_recv_n(bondp_comp_t *bdp_comp, uint32_t wr_num, uint32_t recv_wr_cn
             }
             if (current_load[active_idx] < least_load) {
                 least_load = current_load[active_idx];
-                least_load_idx = (int)active_idx;
+                least_load_idx = active_idx;
             }
         }
 
-        if (least_load_idx < 0) {
+        if (least_load_idx >= URMA_UBAGG_DEV_MAX_NUM) {
             return -1;
         }
 

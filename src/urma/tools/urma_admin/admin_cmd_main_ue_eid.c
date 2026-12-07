@@ -24,6 +24,8 @@
 #include <netlink/netlink.h>
 #include <netlink/socket.h>
 
+#include "ub_util.h"
+
 #include "admin_cmd.h"
 #include "admin_netlink.h"
 
@@ -473,7 +475,6 @@ int admin_cmd_main_ue_eid(admin_config_t *cfg)
         {"delete", cmd_main_ue_eid_delete},
         {"lookup", cmd_main_ue_eid_lookup},
         {"flush", cmd_main_ue_eid_flush},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }

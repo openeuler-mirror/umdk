@@ -422,7 +422,7 @@ static void bondp_rebuild_pjetty_async(bondp_worker_task_reason_t reason, void *
         goto del_task;
     }
 
-    int ret = bondp_rebuild_pjetty(bdp_jetty, (int)fb_task->pjetty_idx, fb_task->backup_rebuild);
+    int ret = bondp_rebuild_pjetty(bdp_jetty, fb_task->pjetty_idx, fb_task->backup_rebuild);
     if (ret != 0) {
         URMA_LOG_ERR("Failed to rebuild failback pjetty, vjetty_id=%u, pjetty_idx=%u.\n",
                      fb_task->vjetty_id, fb_task->pjetty_idx);

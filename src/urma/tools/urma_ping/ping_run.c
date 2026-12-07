@@ -45,10 +45,13 @@ typedef struct ping_urma_resource {
     urma_target_jetty_t *tjetty;
 } ping_urma_resource_t;
 
-static bool is_empty_eid(const void *eid)
+static bool is_empty_eid(const char (*eid)[EID_LEN])
 {
-    const urma_eid_t empty_eid = {0};
-    return memcmp(eid, empty_eid.raw, EID_LEN) == 0;
+    const char empty_eid[EID_LEN] = {0};
+    if (eid == NULL) {
+        return false;
+    }
+    return memcmp(*eid, empty_eid, sizeof(*eid)) == 0;
 }
 
 static const struct urma_ping_ubcore_topo_ue *find_primary_ue(const urma_eid_t *eid,
@@ -56,7 +59,7 @@ static const struct urma_ping_ubcore_topo_ue *find_primary_ue(const urma_eid_t *
 {
     for (int j = 0; j < DEV_NUM; j++) {
         for (int k = 0; k < IODIE_NUM; k++) {
-            if (!is_empty_eid(node->agg_devs[j].ues[k].primary_eid) &&
+            if (!is_empty_eid(&node->agg_devs[j].ues[k].primary_eid) &&
                 memcmp(eid->raw, node->agg_devs[j].ues[k].primary_eid, EID_LEN) == 0) {
                 return &node->agg_devs[j].ues[k];
             }
@@ -73,7 +76,7 @@ static void get_main_primary_eid(const struct urma_ping_ubcore_topo_node *node,
         for (int k = 0; k < IODIE_NUM; k++) {
             const struct urma_ping_ubcore_topo_ue *candidate = &node->agg_devs[j].ues[k];
             if (candidate->entity_id == ue->entity_id && candidate->chip_id == ue->chip_id &&
-                !is_empty_eid(candidate->primary_eid) &&
+                !is_empty_eid(&candidate->primary_eid) &&
                 memcmp(primary_eid->raw, candidate->primary_eid, EID_LEN) > 0) {
                 memcpy(primary_eid->raw, candidate->primary_eid, EID_LEN);
             }
@@ -115,13 +118,13 @@ static int get_dst_eid_and_chip_id(const urma_eid_t *original_eid, urma_eid_t *p
             continue;
         }
         for (int j = 0; j < DEV_NUM; j++) {
-            if (is_empty_eid(node->agg_devs[j].agg_eid) ||
+            if (is_empty_eid(&node->agg_devs[j].agg_eid) ||
                 memcmp(node->agg_devs[j].agg_eid, original_eid->raw, EID_LEN) != 0) {
                 continue;
             }
             for (int k = 0; k < IODIE_NUM; k++) {
                 ue = &node->agg_devs[j].ues[k];
-                if (is_empty_eid(ue->primary_eid)) {
+                if (is_empty_eid(&ue->primary_eid)) {
                     continue;
                 }
                 get_main_primary_eid(node, ue, &bonding_primary_eid);
@@ -170,11 +173,11 @@ static int get_source_eid_by_bonding_eid_and_chip_id(urma_eid_t *eid, uint32_t c
         node_num = arg->out.node_num;
         const struct urma_ping_ubcore_topo_node *node = &arg->out.topo_info;
         for (int j = 0; j < DEV_NUM; j++) {
-            if (!is_empty_eid(node->agg_devs[j].agg_eid) &&
+            if (!is_empty_eid(&node->agg_devs[j].agg_eid) &&
                 memcmp(node->agg_devs[j].agg_eid, eid->raw, EID_LEN) == 0) {
                 for (int k = 0; k < IODIE_NUM; k++) {
                     if (node->agg_devs[j].ues[k].chip_id == chip_id &&
-                        !is_empty_eid(node->agg_devs[j].ues[k].primary_eid)) {
+                        !is_empty_eid(&node->agg_devs[j].ues[k].primary_eid)) {
                         memcpy(eid->raw, node->agg_devs[j].ues[k].primary_eid, EID_LEN);
                         LOG_VERBOSE("Source EID resolved to primary EID " EID_FMT "\n", EID_ARGS(*eid));
                         ret = 0;

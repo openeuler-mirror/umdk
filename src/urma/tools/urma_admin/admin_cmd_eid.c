@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <unistd.h>
 
+#include "ub_util.h"
+
 #include "admin_netlink.h"
 
 #include "admin_cmd.h"
@@ -253,9 +255,8 @@ static int cmd_eid_set(admin_config_t *cfg)
         {NULL, cmd_eid_usage},
         {"mode", cmd_eid_set_mode},
         {"ns", cmd_eid_set_ns},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }
 
 int admin_cmd_eid(admin_config_t *cfg)
@@ -268,9 +269,8 @@ int admin_cmd_eid(admin_config_t *cfg)
         {"add", cmd_eid_add},
         {"del", cmd_eid_del},
         {"set", cmd_eid_set},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }
 
 // Legacy cmd

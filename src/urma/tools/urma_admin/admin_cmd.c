@@ -272,9 +272,8 @@ int admin_cmd_main(admin_config_t *cfg)
             {"list_res", admin_cmd_list_res_legacy},
             {"set_ns_mode", admin_cmd_set_ns_mode_legacy},
             {"set_dev_ns", admin_cmd_set_dev_ns_legacy},
-            {0},
         };
-        return exec_cmd(cfg, cmds_legacy);
+        return exec_cmd(cfg, cmds_legacy, ARRAY_SIZE(cmds_legacy));
     }
 
     static const admin_cmd_t cmds[] = {
@@ -287,9 +286,8 @@ int admin_cmd_main(admin_config_t *cfg)
         {"npu", admin_cmd_npu},
         {"perf", admin_cmd_perf},
         {"system", admin_cmd_system},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }
 
 bool is_ubc(const char *dev_name)
@@ -325,19 +323,25 @@ bool has_bonding_dev_prefix(const char *dev_name)
     return true;
 }
 
-int exec_cmd(admin_config_t *cfg, const admin_cmd_t *cmds)
+int exec_cmd(admin_config_t *cfg, const admin_cmd_t *cmds, size_t cmd_cnt)
 {
+    if (cfg == NULL || cmds == NULL || cmd_cnt == 0 || cmds[0].func == NULL) {
+        return -EINVAL;
+    }
+
     const char *cmd_name = pop_arg(cfg);
     if (cmd_name == NULL) {
         return cmds[0].func(cfg);
     }
 
-    const admin_cmd_t *cmd = cmds + 1;
-    while (cmd->name) {
+    for (size_t i = 1; i < cmd_cnt; ++i) {
+        const admin_cmd_t *cmd = &cmds[i];
         if (strncmp(cmd->name, cmd_name, strnlen(cmd->name, MAX_CMDLINE_LEN) + 1) == 0) {
+            if (cmd->func == NULL) {
+                return -EINVAL;
+            }
             return cmd->func(cfg);
         }
-        cmd++;
     }
 
     printf("Unknown cmd '%s'.\n", cmd_name);

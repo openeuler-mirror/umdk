@@ -395,8 +395,8 @@ TEST(UrmaBondTest, DatapathPostSendStoreAndPollCompletionRoundTrip)
     urma_jfs_wr_t copiedWr = {};
     urma_sge_t copiedSrc[1] = {};
     urma_sge_t copiedDst[1] = {};
-    int scheduledSendIdx = -1;
-    int scheduledTargetIdx = -1;
+    uint32_t scheduledSendIdx = BONDP_INVALID_IDX;
+    uint32_t scheduledTargetIdx = BONDP_INVALID_IDX;
 
     physicalJfsId.uasid = 0;
     ASSERT_EQ(0, bdp_p_vjetty_id_table_create(&fixture.ctx.p_vjetty_id_table, 8));
