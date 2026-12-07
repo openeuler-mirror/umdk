@@ -179,6 +179,12 @@ urma_status_t urma_get_jfce_cnt_info(urma_jfce_cnt_info_t *info_arr, uint32_t *c
 bool urma_perf_is_enabled(void);
 uint64_t urma_get_perf_timestamp(void);
 urma_status_t urma_step_perf(urma_perf_record_type_t type, uint64_t delta);
+/*
+ * Count a post_send_wr call entering a bare (non-bonding) device post interface,
+ * regardless of the post result. The per-thread 1ms window count is bucketed
+ * per power-of-two interval [1,2)...[1024,2048),[2048,INF) in urma_perf.
+ */
+void urma_perf_count_post_send(char *dev_name);
 
 #ifdef __cplusplus
 }

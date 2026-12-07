@@ -247,3 +247,30 @@ TEST(UrmaCoreTest, PerfThreadCleanupRunsOnWorkerExit)
     ASSERT_EQ(0, pthread_join(thread, nullptr));
     EXPECT_EQ(URMA_SUCCESS, urma_stop_perf());
 }
+
+TEST(UrmaCoreTest, PerfPostSendCntCountsBareDevicePostsPerWindow)
+{
+    char perfBuf[8192] = {};
+    uint32_t len = sizeof(perfBuf);
+    char bareDev[] = "urma_ut_dev";
+    char bondDev[] = "bonding_dev0";
+
+    /* bonding-device posts are not counted on the bare-device path */
+    EXPECT_EQ(URMA_SUCCESS, urma_start_perf());
+    urma_perf_count_post_send(bondDev);
+    urma_perf_count_post_send(bondDev);
+    EXPECT_EQ(URMA_SUCCESS, urma_get_perf_info(perfBuf, &len));
+    EXPECT_EQ(nullptr, strstr(perfBuf, "UB_POST_SEND_CNT"));
+
+    /* restart resets the stats and the counting window */
+    EXPECT_EQ(URMA_SUCCESS, urma_stop_perf());
+    EXPECT_EQ(URMA_SUCCESS, urma_start_perf());
+    urma_perf_count_post_send(bareDev);
+    urma_perf_count_post_send(bareDev);
+    usleep(2000); /* let the 1ms window expire */
+    urma_perf_count_post_send(bareDev); /* closes the window: one sample of 2 */
+    len = sizeof(perfBuf);
+    EXPECT_EQ(URMA_SUCCESS, urma_get_perf_info(perfBuf, &len));
+    EXPECT_NE(nullptr, strstr(perfBuf, "UB_POST_SEND_CNT"));
+    EXPECT_EQ(URMA_SUCCESS, urma_stop_perf());
+}

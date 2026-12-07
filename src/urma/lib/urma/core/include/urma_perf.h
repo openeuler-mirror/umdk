@@ -39,6 +39,9 @@ typedef enum urma_perf_type {
     URMA_PERF_RECORD_TYPE_MAX,
 } urma_perf_record_type_t;
 
+/* Interval number for post_send_wr per-1ms-window counting: [1,2),[2,4)...[1024,2048),[2048,INF) */
+#define URMA_POST_SEND_CNT_INTERVAL_NUM 12
+
 typedef struct urma_perf_stats {
     uint64_t retry_count;
     struct {
@@ -51,6 +54,13 @@ typedef struct urma_perf_stats {
         uint64_t p99;
         uint64_t p9999;
     } type_record[URMA_PERF_RECORD_TYPE_MAX];
+    /* post_send_wr calls per 1ms window, counted per power-of-two interval */
+    uint64_t post_send_cnt_sample_num; /* total number of closed 1ms windows */
+    uint64_t post_send_cnt_max;        /* max post_send_wr calls in a single 1ms window */
+    struct {
+        uint64_t lower;      /* interval lower bound (inclusive): [lower, lower * 2) */
+        uint64_t sample_num; /* number of 1ms windows whose post_send count falls in the interval */
+    } post_send_cnt_interval[URMA_POST_SEND_CNT_INTERVAL_NUM];
 } urma_perf_stats_t;
 
 /**
