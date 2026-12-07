@@ -315,7 +315,6 @@ int admin_cmd_agg(admin_config_t *cfg)
         {"add", cmd_agg_add},
         {"del", cmd_agg_del},
         {"expose", cmd_agg_expose},
-        {0},
     };
-    return exec_cmd(cfg, cmds);
+    return exec_cmd(cfg, cmds, ARRAY_SIZE(cmds));
 }

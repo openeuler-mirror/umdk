@@ -80,7 +80,7 @@ uint32_t bondp_user_tseg_total_len(const urma_user_tseg_t *ut);
 const urma_bond_user_tseg_ext_v0_t *bondp_user_tseg_get_ext(const urma_user_tseg_t *ut);
 
 /* Find the token_id of peer peer_idx == target_idx; 0 on success, -1 if not found. */
-int bondp_user_tseg_lookup_token(const urma_bond_user_tseg_ext_v0_t *ext, int target_idx,
+int bondp_user_tseg_lookup_token(const urma_bond_user_tseg_ext_v0_t *ext, uint32_t target_idx,
                                  uint32_t *token_id);
 
 /* Count the remote SGEs of one WR that run import-free via user_tseg. */
@@ -98,7 +98,7 @@ uint32_t jfs_wr_count_remote_user_tseg(const urma_jfs_wr_t *wr);
 urma_status_t bondp_clone_wr_user_tseg(urma_jfs_wr_t *wr, uint8_t *ut_ext_slots,
                                        uint32_t slot_stride, uint32_t *slot_idx, uint32_t max_slots);
 
-urma_status_t check_jfs_wr_path(urma_jfs_wr_t *wr, int send_idx, int target_idx);
+urma_status_t check_jfs_wr_path(urma_jfs_wr_t *wr, uint32_t send_idx, uint32_t target_idx);
 
 /**
  * Convert a virtual-form WR to physical form for path [send_idx, target_idx]:
@@ -110,7 +110,7 @@ urma_status_t check_jfs_wr_path(urma_jfs_wr_t *wr, int send_idx, int target_idx)
  *     import-free remote SGE, assigned in a fixed order (rw: src then dst,
  *     atomic: src then dst), the same order used by bondp_clone_wr_user_tseg.
  */
-void convert_jfs_vwr_to_pwr(urma_jfs_wr_t *wr, int send_idx, int target_idx,
+void convert_jfs_vwr_to_pwr(urma_jfs_wr_t *wr, uint32_t send_idx, uint32_t target_idx,
                             urma_user_tseg_t *bare_ut_scratch, urma_user_tseg_t **ut_ext_ptr_save);
 
 /**
@@ -121,7 +121,7 @@ void convert_jfs_vwr_to_pwr(urma_jfs_wr_t *wr, int send_idx, int target_idx,
 void convert_jfs_pwr_to_vwr(urma_jfs_wr_t *wr, urma_target_jetty_t *vtjetty,
                             urma_user_tseg_t **ut_ext_ptr_save);
 
-void convert_jfr_vwr_to_pwr(urma_jfr_wr_t *wr, int recv_idx);
+void convert_jfr_vwr_to_pwr(urma_jfr_wr_t *wr, uint32_t recv_idx);
 void convert_pcr_to_vcr(urma_cr_t *cr, bondp_context_t *bdp_ctx, uint32_t *msn);
 
 void bondp_set_cr_port_idx(urma_cr_t *cr, uint32_t port_idx);

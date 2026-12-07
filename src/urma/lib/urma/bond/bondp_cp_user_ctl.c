@@ -574,8 +574,8 @@ static int bondp_user_ctl_query_port_status(urma_context_t *ctx, urma_user_ctl_i
     return 0;
 }
 
-static int bondp_user_ctl_auto_skip_faulty(urma_context_t *ctx, urma_user_ctl_in_t *in,
-                                           urma_user_ctl_out_t *out)
+static int bondp_user_ctl_auto_skip_faulty(urma_context_t *ctx, const urma_user_ctl_in_t *in,
+                                           const urma_user_ctl_out_t *out)
 {
     (void)out;
 
@@ -659,8 +659,8 @@ static inline void bondp_put_jetty_ref(bondp_comp_t *comp)
     }
 }
 
-static int bondp_user_ctl_set_hot_pjetty_cnt(urma_context_t *ctx, urma_user_ctl_in_t *in,
-                                             urma_user_ctl_out_t *out)
+static int bondp_user_ctl_set_hot_pjetty_cnt(urma_context_t *ctx, const urma_user_ctl_in_t *in,
+                                             const urma_user_ctl_out_t *out)
 {
     (void)out;
 

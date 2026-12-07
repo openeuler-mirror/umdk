@@ -78,7 +78,7 @@ void bondp_set_port_status_bad(struct bondp_context *bdp_ctx, uint32_t local_idx
  * Whether every imported tjetty is registered for health checking. Caller
  * should hold ctx->mutex.
  */
-bool bondp_hc_tjettys_all_registered(struct bondp_context *bdp_ctx);
+bool bondp_hc_tjettys_all_registered(const struct bondp_context *bdp_ctx);
 
 #ifdef __cplusplus
 }
