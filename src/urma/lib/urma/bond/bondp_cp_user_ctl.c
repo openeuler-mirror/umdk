@@ -165,7 +165,7 @@ static int bondp_toggle_msn(urma_context_t *ctx, bool enable)
     }
 
     bondp_context_t *bdp_ctx = CONTAINER_OF_FIELD(ctx, bondp_context_t, v_ctx);
-    bdp_ctx->msn_enable = false;  // enable is false here
+    bdp_ctx->msn_enable = false; // enable is false here
     (void)pthread_mutex_unlock(&ctx->mutex);
     return 0;
 }
@@ -364,9 +364,8 @@ static int bondp_user_ctl_get_user_tseg(urma_context_t *ctx, urma_user_ctl_in_t 
     }
     size_t ext_len = bondp_calc_user_tseg_ext_len(peer_cnt);
 
-    urma_user_tseg_t *new_ut = (urma_user_tseg_t *)calloc(1, sizeof(urma_user_tseg_t) +
-                                                                sizeof(bondp_user_tseg_ext_priv_t) +
-                                                                ext_len);
+    urma_user_tseg_t *new_ut = (urma_user_tseg_t *)calloc(
+        1, sizeof(urma_user_tseg_t) + sizeof(bondp_user_tseg_ext_priv_t) + ext_len);
     if (new_ut == NULL) {
         URMA_LOG_ERR("Failed to alloc user tseg.\n");
         return -ENOMEM;
@@ -548,11 +547,11 @@ static int bondp_user_ctl_query_port_status(urma_context_t *ctx, urma_user_ctl_i
         (bondp_query_port_status_out_t *)(uintptr_t)out->addr;
 
     const uint32_t *enabled_indices = bdp_ctx->port_cfg_enable
-        ? bdp_ctx->port_cfg.enabled_indices
-        : bdp_ctx->enabled_indices;
+                                          ? bdp_ctx->port_cfg.enabled_indices
+                                          : bdp_ctx->enabled_indices;
     uint32_t enabled_count = bdp_ctx->port_cfg_enable
-        ? bdp_ctx->port_cfg.enabled_count
-        : bdp_ctx->enabled_count;
+                                 ? bdp_ctx->port_cfg.enabled_count
+                                 : bdp_ctx->enabled_count;
 
     query_out->port_count = 0;
     for (uint32_t i = 0; i < enabled_count; ++i) {
@@ -563,11 +562,12 @@ static int bondp_user_ctl_query_port_status(urma_context_t *ctx, urma_user_ctl_i
         }
         bondp_port_id_t pid = bondp_active_index_to_port_id(send_idx);
         bondp_port_status_t *ps = &query_out->port_status[query_out->port_count];
-        ps->chip_id  = pid.bs.chip_id;
-        ps->die_id   = pid.bs.die_id;
+        ps->chip_id = pid.bs.chip_id;
+        ps->die_id = pid.bs.die_id;
         ps->port_idx = pid.bs.port_idx;
-        ps->status   = atomic_load(&bdp_ctx->port_status_bad[send_idx])
-                       ? BONDP_PORT_STATUS_BAD : BONDP_PORT_STATUS_GOOD;
+        ps->status = atomic_load(&bdp_ctx->port_status_bad[send_idx])
+                         ? BONDP_PORT_STATUS_BAD
+                         : BONDP_PORT_STATUS_GOOD;
         ps->reserved = 0;
         query_out->port_count++;
     }

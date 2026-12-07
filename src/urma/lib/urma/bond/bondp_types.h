@@ -19,8 +19,8 @@
 #include <stdbool.h>
 
 #include "bondp_hash_table.h"
-#include "bondp_wr_buf.h"
 #include "bondp_topo_info.h"
+#include "bondp_wr_buf.h"
 #include "ub_list.h"
 #include "urma_private.h"
 #include "urma_types.h"
@@ -357,8 +357,8 @@ typedef struct bondp_p_target_jetty {
 
 typedef enum bondp_tjetty_flag_mask {
     BONDP_TJETTY_FLAG_SKIP_IMPORT_VJETTY = 0x1,
-    BONDP_TJETTY_FLAG_MSN_ENABLED        = 0x1 << 1,
-    BONDP_TJETTY_FLAG_HC_REGISTERED      = 0x1 << 2
+    BONDP_TJETTY_FLAG_MSN_ENABLED = 0x1 << 1,
+    BONDP_TJETTY_FLAG_HC_REGISTERED = 0x1 << 2
 } bondp_tjetty_flag_mask_t;
 
 typedef struct bondp_target_jetty {
@@ -368,7 +368,7 @@ typedef struct bondp_target_jetty {
     uint16_t p_tjetty_count; /* narrowed from uint32_t, <= URMA_UBAGG_DEV_MAX_NUM^2 */
     uint16_t hc_node_idx;    /* narrowed from uint32_t, < MAX_NODE_NUM */
     uint8_t active_count;    /* narrowed from uint32_t, <= URMA_UBAGG_DEV_MAX_NUM */
-    uint8_t mask; // mask value refer to bondp_tjetty_flag_mask_t
+    uint8_t mask;            // mask value refer to bondp_tjetty_flag_mask_t
     bondp_p_target_jetty_t p_tjettys[];
 } bondp_target_jetty_t;
 

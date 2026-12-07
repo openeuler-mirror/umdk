@@ -86,8 +86,9 @@ static uint64_t bondp_rnr_retry_delay_ms(const bondp_context_t *bdp_ctx, uint32_
             delay_ms <<= 1;
         }
     }
-    return delay_ms == UINT64_MAX ? delay_ms :
-        add_rnr_retry_jitter(delay_ms, bdp_ctx->rnr_retry_jitter_ratio);
+    return delay_ms == UINT64_MAX
+               ? delay_ms
+               : add_rnr_retry_jitter(delay_ms, bdp_ctx->rnr_retry_jitter_ratio);
 }
 
 static void resend_rnr_retry_wrs_async(bondp_worker_task_reason_t reason, void *arg)

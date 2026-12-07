@@ -12,11 +12,12 @@
 #include <sys/epoll.h>
 #include <time.h>
 
-#include "bondp_cp_tjetty.h"
 #include "ub_util.h"
 #include "urma_api.h"
 #include "urma_log.h"
 #include "urma_private.h"
+
+#include "bondp_cp_tjetty.h"
 #include "bondp_provider_ops.h"
 #include "bondp_types.h"
 
@@ -224,7 +225,7 @@ static bondp_port_id_t bondp_pjfr_to_port_id(const urma_jfr_t *p_jfr)
 }
 
 static int init_elment_vjetty(urma_async_event_t *v_event, urma_async_event_t *p_event,
-    bondp_port_id_t *port_id)
+                              bondp_port_id_t *port_id)
 {
     int ret = 0;
 
@@ -265,7 +266,7 @@ static int init_elment_vjetty(urma_async_event_t *v_event, urma_async_event_t *p
 }
 
 urma_status_t bondp_get_async_event_internal(urma_context_t *ctx, urma_async_event_t *v_event,
-    bondp_port_id_t *port_id)
+                                             bondp_port_id_t *port_id)
 {
     if (ctx == NULL || ctx->async_fd < 0 || v_event == NULL) {
         URMA_LOG_ERR("Invalid parameter\n");

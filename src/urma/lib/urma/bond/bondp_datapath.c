@@ -148,8 +148,8 @@ static urma_status_t comp_post_send(bondp_comp_t *comp, uint32_t send_idx, uint3
     return ret;
 }
 
-static urma_status_t comp_post_recv(bondp_comp_t *comp, uint32_t recv_idx, urma_jfr_wr_t *recv_wr, urma_jfr_wr_t **bad_wr,
-                                    int wr_count)
+static urma_status_t comp_post_recv(bondp_comp_t *comp, uint32_t recv_idx, urma_jfr_wr_t *recv_wr,
+                                    urma_jfr_wr_t **bad_wr, int wr_count)
 {
     if (bad_wr != NULL) {
         *bad_wr = NULL;
@@ -1086,7 +1086,7 @@ static urma_status_t bondp_post_send_wr_list_and_store(bondp_comp_t *bdp_comp,
         /* A hint-pinned WR ignores AUTO_SKIP BAD marks: the user explicitly
          * chose the remote port and takes the egress risk. */
         if (!bondp_jetty_port_usable(bdp_comp, send_idx,
-                                      auto_skip_active && hint == NULL)) {
+                                     auto_skip_active && hint == NULL)) {
             for (int i = 0; i < wr_total; i++) {
                 wr_buf_entry_hdr_t *hdr = (wr_buf_entry_hdr_t *)wr_entries[i];
                 hdr->entry_type = 0;
@@ -1263,7 +1263,7 @@ static urma_status_t bondp_post_send_wr_by_hint(bondp_comp_t *bdp_comp, urma_jfs
 }
 
 urma_status_t bondp_post_jfs_wr(urma_jfs_t *jfs, bondp_wr_hint_t *hint,
-                                     urma_jfs_wr_t *wr, urma_jfs_wr_t **bad_wr)
+                                urma_jfs_wr_t *wr, urma_jfs_wr_t **bad_wr)
 {
     if (wr == NULL || bad_wr == NULL) {
         return URMA_EINVAL;
@@ -1297,7 +1297,7 @@ urma_status_t bondp_post_jfs_wr(urma_jfs_t *jfs, bondp_wr_hint_t *hint,
 }
 
 urma_status_t bondp_post_jetty_send_wr(urma_jetty_t *jetty, bondp_wr_hint_t *hint,
-                                            urma_jfs_wr_t *wr, urma_jfs_wr_t **bad_wr)
+                                       urma_jfs_wr_t *wr, urma_jfs_wr_t **bad_wr)
 {
     if (wr == NULL || bad_wr == NULL) {
         return URMA_EINVAL;
@@ -1790,7 +1790,7 @@ static urma_status_t bondp_post_recv_wr_by_port(bondp_comp_t *bdp_comp, urma_jfr
 }
 
 urma_status_t bondp_post_jfr_wr(urma_jfr_t *jfr, bondp_wr_hint_t *hint,
-                                     urma_jfr_wr_t *wr, urma_jfr_wr_t **bad_wr)
+                                urma_jfr_wr_t *wr, urma_jfr_wr_t **bad_wr)
 {
     if (wr == NULL || bad_wr == NULL) {
         return URMA_EINVAL;
@@ -1824,7 +1824,7 @@ urma_status_t bondp_post_jfr_wr(urma_jfr_t *jfr, bondp_wr_hint_t *hint,
 }
 
 urma_status_t bondp_post_jetty_recv_wr(urma_jetty_t *jetty, bondp_wr_hint_t *hint,
-                                            urma_jfr_wr_t *wr, urma_jfr_wr_t **bad_wr)
+                                       urma_jfr_wr_t *wr, urma_jfr_wr_t **bad_wr)
 {
     if (wr == NULL || bad_wr == NULL) {
         return URMA_EINVAL;
@@ -1963,7 +1963,7 @@ static void resend_matched_jfs_wrs(bondp_comp_t *bdp_comp, uint64_t base_wr_id,
         }
         atomic_fetch_sub(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
         if (bondp_resend_jfs_wr(bdp_comp, resend_wr_entry,
-                               resend_send_idx, resend_target_idx) != 0) {
+                                resend_send_idx, resend_target_idx) != 0) {
             URMA_LOG_ERR_RL("Failed to resend %s jfs wr, wr_id=%lu\n", reason, resend_wr_id);
         }
     }
@@ -2055,7 +2055,7 @@ void bondp_coldhot_replay_pending(bondp_comp_t *bdp_comp)
         }
         wr_entry->cold_pending = false;
         if (bondp_resend_jfs_wr_impl(bdp_comp, wr_entry,
-                                    new_send_idx, new_target_idx, false) != 0) {
+                                     new_send_idx, new_target_idx, false) != 0) {
             wr_entry->cold_pending = true;
         }
     }
