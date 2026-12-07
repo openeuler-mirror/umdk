@@ -24,6 +24,7 @@
 #include "urma_ubagg.h"
 
 #include "perftest_parameters.h"
+#include "perftest_run_test.h"
 #include "perftest_resources.h"
 
 #define PERFTEST_DEF_ACCESS (URMA_ACCESS_READ | URMA_ACCESS_WRITE | URMA_ACCESS_ATOMIC)
@@ -2655,10 +2656,18 @@ free_tposted:
 
 static inline void destroy_run_ctx(perftest_context_t *ctx)
 {
+    stop_duration_timer();
+
     free(ctx->run_ctx.ccnt);
     free(ctx->run_ctx.scnt);
     free(ctx->run_ctx.tcompleted);
     free(ctx->run_ctx.tposted);
+
+    ctx->run_ctx.ccnt = NULL;
+    ctx->run_ctx.scnt = NULL;
+    ctx->run_ctx.tcompleted = NULL;
+    ctx->run_ctx.tposted = NULL;
+
     ctx->run_ctx.duration = 0;
     ctx->run_ctx.state = WARMUP_STATE;
     ctx->run_ctx.rid = 0;
