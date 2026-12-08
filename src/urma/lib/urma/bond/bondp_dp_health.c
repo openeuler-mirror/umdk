@@ -23,6 +23,7 @@
 #include "bondp_topo_info.h"
 #include "bondp_types.h"
 #include "bondp_worker.h"
+#include "ubagg_ioctl.h"
 
 #include "bondp_dp_health.h"
 
@@ -76,6 +77,10 @@ typedef struct bondp_hc_path {
 
 typedef struct bondp_hc_node {
     uint32_t node_idx;
+    /* Protected by node_map_lock; a slot's key is never reused. */
+    bool key_valid;
+    uint32_t super_node_id;
+    uint32_t node_id;
     uint16_t path_cnt;
     uint16_t path_cap;
     pthread_rwlock_t lock;
@@ -96,6 +101,8 @@ struct bondp_hc_ctx {
     /* Sticky CR-status print flag, set every HC_STATUS_PRINT_INTERVAL rounds, cleared
      * only after hc_print_cr_status has actually printed at least one CR. */
     bool probe_print_pending;
+    pthread_mutex_t node_map_lock;
+    /* Fixed initialized slot capacity, independent of kernel node IDs. */
     uint32_t node_num;
     bondp_hc_node_t nodes[MAX_NODE_NUM];
 };
@@ -647,6 +654,7 @@ static void hc_probe_fn(bondp_worker_task_reason_t reason, void *arg)
 static int hc_init_node(bondp_hc_node_t *node, uint32_t node_idx)
 {
     node->node_idx = node_idx;
+    node->key_valid = false;
     ub_list_init(&node->tjetty_list);
     node->paths = NULL;
     node->path_cnt = 0;
@@ -702,24 +710,18 @@ static void hc_destroy_nodes(bondp_hc_ctx_t *hc_ctx)
         hc_destroy_node(&hc_ctx->nodes[i]);
     }
     hc_ctx->node_num = 0;
+    pthread_mutex_destroy(&hc_ctx->node_map_lock);
 }
 
-static int hc_init_nodes(bondp_hc_ctx_t *hc_ctx, bool *has_nodes)
+static int hc_init_nodes(bondp_hc_ctx_t *hc_ctx)
 {
-    uint32_t node_num = bondp_topo_get_node_num();
     uint32_t init_node_num = 0;
 
-    *has_nodes = false;
-    if (node_num == 0) {
-        URMA_LOG_DEBUG("No topo node for health check, skip probe task.\n");
-        return 0;
-    }
-    if (node_num > MAX_NODE_NUM) {
-        URMA_LOG_ERR("Invalid topo node num for health check, node_num=%u.\n", node_num);
+    if (pthread_mutex_init(&hc_ctx->node_map_lock, NULL) != 0) {
         return -1;
     }
 
-    for (uint32_t i = 0; i < node_num; ++i) {
+    for (uint32_t i = 0; i < MAX_NODE_NUM; ++i) {
         int ret = hc_init_node(&hc_ctx->nodes[i], i);
         if (ret != 0) {
             URMA_LOG_ERR("Failed to init health check node, node_idx=%u.\n", i);
@@ -728,8 +730,7 @@ static int hc_init_nodes(bondp_hc_ctx_t *hc_ctx, bool *has_nodes)
         init_node_num++;
     }
 
-    hc_ctx->node_num = node_num;
-    *has_nodes = true;
+    hc_ctx->node_num = MAX_NODE_NUM;
     return 0;
 
 ERR_DESTROY_NODES:
@@ -737,7 +738,35 @@ ERR_DESTROY_NODES:
         hc_destroy_node(&hc_ctx->nodes[i]);
     }
     hc_ctx->node_num = 0;
+    pthread_mutex_destroy(&hc_ctx->node_map_lock);
     return -1;
+}
+
+static bondp_hc_node_t *hc_get_node(bondp_hc_ctx_t *hc_ctx, uint32_t super_node_id, uint32_t node_id)
+{
+    bondp_hc_node_t *node = NULL;
+    bondp_hc_node_t *free_node = NULL;
+
+    pthread_mutex_lock(&hc_ctx->node_map_lock);
+    for (uint32_t i = 0; i < hc_ctx->node_num; ++i) {
+        bondp_hc_node_t *entry = &hc_ctx->nodes[i];
+        if (!entry->key_valid) {
+            if (free_node == NULL) {
+                free_node = entry;
+            }
+        } else if (entry->super_node_id == super_node_id && entry->node_id == node_id) {
+            node = entry;
+            break;
+        }
+    }
+    if (node == NULL && free_node != NULL) {
+        free_node->super_node_id = super_node_id;
+        free_node->node_id = node_id;
+        free_node->key_valid = true;
+        node = free_node;
+    }
+    pthread_mutex_unlock(&hc_ctx->node_map_lock);
+    return node;
 }
 
 static void hc_destroy_probe_resource(bondp_hc_ctx_t *hc_ctx, int local_idx)
@@ -946,13 +975,8 @@ int bondp_hc_init(bondp_context_t *bdp_ctx, const bondp_hc_cfg_t *cfg)
 
     hc_init_cfg(hc_ctx, cfg);
 
-    bool has_nodes = false;
-    ret = hc_init_nodes(hc_ctx, &has_nodes);
+    ret = hc_init_nodes(hc_ctx);
     if (ret != 0) {
-        goto ERR_FREE_CTX;
-    }
-    if (!has_nodes) {
-        URMA_LOG_INFO("No topo node for health check, skip mounting context.\n");
         goto ERR_FREE_CTX;
     }
 
@@ -1095,7 +1119,8 @@ static void hc_rollback_register_paths(bondp_hc_node_t *node, const bondp_target
 }
 
 int bondp_hc_register_tjetty(bondp_context_t *bdp_ctx, bondp_target_jetty_t *bdp_tjetty,
-                             const urma_bond_id_info_out_t *rjetty_info)
+                             const urma_bond_id_info_out_t *rjetty_info,
+                             const struct ubagg_topo_by_eid_out *topo)
 {
     if (bdp_ctx == NULL || bdp_tjetty == NULL || rjetty_info == NULL) {
         return -EINVAL;
@@ -1103,19 +1128,20 @@ int bondp_hc_register_tjetty(bondp_context_t *bdp_ctx, bondp_target_jetty_t *bdp
     if (bdp_ctx->hc_ctx == NULL || !rjetty_info->is_health_check_enable) {
         return 0;
     }
+    if (topo == NULL) {
+        return -EINVAL;
+    }
     if ((bdp_tjetty->mask & BONDP_TJETTY_FLAG_HC_REGISTERED) != 0) {
         return -1;
     }
 
     bondp_hc_ctx_t *hc_ctx = bdp_ctx->hc_ctx;
 
-    const urma_eid_t *dst_eid = &bdp_tjetty->v_tjetty.id.eid;
-    uint32_t node_idx = 0;
-    if (bondp_topo_query_node_idx(dst_eid, &node_idx) != 0) {
-        URMA_LOG_WARN("Failed to resolve node id from eid, skip health check registration.\n");
+    bondp_hc_node_t *node = hc_get_node(hc_ctx, topo->super_node_id, topo->node_id);
+    if (node == NULL) {
         return 0;
     }
-    bondp_hc_node_t *node = &hc_ctx->nodes[node_idx];
+    uint32_t node_idx = node->node_idx;
 
     urma_import_seg_flag_t flag = {
         .bs.cacheable = URMA_NON_CACHEABLE,

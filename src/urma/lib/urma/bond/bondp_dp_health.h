@@ -20,6 +20,7 @@ struct bondp_context;
 struct bondp_target_jetty;
 struct urma_bond_seg_info_out;
 struct urma_bond_id_info_out;
+struct ubagg_topo_by_eid_out;
 
 #define BONDP_HC_DEFAULT_PROBE_INTERVAL_MS (1000)
 #define BONDP_HC_DEFAULT_BATCH_NODE_NUM    (8)
@@ -42,13 +43,14 @@ int bondp_hc_start(struct bondp_context *bdp_ctx, uint8_t priority);
 void bondp_hc_uninit(struct bondp_context *bdp_ctx);
 
 /**
- * Register a target jetty for health path tracking. The peer topo node is
- * resolved by the target EID. Health check segments are imported at the node
+ * Register a target jetty for health path tracking using the topology result
+ * queried during import. Health check segments are imported at the node
  * level (hc_tseg) and shared across tjettys targeting the same remote node.
  */
 int bondp_hc_register_tjetty(struct bondp_context *bdp_ctx,
                              struct bondp_target_jetty *bdp_tjetty,
-                             const struct urma_bond_id_info_out *rjetty_info);
+                             const struct urma_bond_id_info_out *rjetty_info,
+                             const struct ubagg_topo_by_eid_out *topo);
 
 /**
  * Unregister a target jetty from health path tracking.

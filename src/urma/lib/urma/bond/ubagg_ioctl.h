@@ -19,13 +19,6 @@
 
 #define UBAGG_MAX_DEV_NAME_LEN (64)
 
-struct ubagg_set_topo_info {
-    struct {
-        void *topo;
-        uint32_t topo_num;
-    } in;
-};
-
 typedef enum ubagg_userctl_opcode {
     GET_SLAVE_DEVICE = 1,
     GET_TOPO_INFO = 2,
@@ -33,6 +26,7 @@ typedef enum ubagg_userctl_opcode {
     GET_SEG_CTX = 10,
     FAILBACK_START = 11,
     FAILBACK_RESULT = 12,
+    GET_TOPO_BY_EID = 13,
 } ubagg_userctl_opcode_t;
 
 typedef struct bondp_physical_device {
@@ -47,8 +41,19 @@ typedef struct bondp_userctl_physical_device_out {
     bondp_physical_device_t physical_devs[IODIE_NUM];
 } bondp_userctl_physical_device_out_t;
 
-struct ubagg_topo_info_out {
-    bondp_topo_node_t topo_info[MAX_NODE_NUM];
-    uint32_t node_num;
+/* Must match the ubagg kernel GET_TOPO_BY_EID user_ctl ABI. */
+struct ubagg_topo_by_eid_in {
+    urma_eid_t eid; /* aggregation, primary, or port EID */
+};
+
+struct ubagg_topo_by_eid_out {
+    uint32_t type;
+    uint32_t super_node_id;
+    uint32_t node_id;
+    uint32_t is_current;
+    uint32_t dev_idx;
+    /* Row is a current-node port and column is a matched-node port. */
+    bool links[IODIE_NUM * PORT_NUM][IODIE_NUM * PORT_NUM];
+    bondp_topo_agg_dev_t agg_dev;
 };
 #endif // UBAGG_IOCTL_H
