@@ -436,8 +436,8 @@ static void hc_print_cr_status(bondp_hc_ctx_t *hc_ctx, int local_idx, const urma
 
     hc_decode_user_ctx(cr->user_ctx, &node_idx, &target_idx);
     URMA_LOG_DEBUG_RL("Health probe cr status: round=%u, node_idx=%u, path=[%u, %u], cr_status=%d.\n",
-                     hc_ctx->probe_round, node_idx, (uint32_t)local_idx, target_idx,
-                     (int)cr->status);
+                      hc_ctx->probe_round, node_idx, (uint32_t)local_idx, target_idx,
+                      (int)cr->status);
     /* Clear only after a print, so a CR-less trigger round does not consume it. */
     hc_ctx->probe_print_pending = false;
 }
