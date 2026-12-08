@@ -254,7 +254,7 @@ static void admin_print_res_dev(struct nlattr *head, int len)
             }
             case UBCORE_RES_DEV_JETTY_CNT: {
                 (void)printf("\n---------JETTY---------\n");
-                (void)printf("jetty_cnt             :%u \n", nla_get_u32(nla));
+                (void)printf("jetty_cnt           :%u \n", nla_get_u32(nla));
                 break;
             }
             case UBCORE_RES_DEV_JTGRP_CNT: {
