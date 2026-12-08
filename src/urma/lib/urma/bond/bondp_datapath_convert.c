@@ -984,7 +984,7 @@ void convert_pcr_to_vcr(urma_cr_t *cr, bondp_context_t *bdp_ctx, uint32_t *msn)
         decode_imm_data(cr->imm_data, &cr->opcode, msn, &cr->remote_id.id, &cr->imm_data, msn_enable);
 
         urma_eid_t bonding_eid;
-        if (bondp_topo_query_bonding_eid(&cr->remote_id.eid, &bonding_eid) == 0) {
+        if (bondp_topo_query_bonding_eid(&bdp_ctx->v_ctx, &cr->remote_id.eid, &bonding_eid) == 0) {
             cr->remote_id.eid = bonding_eid;
         }
     } else {

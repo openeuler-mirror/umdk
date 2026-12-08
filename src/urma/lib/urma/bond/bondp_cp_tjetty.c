@@ -20,6 +20,7 @@
 #include "bondp_dp_health.h"
 #include "bondp_topo_info.h"
 #include "bondp_types.h"
+#include "ubagg_ioctl.h"
 #include "urma_ubagg.h"
 
 #include "bondp_cp_tjetty.h"
@@ -568,15 +569,11 @@ static int bondp_unimport_pjetty(bondp_target_jetty_t *bdp_tjetty)
     return ret;
 }
 
-static int bondp_rebuild_connected_by_topo(const urma_eid_t *dst_eid, urma_bond_id_info_out_t *info)
+static void bondp_rebuild_connected_by_topo(const struct ubagg_topo_by_eid_out *topo,
+                                            urma_bond_id_info_out_t *info)
 {
     bool connected[TOPO_CONNECTED_MAX_NUM][TOPO_CONNECTED_MAX_NUM] = {0};
-    if (dst_eid == NULL || info == NULL) {
-        return -1;
-    }
-    if (bondp_topo_query_linked_port(dst_eid, connected) != 0) {
-        return -1;
-    }
+    bondp_topo_fill_connected(topo, connected);
 
     (void)memset(info->connected, 0, sizeof(info->connected));
     for (uint32_t i = 0; i < URMA_UBAGG_DEV_MAX_NUM; ++i) {
@@ -586,7 +583,6 @@ static int bondp_rebuild_connected_by_topo(const urma_eid_t *dst_eid, urma_bond_
             }
         }
     }
-    return 0;
 }
 
 urma_target_jetty_t *bondp_import_jetty(urma_context_t *ctx, urma_rjetty_t *rjetty, urma_token_t *token_value)
@@ -650,10 +646,12 @@ urma_target_jetty_t *bondp_import_jetty(urma_context_t *ctx, urma_rjetty_t *rjet
         goto UNIMPORT_VJETTY;
     }
 
-    if (bondp_rebuild_connected_by_topo(&rjetty->jetty_id.eid, &rvjetty_info) != 0) {
+    struct ubagg_topo_by_eid_out topo;
+    if (bondp_topo_query(ctx, &rjetty->jetty_id.eid, &topo) != 0) {
         URMA_LOG_ERR("Failed to rebuild connected matrix by topo.\n");
         goto UNIMPORT_VJETTY;
     }
+    bondp_rebuild_connected_by_topo(&topo, &rvjetty_info);
 
     if (bondp_tjetty_ensure_paths(&bdp_tjetty, bdp_ctx, &rvjetty_info) != 0) {
         goto UNIMPORT_VJETTY;
@@ -674,7 +672,7 @@ urma_target_jetty_t *bondp_import_jetty(urma_context_t *ctx, urma_rjetty_t *rjet
     }
     /* Health check is only supported for RM transport mode. */
     if (bdp_tjetty->v_tjetty.trans_mode == URMA_TM_RM &&
-        bondp_hc_register_tjetty(bdp_ctx, bdp_tjetty, &rvjetty_info) != 0) {
+        bondp_hc_register_tjetty(bdp_ctx, bdp_tjetty, &rvjetty_info, &topo) != 0) {
         URMA_LOG_ERR("Failed to register health check tjetty\n");
         goto UNIMPORT_PJETTY;
     }

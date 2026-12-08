@@ -1359,7 +1359,6 @@ TEST(UrmaBondTest, PublicUserCtlQueriesPortsAndJfceFds)
 
 TEST(UrmaBondTest, PublicUserCtlGetRjettyAndSegCtxUseMockIoctl)
 {
-    BondTopoMapCleanup topoCleanup;
     BondPublicApiFixture fixture;
     bondp_tseg_t inputTseg = {};
     urma_target_seg_t physicalSeg = {};
@@ -1377,14 +1376,7 @@ TEST(UrmaBondTest, PublicUserCtlGetRjettyAndSegCtxUseMockIoctl)
     /* the ext builder requires the physical jetty to share the virtual uasid */
     fixture.phyJetty[0].jetty_id.uasid = fixture.jetty.v_jetty.jetty_id.uasid;
 
-    bondp_topo_node_t topo[2] = {};
-    topo[0].is_current = true;
-    CopyEidToTopo(topo[0].agg_devs[0].agg_eid, MakeEid(0xa03));
-    CopyEidToTopo(topo[0].agg_devs[0].ues[0].primary_eid, MakeEid(0xa04));
-    CopyEidToTopo(topo[0].agg_devs[0].ues[0].port_eid[0], MakeEid(0xa05));
-    CopyEidToTopo(topo[1].agg_devs[0].agg_eid, fixture.jetty.v_jetty.jetty_id.eid);
-    topo[1].links[0][0] = true;
-    ASSERT_EQ(0, bondp_topo_init(topo, 2));
+    urma_test::SetHwMockIoctl(true, 0x100, 0x1000);
 
     out = MakeUserCtlOut(&rjetty, sizeof(rjetty));
     EXPECT_EQ(0, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_OPCODE_GET_RJETTY,
