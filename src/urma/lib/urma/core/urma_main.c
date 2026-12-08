@@ -817,7 +817,7 @@ urma_status_t urma_get_jfce_cnt_info(urma_jfce_cnt_info_t *info_arr, uint32_t *c
             continue;
         }
 
-        if (strlen(entry->d_name) >= URMA_MAX_NAME) {
+        if (strnlen(entry->d_name, URMA_MAX_NAME) >= URMA_MAX_NAME) {
             URMA_LOG_WARN("Device name %s is too long.\n", entry->d_name);
             (void)close(dev_fd);
             continue;
