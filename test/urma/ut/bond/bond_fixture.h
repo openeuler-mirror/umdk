@@ -145,18 +145,6 @@ struct BondProviderMockGuard {
     }
 };
 
-struct BondTopoMapCleanup {
-    BondTopoMapCleanup()
-    {
-        bondp_topo_uninit();
-    }
-
-    ~BondTopoMapCleanup()
-    {
-        bondp_topo_uninit();
-    }
-};
-
 inline uint64_t ReadAttrValue(const urma_cmd_attr_t &attr)
 {
     uint64_t value = 0;
@@ -227,32 +215,32 @@ inline void FillMockPhysicalDeviceInfo(uint64_t outAddr, uint32_t outLen)
     out->physical_devs[0].port_eid_idx[0] = 0;
 }
 
-inline void FillMockTopoInfo(uint64_t outAddr, uint32_t outLen)
+inline void FillMockTopoInfo(uint64_t inAddr, uint64_t outAddr, uint32_t outLen)
 {
-    if (outAddr == 0 || outLen < sizeof(ubagg_topo_info_out)) {
+    if (inAddr == 0 || outAddr == 0 || outLen < sizeof(ubagg_topo_by_eid_out)) {
         return;
     }
 
-    auto *out = reinterpret_cast<ubagg_topo_info_out *>(outAddr);
-    out->node_num = 1;
-    out->topo_info[0].is_current = true;
-    /* agg_eid is a byte array inside a packed struct: fill it through memcpy
-     * instead of an unaligned urma_eid_t pointer cast. */
-    urma_eid_t aggEid = {};
-    aggEid.in6.subnet_prefix = 0x51510000ULL;
-    aggEid.in6.interface_id = 0x61610000ULL;
-    std::memcpy(out->topo_info[0].agg_devs[0].agg_eid, &aggEid, sizeof(aggEid));
+    auto *in = reinterpret_cast<const ubagg_topo_by_eid_in *>(inAddr);
+    auto *out = reinterpret_cast<ubagg_topo_by_eid_out *>(outAddr);
+    *out = {};
+    out->node_id = 1;
+    out->links[0][0] = true;
+    std::memcpy(out->agg_dev.agg_eid, &in->eid, sizeof(in->eid));
 }
 
 inline void FillUserCtlOutput(urma_cmd_attr_t *attrs, uint32_t attrCount)
 {
     uint32_t opcode = 0;
+    uint64_t inAddr = 0;
     uint64_t outAddr = 0;
     uint32_t outLen = 0;
 
     for (uint32_t i = 0; i < attrCount; i++) {
         if (attrs[i].type == USER_CTL_IN_OPCODE) {
             opcode = static_cast<uint32_t>(ReadAttrValue(attrs[i]));
+        } else if (attrs[i].type == USER_CTL_IN_IN_ADDR) {
+            inAddr = ReadAttrValue(attrs[i]);
         } else if (attrs[i].type == USER_CTL_IN_OUT_ADDR) {
             outAddr = ReadAttrValue(attrs[i]);
         } else if (attrs[i].type == USER_CTL_IN_OUT_LEN) {
@@ -262,8 +250,8 @@ inline void FillUserCtlOutput(urma_cmd_attr_t *attrs, uint32_t attrCount)
 
     if (opcode == GET_SLAVE_DEVICE) {
         FillMockPhysicalDeviceInfo(outAddr, outLen);
-    } else if (opcode == GET_TOPO_INFO) {
-        FillMockTopoInfo(outAddr, outLen);
+    } else if (opcode == GET_TOPO_BY_EID) {
+        FillMockTopoInfo(inAddr, outAddr, outLen);
     } else if (opcode == GET_RJETTY) {
         FillMockBondIdInfo(outAddr, outLen);
     } else if (opcode == GET_SEG_CTX) {
@@ -538,6 +526,7 @@ struct BondPublicApiFixture {
     bondp_context_t otherBondCtx = {};
     urma_context_t phyCtx = {};
     urma_ops_t phyOps = {};
+    urma_provider_ops_t provider = {};
     urma_device_t dev = {};
     urma_device_t phyDev = {};
     urma_sysfs_dev_t sysfsDev = {};
@@ -563,6 +552,7 @@ struct BondPublicApiFixture {
           targetJfr(*reinterpret_cast<bondp_target_jetty_t *>(targetJfrStorage.data()))
     {
         urma_test::ResetHwMockState();
+        bondp_topo_cache_invalidate();
         g_mockPhysicalTokenAllocCount = 0;
         g_mockPhysicalTokenAllocFailAt = -1;
         g_mockPhysicalTokenFreeCount = 0;
@@ -572,6 +562,10 @@ struct BondPublicApiFixture {
         /* Public API smoke tests exercise stable outer branches; provider/device paths stay mocked by zero members. */
         std::snprintf(dev.name, sizeof(dev.name), "bond_ut");
         std::snprintf(phyDev.name, sizeof(phyDev.name), "bond_phy_ut");
+        provider.name = "bond_ut_fixture";
+        (void)urma_register_provider_ops(&provider);
+        dev.ops = &provider;
+        phyDev.ops = &provider;
         sysfsDev.dev_attr.dev_cap.max_jfc_depth = 8;
         sysfsDev.dev_attr.dev_cap.max_jfs_depth = 8;
         sysfsDev.dev_attr.dev_cap.max_jfr_depth = 8;
@@ -626,8 +620,10 @@ struct BondPublicApiFixture {
 
     ~BondPublicApiFixture()
     {
+        bondp_topo_cache_invalidate();
         bondp_seg_cache_uninit(&ctx);
         pthread_rwlock_destroy(&ctx.p_vjetty_id_table.lock);
+        (void)urma_unregister_provider_ops(&provider);
     }
 
     void InitComp(bondp_comp_t *comp, bondp_comp_type_t type)
@@ -1216,12 +1212,6 @@ inline urma_eid_t MakeEid(uint32_t id)
     eid.in6.subnet_prefix = 0x30000000ULL + id;
     eid.in6.interface_id = 0x40000000ULL + id;
     return eid;
-}
-
-inline void CopyEidToTopo(char dst[EID_LEN], const urma_eid_t &eid)
-{
-    static_assert(sizeof(urma_eid_t) == EID_LEN, "topo EID storage must match urma_eid_t");
-    std::memcpy(dst, &eid, EID_LEN);
 }
 
 struct BondWorkerGuard {
