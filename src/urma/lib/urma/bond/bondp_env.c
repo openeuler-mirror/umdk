@@ -90,7 +90,7 @@ static void read_env_balance_route(
         return;
     }
     const char *value = getenv(env_name);
-    if (value == NULL || strlen(value) > BONDP_ENV_LEN_MAX) {
+    if (value == NULL || strnlen(value, BONDP_ENV_LEN_MAX + 1) > BONDP_ENV_LEN_MAX) {
         memcpy(route, default_route, URMA_FAILOVER_LINK_NUM * sizeof(uint32_t));
         return;
     }
