@@ -7,11 +7,15 @@
  * History: 2025-07-21 add fused deep moe interface cpp file.
  */
 
+#include <cstdio>
 #include <string.h>
+#include "acl/acl_rt.h"
 #include "graph/types.h"
+#include "aclnn/opdev/op_errno.h"
 #include "aclnn/opdev/platform.h"
 #include "aclnnInner_fused_deep_moe.h"
 #include "aclnn_fused_deep_moe.h"
+#include "fused_deep_moe_workspace.h"
 
 namespace {
 static constexpr int32_t NNOPBASE_HCCL_SERVER_TYPE_AICPU = 0;
@@ -66,6 +70,18 @@ aclnnStatus aclnnFusedDeepMoe(
     aclOpExecutor *executor,
     aclrtStream stream)
 {
+    // The receive flags and ACKs can be read before this launch has written them.
+    // Initialize their reserved region on the same stream as the kernel.
+    constexpr auto recvBytes = Cam::FUSED_DEEP_MOE_RECV_WORKSPACE_BYTES;
+    if (workspace != nullptr && workspaceSize >= recvBytes && executor != nullptr) {
+        const aclError status = aclrtMemsetAsync(workspace, workspaceSize, 0, recvBytes, stream);
+        if (status != ACL_SUCCESS) {
+            std::fprintf(stderr, "FusedDeepMoe workspace initialization failed. aclError=%d\n",
+                         static_cast<int>(status));
+            return ACLNN_ERR_RUNTIME_ERROR;
+        }
+    }
+
     if (NnopbaseSetHcclServerType) {
         if (op::GetCurrentPlatformInfo().GetSocVersion() == op::SocVersion::ASCEND910B) {
             NnopbaseSetHcclServerType(executor, NNOPBASE_HCCL_SERVER_TYPE_AICPU);

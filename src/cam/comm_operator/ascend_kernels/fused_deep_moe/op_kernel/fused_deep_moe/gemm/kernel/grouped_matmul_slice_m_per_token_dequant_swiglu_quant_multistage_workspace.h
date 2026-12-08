@@ -21,6 +21,7 @@
 
 #include "post_swiglu_dynamic_quant.h"
 #include "../../../fused_deep_moe_base.h"
+#include "../../../fused_deep_moe_workspace.h"
 #include "../../fused_deep_moe_utils.h"
 
 constexpr uint32_t STATE_OFFSET = 512;
@@ -244,8 +245,7 @@ constexpr uint64_t FIRST_EXPERT_OUT_OFFSET =
 constexpr uint64_t FIRST_EXPERT_REGION_BYTES =
     FIRST_EXPERT_CORE_SLOT * FIRST_EXPERT_SLOT_BYTES +
     FIRST_EXPERT_SLOT_TOTAL * FIRST_EXPERT_OUT_STRIDE_BYTES;
-// RESERVED_WORKSPACE_SIZE on the host side. Kept as a literal because the kernel does not see it.
-static_assert(FIRST_EXPERT_ACK_OFFSET + FIRST_EXPERT_REGION_BYTES <= 512 * 1024,
+static_assert(FIRST_EXPERT_ACK_OFFSET + FIRST_EXPERT_REGION_BYTES <= Cam::FUSED_DEEP_MOE_RECV_WORKSPACE_BYTES,
               "first-expert region overflows the reserved workspace");
 // BlockMmad owns L1 [0, 384KB); the fold borrows the tail for its record tile.
 constexpr uint32_t FIRST_EXPERT_L1_OFFSET = 384 * 1024;
@@ -1841,50 +1841,29 @@ public:
     CATLASS_DEVICE
     void RecvCountLegacy(int64_t ubOffset)
     {
-        uint32_t recStatusNumPerCore = expertCntUp;
-        uint32_t startStatusIndex = 0;
-
-        int64_t subUbOffset = ubOffset;
-        AscendC::LocalTensor<int32_t> statusTensor_ = resource.ubBuf.template GetBufferByByte<int32_t>(subUbOffset);
-        subUbOffset += CEIL_UP(expertCntUp * UB_BLOCK_SIZE);
-        AscendC::LocalTensor<uint32_t> gatherTmpTensor =
-            (resource.ubBuf.template GetBufferByByte<uint32_t>(subUbOffset));
-        subUbOffset += CEIL_UP(UB_BLOCK_SIZE);
-        AscendC::LocalTensor<float> gatherMaskOutTensor = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
-        subUbOffset += CEIL_UP(expertCntUp * sizeof(float));
-        AscendC::LocalTensor<float> statusFp32Tensor_ = statusTensor_.ReinterpretCast<float>();
-        AscendC::LocalTensor<float> statusSumOutTensor = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
-        subUbOffset += CEIL_UP(UB_BLOCK_SIZE);
-        AscendC::LocalTensor<uint8_t> sumTmpTensor = resource.ubBuf.template GetBufferByByte<uint8_t>(subUbOffset);
-        subUbOffset += CEIL_UP(SUM_TMP_TENSOR_SIZE);
-        gatherTmpTensor.SetValue(0, 1);
-
-        uint32_t mask = 1;
-        uint64_t rsvdCnt = 0;
-        AscendC::SumParams sumParams{1, recStatusNumPerCore, recStatusNumPerCore};
-        float sumOfFlag = static_cast<float>(-1.0);
-        float minTarget = (sumTarget * recStatusNumPerCore) - (float)0.5;
-        float maxTarget = (sumTarget * recStatusNumPerCore) + (float)0.5;
-        AscendC::DataCopyParams intriParams{static_cast<uint16_t>(recStatusNumPerCore), 1,
-                                            static_cast<uint16_t>(stateOffset / UB_BLOCK_SIZE - 1), 0};
-        AscendC::GlobalTensor<float> windowInstatusFp32Tensor_;
-        windowInstatusFp32Tensor_.SetGlobalBuffer((__gm__ float *)GetWindStateAddrByRankId(epRankId));
-        AscendC::SetFlag<AscendC::HardEvent::S_V>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::S_V>(0);
-
-        while ((sumOfFlag < minTarget) || (sumOfFlag > maxTarget)) {
-            AscendC::DataCopy(statusFp32Tensor_, windowInstatusFp32Tensor_[startStatusIndex *
-                                                                           stateOffset / sizeof(float)], intriParams);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
-            AscendC::GatherMask(gatherMaskOutTensor, statusFp32Tensor_, gatherTmpTensor, true, mask,
-                                {1, (uint16_t)recStatusNumPerCore, 1, 0}, rsvdCnt);
-            AscendC::PipeBarrier<PIPE_V>();
-            AscendC::Sum(statusSumOutTensor, gatherMaskOutTensor, sumTmpTensor, sumParams);
-            AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
-            AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
-            sumOfFlag = statusSumOutTensor.GetValue(0);
-            if ((sumOfFlag < minTarget) || (sumOfFlag > maxTarget)) {
+        auto status = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
+        AscendC::GlobalTensor<int32_t> windowStatus;
+        windowStatus.SetGlobalBuffer((__gm__ int32_t *)GetWindStateAddrByRankId(epRankId));
+        const AscendC::DataCopyParams copyParams{static_cast<uint16_t>(expertCntUp), 1U,
+            static_cast<uint16_t>(stateOffset / UB_BLOCK_SIZE - 1), 0U};
+        const int32_t expectedFlag = state == 0 ? 0x3F800000 : 0;
+        uint32_t readyPrefix = 0;
+        // GetCumSumLegacy reads this same snapshot. Sum of the flag words can return NaN, and NaN
+        // passes an out-of-range check because both comparisons are false, so a core would build its
+        // prefix from a record that has not arrived. Each record's flag and count are published
+        // together; require every flag in this copy before consuming the counts.
+        while (readyPrefix < expertCntUp) {
+            AscendC::DataCopy(status, windowStatus, copyParams);
+            AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(0);
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(0);
+            for (readyPrefix = 0; readyPrefix < expertCntUp; ++readyPrefix) {
+                if (status.GetValue(readyPrefix * INT32_COUNT_PER_BLOCK) != expectedFlag) {
+                    break;
+                }
+            }
+            if (readyPrefix < expertCntUp) {
+                AscendC::SetFlag<AscendC::HardEvent::S_MTE2>(0);
+                AscendC::WaitFlag<AscendC::HardEvent::S_MTE2>(0);
                 SPIN_WAIT_CYCLES();
             }
         }

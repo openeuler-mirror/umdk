@@ -87,6 +87,9 @@ file(GLOB aclnn_src ${ASCEND_AUTOGEN_PATH}/aclnn*.cpp)
 npu_op_library(cust_opapi ACLNN
     ${aclnn_src}
 )
+target_include_directories(cust_opapi PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../op_kernel"
+)
 target_compile_options(cust_opapi PRIVATE
     -fvisibility=hidden
 )

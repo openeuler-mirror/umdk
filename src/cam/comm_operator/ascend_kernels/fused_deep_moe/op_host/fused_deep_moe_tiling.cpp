@@ -19,6 +19,7 @@
 #include "mc2_tiling_utils.h"
 #include "../op_kernel/fused_deep_moe_tiling_key.h"
 #include "../op_kernel/fused_deep_moe_tiling.h"
+#include "../op_kernel/fused_deep_moe_workspace.h"
 
 using namespace ge;
 using namespace Cam;
@@ -37,13 +38,6 @@ constexpr uint32_t GMM2_GROUP_M_CELLS = 72;
 constexpr uint32_t GMM2_GROUP_M_CELL_BYTES = 32;
 constexpr uint32_t L1_TILE_BYTE_SIZE = 32 * 1024;
 constexpr uint32_t CUBE_WORKSPACE_STAGE = 4;
-// Tail of the user workspace, shared with the kernel-side receive bookkeeping (the per-expert
-// records, the per-expert/per-core ready flags, and one private copy of each record per receive
-// core). The kernel addresses it with compile-time offsets, so this only has to be big enough.
-// Worst case is 16 local experts x 32 receive cores: 4KB base + 16*512B records + 16*32*512B flag
-// lines + 16*32*288B copies = 412KB. Round up to leave the region some slack.
-constexpr uint32_t RESERVED_WORKSPACE_SIZE = 512 * 1024;
-
 constexpr uint32_t INPUT_X_INDEX = 0;
 constexpr uint32_t INPUT_EXPERT_IDS_INDEX = 1;
 constexpr uint32_t INPUT_GMM1_WEIGHT_INDEX = 2;
@@ -741,8 +735,9 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *no
     }
     size_t expandIdxSize = CeilUp(batchSize * topK * sizeof(int32_t), GM_ALIGN_SIZE);
     size_t epSendCountSize = CeilUp(epRankSize * moeExpertNumPerRank * sizeof(int32_t), GM_ALIGN_SIZE);
-    size_t reservedSize = CeilUp(RESERVED_WORKSPACE_SIZE, GM_ALIGN_SIZE);
-    size_t offset = 0;
+    static_assert(FUSED_DEEP_MOE_RECV_WORKSPACE_BYTES % GM_ALIGN_SIZE == 0);
+    tilingData.workSpaceOffset.reservedOffset = 0;
+    size_t offset = FUSED_DEEP_MOE_RECV_WORKSPACE_BYTES;
 #ifdef ENABLE_REUSE_MEMORY
     tilingData.workSpaceOffset.shareX1TokenOffset = offset;
     tilingData.workSpaceOffset.shareX2TokenOffset = offset;
@@ -787,8 +782,7 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *no
     tilingData.workSpaceOffset.groupListOffset = tilingData.workSpaceOffset.y2TokenOffset + gmm2DepOutSize;
     tilingData.workSpaceOffset.expandIdxOffset = tilingData.workSpaceOffset.groupListOffset + groupListSize;
     tilingData.workSpaceOffset.epSendCountOffset = tilingData.workSpaceOffset.expandIdxOffset + expandIdxSize;
-    tilingData.workSpaceOffset.reservedOffset = tilingData.workSpaceOffset.epSendCountOffset + epSendCountSize;
-    size_t reservedSizeEnd = tilingData.workSpaceOffset.reservedOffset + reservedSize;
+    const size_t gmm2CStart = tilingData.workSpaceOffset.epSendCountOffset + epSendCountSize;
     // gmm2-moving-forward (deep fuse only): dedicated int32 C buffer, shared expert block at
     // the front followed by the routed groups. The C frontier (width h) overruns the swiglu
     // frontier (width gmm1HLen < h), so C must not stay in the swap region while the quant is
@@ -797,8 +791,8 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *no
     if (GMM2_MOVING_FORWARD && moeExpertNumPerRank != 1) {
         gmm2CSize = CeilUp((maxTokenNum + shareExpertTokenNum) * h * sizeof(int32_t), GM_ALIGN_SIZE);
     }
-    tilingData.workSpaceOffset.gmm2COffset = gmm2CSize == 0 ? 0 : reservedSizeEnd;
-    size_t usrSize = reservedSizeEnd + gmm2CSize;
+    tilingData.workSpaceOffset.gmm2COffset = gmm2CSize == 0 ? 0 : gmm2CStart;
+    size_t usrSize = gmm2CStart + gmm2CSize;
     workSpaces[0] = SYSTEM_NEED_WORKSPACE + usrSize;
     return ge::GRAPH_SUCCESS;
 }
