@@ -290,12 +290,9 @@ TEST(UrmaBondTest, PublicSegmentApisReleaseLastReferencesThroughStableFailures)
 
 TEST(UrmaBondTest, PublicImportSegmentUsesPhysicalProviderMocks)
 {
-    BondTopoMapCleanup topoCleanup;
     BondPublicApiFixture fixture;
-    bondp_topo_node_t topo[2] = {};
     urma_token_t token = {};
     urma_import_seg_flag_t flag = {};
-    urma_target_seg_t *target = nullptr;
     constexpr uint32_t kPeerCnt = 1;
     constexpr size_t kExtLen = sizeof(urma_bond_seg_ext_v0_t) +
                                sizeof(bondp_seg_peer_ctx_t) * kPeerCnt;
@@ -326,15 +323,9 @@ TEST(UrmaBondTest, PublicImportSegmentUsesPhysicalProviderMocks)
     entry.token_id = 0x72;
     std::memcpy(ext->data, &entry, sizeof(entry));
 
-    topo[0].is_current = true;
-    CopyEidToTopo(topo[0].agg_devs[0].agg_eid, MakeEid(0x800));
-    CopyEidToTopo(topo[0].agg_devs[0].ues[0].primary_eid, MakeEid(0x803));
-    CopyEidToTopo(topo[0].agg_devs[0].ues[0].port_eid[0], MakeEid(0x804));
-    CopyEidToTopo(topo[1].agg_devs[0].agg_eid, remote->ubva.eid);
-    topo[1].links[0][0] = true;
-    ASSERT_EQ(0, bondp_topo_init(topo, 2));
+    urma_test::SetHwMockIoctl(true, 0x100, 0x1000);
 
-    target = bondp_import_seg(&fixture.ctx.v_ctx, remote, &token, 0x300000, flag);
+    urma_target_seg_t *target = bondp_import_seg(&fixture.ctx.v_ctx, remote, &token, 0x300000, flag);
     ASSERT_NE(nullptr, target);
     EXPECT_EQ(&fixture.ctx.v_ctx, target->urma_ctx);
     EXPECT_EQ(0x300000U, target->mva);
@@ -354,10 +345,8 @@ TEST(UrmaBondTest, PublicImportSegmentUsesPhysicalProviderMocks)
 
 TEST(UrmaBondTest, PublicImportJettyUsesExtAndPhysicalProviderMocks)
 {
-    BondTopoMapCleanup topoCleanup;
     BondPublicApiFixture fixture;
     bondp_env_t fakeEnv = {};
-    bondp_topo_node_t topo[2] = {};
     urma_token_t token = {};
     urma_target_jetty_t *target = nullptr;
     auto *bondRemote = static_cast<bondp_rjetty_t *>(std::calloc(1, sizeof(bondp_rjetty_t)));
@@ -368,13 +357,7 @@ TEST(UrmaBondTest, PublicImportJettyUsesExtAndPhysicalProviderMocks)
     fixture.InitSinglePhysicalMember();
     fixture.ctx.enabled_count = 1;
     fixture.ctx.enabled_indices[0] = 0;
-    topo[0].is_current = true;
-    CopyEidToTopo(topo[0].agg_devs[0].agg_eid, MakeEid(0x810));
-    CopyEidToTopo(topo[0].agg_devs[0].ues[0].primary_eid, MakeEid(0x820));
-    CopyEidToTopo(topo[0].agg_devs[0].ues[0].port_eid[0], MakeEid(0x821));
-    CopyEidToTopo(topo[1].agg_devs[0].agg_eid, MakeEid(0x811));
-    topo[1].links[0][0] = true;
-    ASSERT_EQ(0, bondp_topo_init(topo, 2));
+    urma_test::SetHwMockIoctl(true, 0x100, 0x1000);
     fakeEnv.enable_health_check = false;
     g_bondp_env = fakeEnv;
 
@@ -414,7 +397,6 @@ TEST(UrmaBondTest, PublicImportJettyUsesMockIoctlAndPhysicalProvider)
     bondp_env_t fakeEnv = {};
     urma_rjetty_t rjetty = {};
     urma_token_t token = {};
-    urma_target_jetty_t *target = nullptr;
 
     fixture.InitSinglePhysicalMember();
     fixture.ctx.v_ctx.dev_fd = 7;
@@ -427,7 +409,7 @@ TEST(UrmaBondTest, PublicImportJettyUsesMockIoctlAndPhysicalProvider)
     rjetty.trans_mode = URMA_TM_RC;
     rjetty.type = URMA_JETTY;
 
-    target = bondp_import_jetty(&fixture.ctx.v_ctx, &rjetty, &token);
+    urma_target_jetty_t *target = bondp_import_jetty(&fixture.ctx.v_ctx, &rjetty, &token);
     ASSERT_NE(nullptr, target);
     EXPECT_EQ(1, urma_test::GetHwMockState().importJettyCount);
     EXPECT_EQ(URMA_JETTY, target->type);
@@ -515,50 +497,11 @@ TEST(UrmaBondTest, PublicProviderOpsRejectInvalidState)
 
 }
 
-TEST(UrmaBondTest, PublicProviderCreateContextUsesCachedTopoAndMockPhysicalContext)
-{
-    BondPublicApiFixture fixture;
-    bondp_env_t fakeEnv = {};
-    urma_context_t *createdCtx = nullptr;
-
-    fixture.ctx.v_ctx.dev_fd = 7;
-    BondProviderMockGuard mockGuard(&fakeEnv, &fixture.phyDev, &fixture.phyOps);
-    BondTopoMapCleanup topoCleanup;
-    bondp_topo_node_t topo = {};
-    topo.is_current = true;
-    ASSERT_EQ(0, bondp_topo_init(&topo, 1));
-    urma_test::SetHwMockIoctl(true, 0xd10, 0xd100);
-
-    createdCtx = bondp_create_context(&fixture.dev, 0, 7);
-    ASSERT_NE(nullptr, createdCtx);
-    EXPECT_GT(urma_test::GetHwMockState().ioctlCount, 0);
-    EXPECT_EQ(1, g_mockCreateContextCount);
-    EXPECT_EQ(URMA_SUCCESS, bondp_delete_context(createdCtx));
-}
-
-TEST(UrmaBondTest, PublicProviderCreateContextLoadsTopoFromMockUserCtl)
-{
-    BondPublicApiFixture fixture;
-    bondp_env_t fakeEnv = {};
-    urma_context_t *createdCtx = nullptr;
-
-    BondProviderMockGuard mockGuard(&fakeEnv, &fixture.phyDev, &fixture.phyOps);
-    BondTopoMapCleanup topoCleanup;
-    urma_test::SetHwMockIoctl(true, 0xd20, 0xd200);
-
-    createdCtx = bondp_create_context(&fixture.dev, 0, 7);
-    ASSERT_NE(nullptr, createdCtx);
-    EXPECT_TRUE(bondp_topo_is_initialized());
-    EXPECT_EQ(1U, bondp_topo_get_node_num());
-    EXPECT_EQ(URMA_SUCCESS, bondp_delete_context(createdCtx));
-}
-
 TEST(UrmaBondTest, PublicProviderCreateContextCleansVirtualContextOnStableFailures)
 {
     BondPublicApiFixture fixture;
     bondp_env_t fakeEnv = {};
     BondProviderMockGuard mockGuard(&fakeEnv, &fixture.phyDev, &fixture.phyOps);
-    BondTopoMapCleanup topoCleanup;
 
     urma_test::SetHwMockIoctl(true, 0xd30, 0xd300);
     g_mockEpollCreateFail = true;
@@ -576,12 +519,8 @@ TEST(UrmaBondTest, PublicProviderCreateContextPropagatesPhysicalContextFailures)
     BondPublicApiFixture fixture;
     bondp_env_t fakeEnv = {};
     BondProviderMockGuard mockGuard(&fakeEnv, &fixture.phyDev, &fixture.phyOps);
-    BondTopoMapCleanup topoCleanup;
 
     urma_test::SetHwMockIoctl(true, 0xd40, 0xd400);
-    bondp_topo_node_t topo = {};
-    topo.is_current = true;
-    ASSERT_EQ(0, bondp_topo_init(&topo, 1));
 
     g_mockCreateContextFail = true;
     EXPECT_EQ(nullptr, bondp_create_context(&fixture.dev, 0, 7));
@@ -600,10 +539,6 @@ TEST(UrmaBondTest, PublicProviderDeleteContextPropagatesPhysicalDeleteFailure)
     urma_context_t *createdCtx = nullptr;
 
     BondProviderMockGuard mockGuard(&fakeEnv, &fixture.phyDev, &fixture.phyOps);
-    BondTopoMapCleanup topoCleanup;
-    bondp_topo_node_t topo = {};
-    topo.is_current = true;
-    ASSERT_EQ(0, bondp_topo_init(&topo, 1));
     urma_test::SetHwMockIoctl(true, 0xd50, 0xd500);
 
     createdCtx = bondp_create_context(&fixture.dev, 0, 7);
@@ -727,10 +662,10 @@ TEST(UrmaBondTest, HealthV2PublicApisHonorDisabledAndInvalidContracts)
     EXPECT_EQ(0, bondp_hc_fill_seg_info(&fixture.ctx, &segInfo, &enabled));
     EXPECT_FALSE(enabled);
 
-    EXPECT_EQ(-EINVAL, bondp_hc_register_tjetty(nullptr, &fixture.target, &idInfo));
-    EXPECT_EQ(-EINVAL, bondp_hc_register_tjetty(&fixture.ctx, nullptr, &idInfo));
-    EXPECT_EQ(-EINVAL, bondp_hc_register_tjetty(&fixture.ctx, &fixture.target, nullptr));
-    EXPECT_EQ(0, bondp_hc_register_tjetty(&fixture.ctx, &fixture.target, &idInfo));
+    EXPECT_EQ(-EINVAL, bondp_hc_register_tjetty(nullptr, &fixture.target, &idInfo, nullptr));
+    EXPECT_EQ(-EINVAL, bondp_hc_register_tjetty(&fixture.ctx, nullptr, &idInfo, nullptr));
+    EXPECT_EQ(-EINVAL, bondp_hc_register_tjetty(&fixture.ctx, &fixture.target, nullptr, nullptr));
+    EXPECT_EQ(0, bondp_hc_register_tjetty(&fixture.ctx, &fixture.target, &idInfo, nullptr));
     bondp_hc_unregister_tjetty(&fixture.ctx, &fixture.target);
     bondp_hc_unregister_tjetty(&fixture.ctx, nullptr);
 

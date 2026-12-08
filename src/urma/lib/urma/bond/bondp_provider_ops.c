@@ -127,50 +127,11 @@ urma_status_t bondp_init(urma_init_attr_t *conf)
 
 urma_status_t bondp_uninit(void)
 {
-    bondp_topo_uninit();
+    bondp_topo_cache_invalidate();
     bondp_coldhot_stop();
     bondp_worker_destroy();
 
     return URMA_SUCCESS;
-}
-
-static int get_topo_info_from_ko(bondp_context_t *bdp_ctx)
-{
-    static pthread_mutex_t topo_init_mutex = PTHREAD_MUTEX_INITIALIZER;
-    int ret = -1;
-
-    (void)pthread_mutex_lock(&topo_init_mutex);
-    if (bondp_topo_is_initialized()) {
-        ret = 0;
-        goto OUT;
-    }
-    struct ubagg_topo_info_out *info_out = calloc(1, sizeof(*info_out));
-    if (info_out == NULL) {
-        URMA_LOG_ERR("Failed to alloc topo info buffer\n");
-        goto OUT;
-    }
-    urma_user_ctl_in_t in = {
-        .opcode = GET_TOPO_INFO,
-    };
-    urma_user_ctl_out_t out = {
-        .addr = (uint64_t)info_out,
-        .len = sizeof(*info_out),
-    };
-    urma_udrv_t data = {0};
-    if (urma_cmd_user_ctl(&bdp_ctx->v_ctx, &in, &out, &data) != 0) {
-        URMA_LOG_ERR("Failed to get topo info, change to general mode\n");
-        free(info_out);
-        goto OUT;
-    }
-    ret = bondp_topo_init(info_out->topo_info, info_out->node_num);
-    free(info_out);
-    if (ret != 0) {
-        URMA_LOG_ERR("Failed to create topo map\n");
-    }
-
-OUT:
-    (void)pthread_mutex_unlock(&topo_init_mutex);
-    return ret;
 }
 
 static int bondp_create_vcontext(bondp_context_t *bdp_ctx, urma_device_t *dev, uint32_t eid_index, int dev_fd)
@@ -496,11 +457,6 @@ urma_context_t *bondp_create_context(urma_device_t *dev, uint32_t eid_index, int
         goto FREE_CONTEXT;
     }
 
-    if (get_topo_info_from_ko(bdp_ctx) != 0) {
-        URMA_LOG_ERR("Failed to get topo info, change to general mode\n");
-        goto DELETE_VCONTEXT;
-    }
-
     ret = bondp_create_pcontext(bdp_ctx, bdp_ctx->bonding_mode, bdp_ctx->bonding_level);
     if (ret != 0) {
         URMA_LOG_ERR("Failed to create pctx\n");
@@ -521,7 +477,6 @@ urma_context_t *bondp_create_context(urma_device_t *dev, uint32_t eid_index, int
 
 DELETE_PCONTEXT:
     bondp_delete_pcontext(bdp_ctx);
-DELETE_VCONTEXT:
     bondp_delete_vcontext(bdp_ctx);
 FREE_CONTEXT:
     (void)pthread_rwlock_destroy(&bdp_ctx->vjetty_list_lock);

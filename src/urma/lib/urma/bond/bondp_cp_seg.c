@@ -20,6 +20,7 @@
 
 #include "bondp_topo_info.h"
 #include "bondp_types.h"
+#include "ubagg_ioctl.h"
 
 #include "bondp_cp_seg.h"
 
@@ -610,13 +611,16 @@ static int bondp_unimport_pseg(bondp_import_tseg_t *bdp_tseg)
     return ret;
 }
 
-static int bondp_fill_udata_connected_from_topo(urma_eid_t dst_eid, bondp_udata_import_seg_t *udata_out)
+static int bondp_fill_udata_connected_from_topo(urma_context_t *ctx, urma_eid_t dst_eid,
+                                                bondp_udata_import_seg_t *udata_out)
 {
     bool topo_connected[TOPO_CONNECTED_MAX_NUM][TOPO_CONNECTED_MAX_NUM] = {0};
+    struct ubagg_topo_by_eid_out topo;
 
-    if (bondp_topo_query_linked_port(&dst_eid, topo_connected) != 0) {
+    if (bondp_topo_query(ctx, &dst_eid, &topo) != 0) {
         return -1;
     }
+    bondp_topo_fill_connected(&topo, topo_connected);
 
     for (uint32_t local_idx = 0; local_idx < URMA_UBAGG_DEV_MAX_NUM; ++local_idx) {
         for (uint32_t target_idx = 0; target_idx < URMA_UBAGG_DEV_MAX_NUM; ++target_idx) {
@@ -701,7 +705,7 @@ static int bondp_import_seg_from_user_ext(bondp_context_t *bdp_ctx, urma_context
     bondp_fill_v_tseg(&bdp_tseg->v_tseg, seg, addr, 0, ctx);
 
     urma_eid_t dst_eid = seg->ubva.eid;
-    if (bondp_fill_udata_connected_from_topo(dst_eid, udata_out) != 0) {
+    if (bondp_fill_udata_connected_from_topo(ctx, dst_eid, udata_out) != 0) {
         URMA_LOG_ERR("Failed to rebuild connected matrix by topo.\n");
         return -1;
     }
