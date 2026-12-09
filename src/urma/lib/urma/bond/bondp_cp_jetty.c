@@ -55,7 +55,8 @@ static int bondp_init_connection_table(bondp_comp_t *bdp_comp)
 {
     for (int i = 0; i < URMA_UBAGG_DEV_MAX_NUM; ++i) {
         if (bdp_comp->members[i] == NULL) {
-            bdp_comp->pjettys_error_done[i] = PJETTY_SUSPEND_DONE | PJETTY_FLUSH_ERROR_DONE;
+            atomic_store(&bdp_comp->pjettys_error_done[i],
+                         PJETTY_SUSPEND_DONE | PJETTY_FLUSH_ERROR_DONE);
         }
     }
 
@@ -1688,6 +1689,10 @@ urma_jetty_t *bondp_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cf
         }
         atomic_init(&bdp_jetty->valid[i], false);
         atomic_init(&bdp_jetty->pjetty_state[i], BONDP_PJETTY_COLD);
+        bdp_jetty->retiring_pjetty[i] = NULL;
+        bdp_jetty->quarantined_pjetty[i] = NULL;
+        bdp_jetty->cleanup_failed[i] = false;
+        bdp_jetty->create_in_progress[i] = false;
     }
 
     const bondp_port_id_t *cfg_active_port_ids = NULL;

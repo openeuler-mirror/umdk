@@ -107,12 +107,12 @@ TEST(UrmaBondTest, ColdHotEnableFreezesBondingContextConfiguration)
     cfg.mask = BONDP_CTX_CFG_ENABLE_RNR_RETRY;
     cfg.enable_rnr_retry = true;
 
-    EXPECT_EQ(-EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_SET_CTX_CFG, &cfg,
-                                       sizeof(cfg), &unusedOut));
+    EXPECT_EQ(URMA_EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_SET_CTX_CFG, &cfg,
+                                          sizeof(cfg), &unusedOut));
     EXPECT_EQ(0, bondp_set_bonding_mode(&fixture.ctx.v_ctx, BONDP_BONDING_MODE_ACTIVE_BACKUP,
                                         BONDP_BONDING_LEVEL_IODIE));
-    EXPECT_EQ(-EINVAL, bondp_set_bonding_mode(&fixture.ctx.v_ctx, BONDP_BONDING_MODE_BALANCE,
-                                              BONDP_BONDING_LEVEL_IODIE));
+    EXPECT_EQ(URMA_EINVAL, bondp_set_bonding_mode(&fixture.ctx.v_ctx, BONDP_BONDING_MODE_BALANCE,
+                                                 BONDP_BONDING_LEVEL_IODIE));
     EXPECT_EQ(BONDP_BONDING_MODE_ACTIVE_BACKUP, fixture.ctx.bonding_mode);
 }
 
