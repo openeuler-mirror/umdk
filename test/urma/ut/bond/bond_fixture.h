@@ -586,6 +586,13 @@ struct BondPublicApiFixture {
         phyCtx.ops = &phyOps;
         phyCtx.eid_index = 0;
         phyCtx.ref.atomic_cnt.store(1);
+        (void)pthread_mutex_init(&ctx.v_ctx.mutex, nullptr);
+        ub_list_init(&ctx.vjetty_list);
+        (void)pthread_rwlock_init(&ctx.vjetty_list_lock, nullptr);
+        ctx.coldhot_enable.store(false);
+        ctx.creating_jetty_cnt.store(0);
+        ctx.hc_ctx.store(nullptr);
+        ctx.fb_ctx.store(nullptr);
         pthread_rwlock_init(&ctx.p_vjetty_id_table.lock, nullptr);
 
         jfce.bondp_ctx = &ctx;
@@ -623,6 +630,8 @@ struct BondPublicApiFixture {
         bondp_topo_cache_invalidate();
         bondp_seg_cache_uninit(&ctx);
         pthread_rwlock_destroy(&ctx.p_vjetty_id_table.lock);
+        pthread_rwlock_destroy(&ctx.vjetty_list_lock);
+        pthread_mutex_destroy(&ctx.v_ctx.mutex);
         (void)urma_unregister_provider_ops(&provider);
     }
 

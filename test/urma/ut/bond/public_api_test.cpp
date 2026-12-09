@@ -257,6 +257,11 @@ TEST(UrmaBondTest, PublicApiRejectsInvalidCreateAndControlInputs)
     jettyCfg.id = BONDP_MAX_WELL_KNOWN_JETTY_ID;
     EXPECT_EQ(nullptr, bondp_create_jetty(&fixture.ctx.v_ctx, &jettyCfg));
     jettyCfg.id = 0;
+    fixture.ctx.creating_jetty_cnt.store(UINT32_MAX);
+    errno = 0;
+    EXPECT_EQ(nullptr, bondp_create_jetty(&fixture.ctx.v_ctx, &jettyCfg));
+    EXPECT_EQ(EOVERFLOW, errno);
+    fixture.ctx.creating_jetty_cnt.store(0);
     jettyExtCfg.base = jettyCfg;
     jettyExtCfg.base.flag.bs.has_drv_ext = 1;
     EXPECT_EQ(nullptr, bondp_create_jetty(&fixture.ctx.v_ctx, &jettyExtCfg.base));
@@ -983,6 +988,7 @@ TEST(UrmaBondTest, PublicCreateAndDeleteJettyCoverVirtualPhysicalIdMapping)
     urma_test::SetHwMockIoctl(true, 0xb50, 0xb500);
     urma_jetty_t *createdJetty = bondp_create_jetty(&fixture.ctx.v_ctx, &jettyCfg);
     ASSERT_NE(nullptr, createdJetty);
+    EXPECT_EQ(0U, fixture.ctx.creating_jetty_cnt.load());
     EXPECT_EQ(0xb50U, createdJetty->jetty_id.id);
     createdJetty->async_events_acked = 0;
     SetRefCount(&CONTAINER_OF_FIELD(createdJetty, bondp_comp_t, v_jetty)->use_cnt, 0);
@@ -1193,6 +1199,7 @@ TEST(UrmaBondTest, PublicCreateApisCleanupIdMappingAfterLateWrBufferFailures)
     /* the jetty send buffer uses jfs_cfg.depth = 1 */
     g_mockCallocFailNmemb = 1;
     EXPECT_EQ(nullptr, bondp_create_jetty(&fixture.ctx.v_ctx, &jettyCfg));
+    EXPECT_EQ(0U, fixture.ctx.creating_jetty_cnt.load());
     g_mockCallocFailNmemb = 0;
     g_bondp_env = {};
 
