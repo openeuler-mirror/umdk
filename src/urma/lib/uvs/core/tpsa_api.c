@@ -14,6 +14,7 @@
 #include "uvs_cmd_tlv.h"
 #include "uvs_private_api.h"
 #include "uvs_ubagg_ioctl.h"
+#include "uvs_ubagg_netlink.h"
 #include <errno.h>
 #include <string.h>
 #include <sys/syscall.h>
@@ -167,6 +168,8 @@ static int uvs_set_topo_info_inner(struct urma_topo_node *topo, uint32_t topo_nu
     } else {
         TPSA_LOG_INFO("successfully setted topo info in ubagg\n");
     }
+
+    uvs_ubagg_nl_cache_topo(topo, topo_num);
 
     ret = uvs_update_main_ue_eid_table_by_topo(topo, topo_num);
     if (ret != 0) {
