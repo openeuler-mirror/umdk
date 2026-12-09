@@ -432,6 +432,7 @@ urma_context_t *bondp_create_context(urma_device_t *dev, uint32_t eid_index, int
     }
     atomic_init(&bdp_ctx->coldhot_canceling, false);
     atomic_init(&bdp_ctx->coldhot_enable, false);
+    atomic_init(&bdp_ctx->creating_jetty_cnt, 0);
 
     bdp_ctx->msn_enable = false;
     bdp_ctx->seg_cache_enable = false;
@@ -561,6 +562,12 @@ int bondp_set_bonding_mode(urma_context_t *ctx, bondp_bonding_mode_t bonding_mod
 
     if (bdp_ctx->bonding_mode == bonding_mode &&
         bdp_ctx->bonding_level == bonding_level) {
+        goto EXIT;
+    }
+
+    if (atomic_load(&bdp_ctx->coldhot_enable)) {
+        URMA_LOG_ERR("Cold/hot standby is enabled, bonding mode is immutable.\n");
+        ret = -EINVAL;
         goto EXIT;
     }
 
@@ -695,6 +702,12 @@ int bondp_set_ctx_cfg(urma_context_t *ctx, const bondp_set_ctx_cfg_in_t *cfg_in)
     if (cnt > 1) {
         URMA_LOG_WARN("Context already in use, atomic_cnt=%lu, dev_name=%s.\n", cnt, ctx->dev->name);
         ret = URMA_EAGAIN;
+        goto EXIT;
+    }
+
+    if (atomic_load(&bdp_ctx->coldhot_enable)) {
+        URMA_LOG_ERR("Cold/hot standby is enabled, context configuration is immutable.\n");
+        ret = -EINVAL;
         goto EXIT;
     }
 

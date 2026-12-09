@@ -621,6 +621,44 @@ static int bondp_user_ctl_auto_skip_faulty(urma_context_t *ctx, const urma_user_
     return URMA_SUCCESS;
 }
 
+static int bondp_validate_coldhot_runtime_cfg(const bondp_context_t *bdp_ctx)
+{
+    if (bdp_ctx->bonding_mode != BONDP_BONDING_MODE_ACTIVE_BACKUP) {
+        URMA_LOG_ERR("Enable cold/hot requires active_backup mode.\n");
+        return -EINVAL;
+    }
+    if (!bdp_ctx->enable_health_check || atomic_load(&bdp_ctx->hc_ctx) == NULL) {
+        URMA_LOG_ERR("Enable cold/hot requires an available health-check context.\n");
+        return -EINVAL;
+    }
+    if (!bdp_ctx->enable_failover) {
+        URMA_LOG_ERR("Enable cold/hot requires failover.\n");
+        return -EINVAL;
+    }
+    if (!bdp_ctx->enable_failback || atomic_load(&bdp_ctx->fb_ctx) == NULL) {
+        URMA_LOG_ERR("Enable cold/hot requires an available failback context.\n");
+        return -EINVAL;
+    }
+    return 0;
+}
+
+static int bondp_validate_coldhot_start_state(bondp_context_t *bdp_ctx)
+{
+    if (atomic_load(&bdp_ctx->creating_jetty_cnt) != 0) {
+        URMA_LOG_ERR("Enable cold/hot must be called before creating jettys.\n");
+        return URMA_EAGAIN;
+    }
+
+    pthread_rwlock_rdlock(&bdp_ctx->vjetty_list_lock);
+    bool has_jetty = !ub_list_is_empty(&bdp_ctx->vjetty_list);
+    pthread_rwlock_unlock(&bdp_ctx->vjetty_list_lock);
+    if (has_jetty) {
+        URMA_LOG_ERR("Enable cold/hot must be called before creating jettys.\n");
+        return URMA_EAGAIN;
+    }
+    return 0;
+}
+
 static int bondp_user_ctl_enable_coldhot(urma_context_t *ctx, const urma_user_ctl_in_t *in,
                                          const urma_user_ctl_out_t *out)
 {
@@ -633,29 +671,23 @@ static int bondp_user_ctl_enable_coldhot(urma_context_t *ctx, const urma_user_ct
 
     bondp_context_t *bdp_ctx = CONTAINER_OF_FIELD(ctx, bondp_context_t, v_ctx);
     (void)pthread_mutex_lock(&ctx->mutex);
+    int ret = bondp_validate_coldhot_runtime_cfg(bdp_ctx);
+    if (ret != 0) {
+        (void)pthread_mutex_unlock(&ctx->mutex);
+        return ret;
+    }
     if (atomic_load(&bdp_ctx->coldhot_enable)) {
         (void)pthread_mutex_unlock(&ctx->mutex);
         return 0;
     }
-    if (bdp_ctx->bonding_mode != BONDP_BONDING_MODE_ACTIVE_BACKUP) {
-        URMA_LOG_ERR("Enable cold/hot requires active_backup mode.\n");
+    ret = bondp_validate_coldhot_start_state(bdp_ctx);
+    if (ret != 0) {
         (void)pthread_mutex_unlock(&ctx->mutex);
-        return -EINVAL;
-    }
-    /* Enabling applies to Jettys created afterwards. Existing (full-hot) Jettys
-     * would have to drop pjettys to honour a HOT count, so require this to be
-     * called before creating any Jetty on the context. */
-    pthread_rwlock_rdlock(&bdp_ctx->vjetty_list_lock);
-    bool has_jetty = !ub_list_is_empty(&bdp_ctx->vjetty_list);
-    pthread_rwlock_unlock(&bdp_ctx->vjetty_list_lock);
-    if (has_jetty) {
-        URMA_LOG_ERR("Enable cold/hot must be called before creating jettys.\n");
-        (void)pthread_mutex_unlock(&ctx->mutex);
-        return -EAGAIN;
+        return ret;
     }
 
     atomic_store(&bdp_ctx->coldhot_enable, true);
-    int ret = bondp_coldhot_start();
+    ret = bondp_coldhot_start();
     if (ret != 0) {
         atomic_store(&bdp_ctx->coldhot_enable, false);
     }

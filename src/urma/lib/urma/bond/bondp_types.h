@@ -186,9 +186,13 @@ typedef struct bondp_context {
 #ifndef __cplusplus
     atomic_bool coldhot_canceling;
     atomic_bool coldhot_enable;
+    /* Jetty creations that have entered the creation path but not finished cleanup. */
+    atomic_uint creating_jetty_cnt;
 #else
     std::atomic_bool coldhot_canceling;
     std::atomic_bool coldhot_enable;
+    /* Jetty creations that have entered the creation path but not finished cleanup. */
+    std::atomic_uint creating_jetty_cnt;
 #endif
 } bondp_context_t;
 
