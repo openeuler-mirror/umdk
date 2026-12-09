@@ -2239,7 +2239,7 @@ static cr_convert_ret_t handle_fake_cr_with_store(bondp_context_t *bdp_ctx, int 
         return CONVERT_SKIP;
     }
 
-    uint8_t target_state_bit = 0;
+    uint32_t target_state_bit = 0;
     if (cr->status == URMA_CR_WR_SUSPEND_DONE) {
         target_state_bit = PJETTY_SUSPEND_DONE;
     } else if (cr->status == URMA_CR_WR_FLUSH_ERR_DONE) {
@@ -2249,14 +2249,14 @@ static cr_convert_ret_t handle_fake_cr_with_store(bondp_context_t *bdp_ctx, int 
         put_comp(comp);
         return CONVERT_FAIL;
     }
-    comp->pjettys_error_done[idx] |= target_state_bit;
+    atomic_fetch_or(&comp->pjettys_error_done[idx], target_state_bit);
     bool all_reported = true;
     // pjetty_idx
     for (int idx = 0; idx < URMA_UBAGG_DEV_MAX_NUM; idx++) {
         if (comp->members[idx] == NULL) {
             continue;
         }
-        if ((comp->pjettys_error_done[idx] & target_state_bit) == 0) {
+        if ((atomic_load(&comp->pjettys_error_done[idx]) & target_state_bit) == 0) {
             all_reported = false;
             break;
         }
@@ -2409,10 +2409,10 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
         if (bondp_coldhot_active(bdp_comp)) {
             uint32_t old_send_idx = send_idx;
             uint32_t old_target_idx = target_idx;
-            if (bondp_coldhot_has_cold(bdp_comp)) {
-                /* Park the triggering WR and every other in-flight WR of this
-                 * path on the deferred queue; a COLD pjetty will be promoted
-                 * and the queue replayed by the manager thread. */
+            if (bondp_coldhot_has_recovery_path(bdp_comp, old_send_idx)) {
+                /* Park this path while another HOT can serve replay or a COLD
+                 * candidate can be promoted. The manager replays after the
+                 * faulty pjetty has been safely retired. */
                 atomic_fetch_sub(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
                 wr_entry->cold_pending = true;
                 wr_entry->send_idx = BONDP_INVALID_IDX;
@@ -2422,7 +2422,7 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
                 put_comp(bdp_comp);
                 return CONVERT_SKIP;
             }
-            /* No COLD backup left: every pjetty is faulty. Reclaim the other
+            /* No usable HOT or activatable COLD is left: reclaim the other
              * stranded WRs and return this one through its error CR below. */
             (void)reclaim_stranded_jfs_wrs(bdp_comp, old_send_idx, wr_entry);
             (void)pthread_spin_unlock(&bdp_comp->send_lock);

@@ -39,6 +39,10 @@ void bondp_coldhot_cancel_ctx(bondp_context_t *bdp_ctx);
 /* True when at least one enabled pjetty of the component is in COLD state. */
 bool bondp_coldhot_has_cold(const bondp_comp_t *bdp_comp);
 
+/* True when another enabled slot can serve replay now or can be activated.
+ * Callers racing the manager must hold comp->send_lock. */
+bool bondp_coldhot_has_recovery_path(const bondp_comp_t *bdp_comp, uint32_t failed_idx);
+
 /* Activate a COLD pjetty: create it if needed, then publish it as HOT.
  * Returns 0 on success. Caller must not hold send_lock. */
 int bondp_coldhot_activate_cold(bondp_comp_t *bdp_comp, uint32_t pjetty_idx);

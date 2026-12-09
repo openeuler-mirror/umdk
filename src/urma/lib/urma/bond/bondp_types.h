@@ -292,7 +292,11 @@ typedef struct bondp_comp {
     uint32_t active_indices[URMA_UBAGG_DEV_MAX_NUM];
     uint32_t active_count;
     bondp_context_t *bondp_ctx;
-    uint8_t pjettys_error_done[URMA_UBAGG_DEV_MAX_NUM];
+#ifndef __cplusplus
+    atomic_uint pjettys_error_done[URMA_UBAGG_DEV_MAX_NUM];
+#else
+    std::atomic_uint pjettys_error_done[URMA_UBAGG_DEV_MAX_NUM];
+#endif
     struct ub_list vjetty_node; /* link in bondp_context_t.vjetty_list */
     /* Cold/hot standby (active_backup Jetty only). hot_pjetty_cnt == 0 or
      * >= enabled_count means full-hot legacy mode. has_rplc_jfc records
@@ -309,6 +313,14 @@ typedef struct bondp_comp {
 #else
     std::atomic_int pjetty_state[URMA_UBAGG_DEV_MAX_NUM];
 #endif
+    /* Cold/hot retirement ownership. retiring_pjetty is used only while the
+     * manager is draining/deleting one slot. A failed delete moves the object
+     * to quarantined_pjetty; cleanup_failed permanently excludes the slot.
+     * These fields are written by the cold/hot manager thread only. */
+    urma_jetty_t *retiring_pjetty[URMA_UBAGG_DEV_MAX_NUM];
+    urma_jetty_t *quarantined_pjetty[URMA_UBAGG_DEV_MAX_NUM];
+    bool cleanup_failed[URMA_UBAGG_DEV_MAX_NUM];
+    bool create_in_progress[URMA_UBAGG_DEV_MAX_NUM];
     bondp_hash_table_t v_conn_table;
     bondp_comp_type_t comp_type;
     urma_ref_t use_cnt; /* Initialize to 0 */
