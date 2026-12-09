@@ -3,8 +3,118 @@
  * QUERY_PORT_STATUS / GET_USER_TSEG / FILL_USER_TSEG. */
 
 #include "bond_fixture.h"
+#include "bondp_cp_coldhot.h"
 
 using namespace urma_test_bond;
+
+static void PrepareColdHotContext(BondPublicApiFixture &fixture)
+{
+    fixture.ctx.bonding_mode = BONDP_BONDING_MODE_ACTIVE_BACKUP;
+    fixture.ctx.enable_health_check = true;
+    fixture.ctx.enable_failover = true;
+    fixture.ctx.enable_failback = true;
+    fixture.ctx.hc_ctx.store(reinterpret_cast<bondp_hc_ctx_t *>(static_cast<uintptr_t>(1)));
+    fixture.ctx.fb_ctx.store(reinterpret_cast<bondp_fb_ctx_t *>(static_cast<uintptr_t>(1)));
+    fixture.ctx.creating_jetty_cnt.store(0);
+}
+
+TEST(UrmaBondTest, UserCtlEnableColdHotValidatesContextPrerequisites)
+{
+    BondPublicApiFixture fixture;
+    urma_user_ctl_out_t unusedOut = {};
+    bondp_comp_t registeredJetty = {};
+    uint32_t unusedInput = 0;
+
+    fixture.ctx.v_ctx.ref.atomic_cnt.store(1);
+    EXPECT_EQ(-EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                       &unusedInput, sizeof(unusedInput), &unusedOut));
+    EXPECT_EQ(-EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                       nullptr, 0, &unusedOut));
+
+    PrepareColdHotContext(fixture);
+    fixture.ctx.enable_health_check = false;
+    EXPECT_EQ(-EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                       nullptr, 0, &unusedOut));
+    fixture.ctx.enable_health_check = true;
+    fixture.ctx.hc_ctx.store(nullptr);
+    EXPECT_EQ(-EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                       nullptr, 0, &unusedOut));
+    fixture.ctx.hc_ctx.store(reinterpret_cast<bondp_hc_ctx_t *>(static_cast<uintptr_t>(1)));
+
+    fixture.ctx.enable_failover = false;
+    EXPECT_EQ(-EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                       nullptr, 0, &unusedOut));
+    fixture.ctx.enable_failover = true;
+    fixture.ctx.enable_failback = false;
+    EXPECT_EQ(-EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                       nullptr, 0, &unusedOut));
+    fixture.ctx.enable_failback = true;
+    fixture.ctx.fb_ctx.store(nullptr);
+    EXPECT_EQ(-EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                       nullptr, 0, &unusedOut));
+    fixture.ctx.fb_ctx.store(reinterpret_cast<bondp_fb_ctx_t *>(static_cast<uintptr_t>(1)));
+
+    fixture.ctx.creating_jetty_cnt.store(1);
+    EXPECT_EQ(URMA_EAGAIN, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                           nullptr, 0, &unusedOut));
+    fixture.ctx.creating_jetty_cnt.store(0);
+
+    registeredJetty.bondp_ctx = &fixture.ctx;
+    pthread_rwlock_wrlock(&fixture.ctx.vjetty_list_lock);
+    ub_list_push_back(&fixture.ctx.vjetty_list, &registeredJetty.vjetty_node);
+    pthread_rwlock_unlock(&fixture.ctx.vjetty_list_lock);
+    EXPECT_EQ(URMA_EAGAIN, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                           nullptr, 0, &unusedOut));
+    EXPECT_FALSE(fixture.ctx.coldhot_enable.load());
+}
+
+TEST(UrmaBondTest, UserCtlEnableColdHotRollsBackAndIsIdempotent)
+{
+    BondPublicApiFixture fixture;
+    urma_user_ctl_out_t unusedOut = {};
+    bondp_comp_t registeredJetty = {};
+
+    PrepareColdHotContext(fixture);
+    fixture.ctx.v_ctx.ref.atomic_cnt.store(1);
+    g_mockPthreadCreateFail = true;
+    EXPECT_EQ(-EAGAIN, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                       nullptr, 0, &unusedOut));
+    EXPECT_FALSE(fixture.ctx.coldhot_enable.load());
+    g_mockPthreadCreateFail = false;
+
+    EXPECT_EQ(0, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                 nullptr, 0, &unusedOut));
+    EXPECT_TRUE(fixture.ctx.coldhot_enable.load());
+
+    registeredJetty.bondp_ctx = &fixture.ctx;
+    pthread_rwlock_wrlock(&fixture.ctx.vjetty_list_lock);
+    ub_list_push_back(&fixture.ctx.vjetty_list, &registeredJetty.vjetty_node);
+    pthread_rwlock_unlock(&fixture.ctx.vjetty_list_lock);
+    EXPECT_EQ(0, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_ENABLE_COLDHOT,
+                                 nullptr, 0, &unusedOut));
+    bondp_coldhot_stop();
+}
+
+TEST(UrmaBondTest, ColdHotEnableFreezesBondingContextConfiguration)
+{
+    BondPublicApiFixture fixture;
+    bondp_set_ctx_cfg_in_t cfg = {};
+    urma_user_ctl_out_t unusedOut = {};
+
+    PrepareColdHotContext(fixture);
+    fixture.ctx.coldhot_enable.store(true);
+    fixture.ctx.v_ctx.ref.atomic_cnt.store(1);
+    cfg.mask = BONDP_CTX_CFG_ENABLE_RNR_RETRY;
+    cfg.enable_rnr_retry = true;
+
+    EXPECT_EQ(-EINVAL, CallBondUserCtl(&fixture.ctx.v_ctx, BONDP_USER_CTL_SET_CTX_CFG, &cfg,
+                                       sizeof(cfg), &unusedOut));
+    EXPECT_EQ(0, bondp_set_bonding_mode(&fixture.ctx.v_ctx, BONDP_BONDING_MODE_ACTIVE_BACKUP,
+                                        BONDP_BONDING_LEVEL_IODIE));
+    EXPECT_EQ(-EINVAL, bondp_set_bonding_mode(&fixture.ctx.v_ctx, BONDP_BONDING_MODE_BALANCE,
+                                              BONDP_BONDING_LEVEL_IODIE));
+    EXPECT_EQ(BONDP_BONDING_MODE_ACTIVE_BACKUP, fixture.ctx.bonding_mode);
+}
 
 TEST(UrmaBondTest, UserCtlSetBondingPortValidatesAndStores)
 {

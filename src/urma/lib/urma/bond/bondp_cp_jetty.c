@@ -1626,6 +1626,29 @@ static void bondp_del_jetty_p_vjetty_info(bondp_comp_t *bdp_jetty)
     pthread_rwlock_unlock(&bdp_ctx->p_vjetty_id_table.lock);
 }
 
+static int bondp_begin_jetty_create(bondp_context_t *bdp_ctx)
+{
+    int ret = pthread_mutex_lock(&bdp_ctx->v_ctx.mutex);
+    if (ret != 0) {
+        URMA_LOG_ERR("Failed to lock context for jetty creation, ret=%d.\n", ret);
+        return -ret;
+    }
+
+    if (atomic_load(&bdp_ctx->creating_jetty_cnt) == UINT32_MAX) {
+        (void)pthread_mutex_unlock(&bdp_ctx->v_ctx.mutex);
+        URMA_LOG_ERR("Jetty creation count overflow.\n");
+        return -EOVERFLOW;
+    }
+    atomic_fetch_add(&bdp_ctx->creating_jetty_cnt, 1);
+    (void)pthread_mutex_unlock(&bdp_ctx->v_ctx.mutex);
+    return 0;
+}
+
+static void bondp_end_jetty_create(bondp_context_t *bdp_ctx)
+{
+    (void)atomic_fetch_sub(&bdp_ctx->creating_jetty_cnt, 1);
+}
+
 urma_jetty_t *bondp_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cfg)
 {
     bondp_context_t *bdp_ctx = CONTAINER_OF_FIELD(ctx, bondp_context_t, v_ctx);
@@ -1640,8 +1663,15 @@ urma_jetty_t *bondp_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cf
         return NULL;
     }
 
+    int ret = bondp_begin_jetty_create(bdp_ctx);
+    if (ret != 0) {
+        errno = -ret;
+        return NULL;
+    }
+
     bondp_comp_t *bdp_jetty = (bondp_comp_t *)calloc(1, sizeof(bondp_comp_t));
     if (bdp_jetty == NULL) {
+        bondp_end_jetty_create(bdp_ctx);
         URMA_LOG_ERR("Failed to create bondp comp\n");
         return NULL;
     }
@@ -1749,6 +1779,7 @@ urma_jetty_t *bondp_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cf
     ub_list_push_back(&bdp_ctx->vjetty_list, &bdp_jetty->vjetty_node);
     pthread_rwlock_unlock(&bdp_ctx->vjetty_list_lock);
 
+    bondp_end_jetty_create(bdp_ctx);
     return &bdp_jetty->v_jetty;
 
 UNINIT_JETTY_CONNECTION_TABLE:
@@ -1763,6 +1794,7 @@ FREE_JETTY:
     bondp_uninit_wr_buf(&bdp_jetty->send_wr_buf);
     (void)pthread_spin_destroy(&bdp_jetty->send_lock);
     free(bdp_jetty);
+    bondp_end_jetty_create(bdp_ctx);
     return NULL;
 }
 
