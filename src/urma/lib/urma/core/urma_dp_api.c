@@ -331,6 +331,7 @@ urma_status_t urma_post_jfs_wr(urma_jfs_t *jfs, urma_jfs_wr_t *wr, urma_jfs_wr_t
     }
 
     urma_status_t ret;
+    urma_perf_count_post_send(urma_dev->name);
     UDMA_PERF_PROFILING_START(UB_JFS_POST_SEND, urma_dev->name);
     ret = dp_ops->post_jfs_wr(jfs, wr, bad_wr);
     UDMA_PERF_PROFILING_END(UB_JFS_POST_SEND, urma_dev->name);
@@ -369,6 +370,7 @@ urma_status_t urma_post_jetty_send_wr(urma_jetty_t *jetty, urma_jfs_wr_t *wr, ur
     }
 
     urma_status_t ret;
+    urma_perf_count_post_send(urma_dev->name);
     UDMA_PERF_PROFILING_START(UB_JETTY_POST_SEND, urma_dev->name);
     ret = dp_ops->post_jetty_send_wr(jetty, wr, bad_wr);
     UDMA_PERF_PROFILING_END(UB_JETTY_POST_SEND, urma_dev->name);

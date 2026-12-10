@@ -124,6 +124,9 @@ static inline uint64_t urma_cntvct_avg_to_ns(uint64_t cntvct_sum, uint64_t cnt)
 #define UBCORE_PERF_SUB_BUCKETS  (1 << UBCORE_PERF_SUB_BUCKET_SHIFT)
 #define UBCORE_PERF_BUCKETS          (UBCORE_PERF_BUCKET_SHIFT * UBCORE_PERF_SUB_BUCKETS)
 
+/* Sampling window for post_send_wr rate counting: 1ms */
+#define URMA_PERF_WINDOW_NS (1000000ULL)
+
 typedef struct urma_perf_record {
     struct {
         uint64_t accumulation;
@@ -132,6 +135,12 @@ typedef struct urma_perf_record {
         uint64_t cnt;
         uint64_t bucket[UBCORE_PERF_BUCKETS];
     } type_record[URMA_PERF_RECORD_TYPE_MAX];
+    /* post_send_wr calls counted in the current 1ms window (per thread slot) */
+    uint64_t post_send_cnt;
+    uint64_t post_send_last_ts;
+    /* closed-window samples bucketed per power-of-two interval [1,2)...[2048,INF) */
+    uint64_t post_send_interval[URMA_POST_SEND_CNT_INTERVAL_NUM];
+    uint64_t post_send_max; /* max post_send count in a single closed window */
     // record context data validity control
     bool is_used;
 } urma_perf_record_t;
@@ -186,6 +195,12 @@ static void urma_perf_reset_record_item(bool reset_all_thread, uint32_t thread_i
             for (int k = 0; k < UBCORE_PERF_BUCKETS; ++k) {
                 g_urma_perf_record_ctx.record_table[i].type_record[j].bucket[k] = 0;
             }
+        }
+        g_urma_perf_record_ctx.record_table[i].post_send_cnt = 0;
+        g_urma_perf_record_ctx.record_table[i].post_send_last_ts = 0;
+        g_urma_perf_record_ctx.record_table[i].post_send_max = 0;
+        for (int k = 0; k < URMA_POST_SEND_CNT_INTERVAL_NUM; ++k) {
+            g_urma_perf_record_ctx.record_table[i].post_send_interval[k] = 0;
         }
     }
     (void)pthread_spin_unlock(&g_urma_perf_record_lock);
@@ -242,6 +257,13 @@ static void urma_perf_thread_context_init(void)
     }
 
     g_thread_initialized = true;
+    /* Drop the post_send window state inherited from a previous thread on this slot. */
+    g_urma_perf_record_ctx.record_table[g_perf_record_index].post_send_cnt = 0;
+    g_urma_perf_record_ctx.record_table[g_perf_record_index].post_send_last_ts = 0;
+    g_urma_perf_record_ctx.record_table[g_perf_record_index].post_send_max = 0;
+    for (int i = 0; i < URMA_POST_SEND_CNT_INTERVAL_NUM; ++i) {
+        g_urma_perf_record_ctx.record_table[g_perf_record_index].post_send_interval[i] = 0;
+    }
     // execute when thread exit
     pthread_setspecific(perf_record_clean_key, &g_perf_record_index);
 }
@@ -326,6 +348,12 @@ static void urma_perf_fill_type_stats(urma_perf_stats_t *perf_info, urma_perf_re
 
 static void urma_perf_record_agg(urma_perf_record_t *total_perf_record, urma_perf_record_t *perf_record)
 {
+    for (uint32_t j = 0; j < URMA_POST_SEND_CNT_INTERVAL_NUM; j++) {
+        total_perf_record->post_send_interval[j] += perf_record->post_send_interval[j];
+    }
+    if (perf_record->post_send_max > total_perf_record->post_send_max) {
+        total_perf_record->post_send_max = perf_record->post_send_max;
+    }
     for (uint32_t i = 0; i < URMA_PERF_RECORD_TYPE_MAX; i++) {
         if (perf_record->type_record[i].cnt == 0) {
             continue;
@@ -364,6 +392,13 @@ static void urma_perf_dump_info(urma_perf_stats_t *perf_info)
     }
 
     perf_info->retry_count = urma_ubagg_switch_get();
+
+    for (uint32_t i = 0; i < URMA_POST_SEND_CNT_INTERVAL_NUM; i++) {
+        perf_info->post_send_cnt_interval[i].lower = 1ULL << i;
+        perf_info->post_send_cnt_interval[i].sample_num = total_perf_record.post_send_interval[i];
+        perf_info->post_send_cnt_sample_num += total_perf_record.post_send_interval[i];
+    }
+    perf_info->post_send_cnt_max = total_perf_record.post_send_max;
 }
 
 bool urma_perf_is_enabled()
@@ -506,6 +541,54 @@ urma_status_t urma_step_perf(urma_perf_record_type_t type, uint64_t delta)
     return URMA_SUCCESS;
 }
 
+static bool urma_perf_window_expired(uint64_t delta)
+{
+#ifdef URMA_PERF_USE_CNTVCT
+    return urma_cntvct_to_ns(delta) >= URMA_PERF_WINDOW_NS;
+#else
+    return delta >= URMA_PERF_WINDOW_NS;
+#endif
+}
+
+/* Bucket a closed window's post_send count into power-of-two intervals:
+ * [1,2),[2,4)...[1024,2048),[2048,INF). */
+static void urma_perf_record_post_send_cnt(urma_perf_record_t *record, uint64_t cnt)
+{
+    uint32_t idx = 0;
+
+    while (idx < URMA_POST_SEND_CNT_INTERVAL_NUM - 1 && cnt >= (1ULL << (idx + 1))) {
+        idx++;
+    }
+    record->post_send_interval[idx]++;
+    if (cnt > record->post_send_max) {
+        record->post_send_max = cnt;
+    }
+}
+
+void urma_perf_count_post_send(char *dev_name)
+{
+    if (!urma_perf_is_enabled() || urma_is_bonding_dev(dev_name)) {
+        return;
+    }
+
+    uint64_t now = urma_get_perf_timestamp();
+    if (g_perf_record_index >= URMA_PERF_THREAD_MAX_NUM) {
+        return;
+    }
+
+    urma_perf_record_t *record = &g_urma_perf_record_ctx.record_table[g_perf_record_index];
+    if (record->post_send_last_ts == 0) {
+        /* First call after start/reset opens the first window. */
+        record->post_send_last_ts = now;
+    } else if (urma_perf_window_expired(now - record->post_send_last_ts)) {
+        /* Window closed: its post_send count becomes one interval sample. */
+        urma_perf_record_post_send_cnt(record, record->post_send_cnt);
+        record->post_send_cnt = 0;
+        record->post_send_last_ts = now;
+    }
+    record->post_send_cnt++;
+}
+
 urma_status_t urma_get_perf_info(char *perf_buf, uint32_t *length)
 {
     urma_perf_stats_t perf_info = {0};
@@ -523,6 +606,29 @@ urma_status_t urma_get_perf_info(char *perf_buf, uint32_t *length)
         "+----------------------+----------+----------+----------+----------+----------+----------+----------+\n");
     buffer_used += snprintf(temp_buf + buffer_used, sizeof(temp_buf) - buffer_used,
         "  retry_count: %-20lu\n", perf_info.retry_count);
+    if (perf_info.post_send_cnt_sample_num > 0) {
+        /* bound labels for the 12 intervals: [1,2)...[512,1K),[1K,2K),[2K,INF) */
+        static const char *bound_names[URMA_POST_SEND_CNT_INTERVAL_NUM + 1] = {
+            "1", "2", "4", "8", "16", "32", "64", "128", "256", "512", "1K", "2K", "INF"
+        };
+        /* each interval occupies a fixed-width column so '[' aligns across rows */
+        char entry[24];
+
+        buffer_used += snprintf(temp_buf + buffer_used, sizeof(temp_buf) - buffer_used,
+            "  UB_POST_SEND_CNT (post_send_wr calls per 1ms window): samples: %-6lu max: %-6lu\n",
+            perf_info.post_send_cnt_sample_num, perf_info.post_send_cnt_max);
+        for (uint32_t i = 0; i < URMA_POST_SEND_CNT_INTERVAL_NUM; i++) {
+            if (i % 6 == 0) {
+                buffer_used += snprintf(temp_buf + buffer_used, sizeof(temp_buf) - buffer_used, "  ");
+            }
+            (void)snprintf(entry, sizeof(entry), "[%s,%s):%-9lu", bound_names[i], bound_names[i + 1],
+                perf_info.post_send_cnt_interval[i].sample_num);
+            buffer_used += snprintf(temp_buf + buffer_used, sizeof(temp_buf) - buffer_used, " %-19s", entry);
+            if (i % 6 == 5 || i == URMA_POST_SEND_CNT_INTERVAL_NUM - 1) {
+                buffer_used += snprintf(temp_buf + buffer_used, sizeof(temp_buf) - buffer_used, "\n");
+            }
+        }
+    }
     buffer_used += snprintf(temp_buf + buffer_used, sizeof(temp_buf) - buffer_used,
         "+----------------------+----------+----------+----------+----------+----------+----------+----------+\n");
     buffer_used += snprintf(temp_buf + buffer_used, sizeof(temp_buf) - buffer_used,
