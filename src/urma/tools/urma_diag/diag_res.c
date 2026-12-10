@@ -634,3 +634,385 @@ free_tp_info:
     return -1;
 }
 
+static int exchange_tp_info(diag_res_t *res, const diag_config_t *cfg)
+{
+    uint32_t i;
+
+    if (!cfg->tp_aware || cfg->use_ctp || cfg->trans_mode == URMA_TM_UM) {
+        return 0;
+    }
+
+    res->local_tp_info = calloc(cfg->jettys, sizeof(diag_tp_info_t));
+    res->remote_tp_info = calloc(cfg->jettys, sizeof(diag_tp_info_t));
+    if (res->local_tp_info == NULL || res->remote_tp_info == NULL) {
+        goto free_tp_info;
+    }
+    for (i = 0; i < cfg->jettys; i++) {
+        res->local_tp_info[i].tp_handle = res->tp_info[i].tp_handle;
+        res->local_tp_info[i].psn = (uint32_t)random();
+    }
+    if (cfg->pair_flag) {
+        for (i = 0; i < cfg->pair_num; i++) {
+            if (diag_sync_data(cfg, i, (int)sizeof(diag_tp_info_t),
+                               (char *)&res->local_tp_info[i],
+                               (char *)&res->remote_tp_info[i]) != 0) {
+                goto free_tp_info;
+            }
+        }
+    } else {
+        if (diag_sync_data(cfg, 0, (int)(cfg->jettys * sizeof(diag_tp_info_t)),
+                           (char *)res->local_tp_info,
+                           (char *)res->remote_tp_info) != 0) {
+            goto free_tp_info;
+        }
+    }
+    return 0;
+
+free_tp_info:
+    free(res->local_tp_info);
+    free(res->remote_tp_info);
+    res->local_tp_info = NULL;
+    res->remote_tp_info = NULL;
+    return -1;
+}
+
+static int import_and_connect(diag_res_t *res, const diag_config_t *cfg)
+{
+    urma_import_seg_flag_t seg_flag;
+    urma_rjetty_t rjetty;
+
+    memset(&seg_flag, 0, sizeof(seg_flag));
+    seg_flag.bs.cacheable = URMA_NON_CACHEABLE;
+    seg_flag.bs.access = URMA_ACCESS_READ | URMA_ACCESS_WRITE | URMA_ACCESS_ATOMIC;
+    seg_flag.bs.mapping = URMA_SEG_NOMAP;
+
+    res->import_tseg = calloc(cfg->jettys, sizeof(urma_target_seg_t *));
+    res->import_tjetty = calloc(cfg->jettys, sizeof(urma_target_jetty_t *));
+    if (res->import_tseg == NULL || res->import_tjetty == NULL) {
+        goto free_import_arr;
+    }
+
+    for (uint32_t i = 0; i < cfg->jettys; i++) {
+        res->import_tseg[i] = urma_import_seg(res->urma_ctx, &res->remote_seg[i],
+                                              &g_diag_token, 0, seg_flag);
+        if (res->import_tseg[i] == NULL) {
+            DIAG_ERROR("urma_diag: import seg[%u] failed\n", i);
+            goto unimport_all;
+        }
+
+        memset(&rjetty, 0, sizeof(rjetty));
+        rjetty.jetty_id = res->remote_jetty_id[i];
+        rjetty.trans_mode = cfg->trans_mode;
+        rjetty.type = URMA_JETTY;
+        rjetty.tp_type = cfg->use_ctp ? URMA_CTP : URMA_RTP;
+
+        if (cfg->tp_aware || cfg->use_ctp) {
+            urma_import_jetty_ex_cfg_t active_cfg;
+            memset(&active_cfg, 0, sizeof(active_cfg));
+            if (cfg->use_ctp) {
+                active_cfg.tp_handle = res->tp_info[i].tp_handle;
+                active_cfg.tp_attr.tx_psn = (uint32_t)random();
+            } else {
+                active_cfg.tp_handle = res->local_tp_info[i].tp_handle;
+                active_cfg.tp_attr.tx_psn = res->local_tp_info[i].psn;
+                active_cfg.peer_tp_handle = res->remote_tp_info[i].tp_handle;
+                active_cfg.tp_attr.rx_psn = res->remote_tp_info[i].psn;
+            }
+            res->import_tjetty[i] = urma_import_jetty_ex(res->urma_ctx, &rjetty,
+                                                         &g_diag_token, &active_cfg);
+        } else {
+            res->import_tjetty[i] = urma_import_jetty(res->urma_ctx, &rjetty, &g_diag_token);
+        }
+        if (res->import_tjetty[i] == NULL) {
+            DIAG_ERROR("urma_diag: import jetty[%u] failed\n", i);
+            goto unimport_all;
+        }
+
+        /* RC needs urma_bind_jetty to establish connection (UB supports bind);
+         * RM on UB is auto-connected, no extra call. */
+        if (cfg->trans_mode == URMA_TM_RC) {
+            urma_status_t ret = urma_bind_jetty(res->jetty[i], res->import_tjetty[i]);
+            if (ret != URMA_SUCCESS && ret != URMA_EEXIST) {
+                DIAG_ERROR("urma_diag: bind jetty[%u] failed ret=%d\n", i, (int)ret);
+                goto unimport_all;
+            }
+        }
+    }
+    return 0;
+
+/* rollback in reverse creation order: per pair the imported jetty goes
+ * before its imported seg (RC jets are set to ERROR and unbound first,
+ * mirroring the teardown order), then the arrays */
+unimport_all:
+    for (uint32_t i = 0; i < cfg->jettys; i++) {
+        if (cfg->trans_mode == URMA_TM_RC && res->import_tjetty[i] != NULL &&
+            res->jetty[i] != NULL) {
+            urma_jetty_attr_t attr = { .mask = JETTY_STATE, .state = URMA_JETTY_STATE_ERROR };
+
+            (void)urma_modify_jetty(res->jetty[i], &attr);
+            (void)urma_unbind_jetty(res->jetty[i]);
+        }
+        if (res->import_tjetty[i] != NULL) {
+            (void)urma_unimport_jetty(res->import_tjetty[i]);
+            res->import_tjetty[i] = NULL;
+        }
+        if (res->import_tseg[i] != NULL) {
+            (void)urma_unimport_seg(res->import_tseg[i]);
+            res->import_tseg[i] = NULL;
+        }
+    }
+free_import_arr:
+    free(res->import_tjetty);
+    free(res->import_tseg);
+    res->import_tjetty = NULL;
+    res->import_tseg = NULL;
+    return -1;
+}
+
+static int prepare_recv(diag_res_t *res, const diag_config_t *cfg)
+{
+    if (cfg->op != DIAG_OP_WRITE) {
+        return 0; /* read mode: no recv needed */
+    }
+    uint32_t per_jetty = DIAG_RECV_PER_JETTY(cfg->l, cfg->jettys);
+
+    res->jfr_wr = calloc(cfg->jettys * per_jetty, sizeof(urma_jfr_wr_t));
+    res->jfr_sge = calloc(cfg->jettys * per_jetty, sizeof(urma_sge_t));
+    res->recv_ccnt = calloc(cfg->jettys, sizeof(uint64_t));
+    if (res->jfr_wr == NULL || res->jfr_sge == NULL || res->recv_ccnt == NULL) {
+        goto free_recv_res;
+    }
+    if (res->share_jfr) {
+        /* per-jetty fresh CQE counters of the current round, allocated once
+         * instead of per round */
+        res->recv_got = calloc(cfg->jettys, sizeof(uint32_t));
+        if (res->recv_got == NULL) {
+            goto free_recv_res;
+        }
+    }
+    for (uint32_t j = 0; j < cfg->jettys; j++) {
+        for (uint32_t i = 0; i < per_jetty; i++) {
+            urma_jfr_wr_t *wr = &res->jfr_wr[j * per_jetty + i];
+            urma_sge_t *sg = &res->jfr_sge[j * per_jetty + i];
+
+            sg->addr = (uint64_t)res->local_buf[j];
+            sg->len = 1; /* imm lands in CQE; RQE only needs a valid registered buffer */
+            sg->tseg = res->local_tseg[j];
+            memset(wr, 0, sizeof(*wr));
+            wr->src.sge = sg;
+            wr->src.num_sge = 1;
+            wr->user_ctx = (uint64_t)j;
+        }
+    }
+    return 0;
+
+free_recv_res:
+    free(res->jfr_wr);
+    free(res->jfr_sge);
+    free(res->recv_ccnt);
+    free(res->recv_got);
+    res->jfr_wr = NULL;
+    res->jfr_sge = NULL;
+    res->recv_ccnt = NULL;
+    res->recv_got = NULL;
+    return -1;
+}
+
+int diag_res_prepare_wr(diag_res_t *res, const diag_config_t *cfg)
+{
+    uint32_t total = cfg->jettys * cfg->l;
+    uint64_t sge_size = cfg->size / cfg->sge_num;
+
+    res->jfs_wr = calloc(total, sizeof(urma_jfs_wr_t));
+    res->jfs_sge = calloc((size_t)total * cfg->sge_num * DIAG_SGE_CNT_PER_WR, sizeof(urma_sge_t));
+    res->send_deficit = calloc(cfg->jettys, sizeof(uint32_t));
+    if (res->jfs_wr == NULL || res->jfs_sge == NULL || res->send_deficit == NULL) {
+        goto free_send_res;
+    }
+
+    for (uint32_t j = 0; j < cfg->jettys; j++) {
+        for (uint32_t i = 0; i < cfg->l; i++) {
+            uint32_t idx = j * cfg->l + i;
+            uint32_t block = idx * cfg->sge_num * DIAG_SGE_CNT_PER_WR;
+            urma_jfs_wr_t *wr = &res->jfs_wr[idx];
+            urma_sge_t *local_sge = &res->jfs_sge[block];
+            urma_sge_t *remote_sge = &res->jfs_sge[block + cfg->sge_num];
+            uint64_t base = (uint64_t)i * res->per_wr_size;
+
+            for (uint32_t k = 0; k < cfg->sge_num; k++) {
+                local_sge[k].addr = (uint64_t)res->local_buf[j] + base + k * sge_size;
+                remote_sge[k].addr = res->import_tseg[j]->seg.ubva.va + base + k * sge_size;
+                local_sge[k].len = (uint32_t)sge_size;
+                remote_sge[k].len = (uint32_t)sge_size;
+                local_sge[k].tseg = res->local_tseg[j];
+                remote_sge[k].tseg = res->import_tseg[j];
+            }
+
+            memset(wr, 0, sizeof(*wr));
+            wr->opcode = (cfg->op == DIAG_OP_WRITE) ? URMA_OPC_WRITE_IMM : URMA_OPC_READ;
+            wr->flag.bs.complete_enable = (((i + 1) % cfg->cq_mod) == 0) ? 1 : 0;
+            wr->tjetty = res->import_tjetty[j];
+            wr->user_ctx = ((uint64_t)j << DIAG_USER_CTX_JETTY_SHIFT) | i;
+
+            if (cfg->op == DIAG_OP_WRITE) {
+                wr->rw.src.sge = local_sge;
+                wr->rw.src.num_sge = cfg->sge_num;
+                wr->rw.dst.sge = remote_sge;
+                wr->rw.dst.num_sge = cfg->sge_num;
+                wr->rw.notify_data = 0; /* imm, updated per round */
+            } else {
+                wr->rw.src.sge = remote_sge;
+                wr->rw.src.num_sge = cfg->sge_num;
+                wr->rw.dst.sge = local_sge;
+                wr->rw.dst.num_sge = cfg->sge_num;
+            }
+            wr->next = (i + 1 < cfg->l) ? &res->jfs_wr[idx + 1] : NULL;
+        }
+    }
+    if (prepare_recv(res, cfg) != 0) {
+        goto free_send_res;
+    }
+    return 0;
+
+free_send_res:
+    free(res->jfs_wr);
+    free(res->jfs_sge);
+    free(res->send_deficit);
+    res->jfs_wr = NULL;
+    res->jfs_sge = NULL;
+    res->send_deficit = NULL;
+    return -1;
+}
+
+int diag_res_post_recv(diag_res_t *res, const diag_config_t *cfg, uint32_t jetty, int cnt)
+{
+    urma_jfr_wr_t *bad = NULL;
+    uint32_t per_jetty = DIAG_RECV_PER_JETTY(cfg->l, cfg->jettys);
+
+    for (int i = 0; i < cnt; i++) {
+        urma_jfr_wr_t *wr = &res->jfr_wr[jetty * per_jetty + i];
+
+        if (urma_post_jetty_recv_wr(res->jetty[jetty], wr, &bad) != URMA_SUCCESS) {
+            DIAG_ERROR("urma_diag: post recv[%u] failed\n", jetty);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* Full teardown. Safe on a partially-initialized res: every pointer was zeroed
+ * by memset in diag_res_create, so all free/delete paths guard on NULL. */
+static void destroy_res(diag_res_t *res, const diag_config_t *cfg)
+{
+    uint32_t i;
+
+    free(res->jfs_sge);
+    free(res->jfs_wr);
+    free(res->jfr_sge);
+    free(res->jfr_wr);
+    free(res->recv_ccnt);
+    free(res->recv_got);
+    free(res->send_deficit);
+    res->jfs_sge = NULL;
+    res->jfs_wr = NULL;
+    res->jfr_sge = NULL;
+    res->jfr_wr = NULL;
+    res->recv_ccnt = NULL;
+    res->recv_got = NULL;
+    res->send_deficit = NULL;
+
+    for (i = 0; i < cfg->jettys; i++) {
+        /* RC: transition the jetty to ERROR (flush) and unbind before unimport,
+         * mirroring the perftest release order. The outer NULL guards are
+         * required: this function also runs on a partially-initialized res
+         * (early create failures leave these arrays NULL). */
+        if (cfg->trans_mode == URMA_TM_RC && res->jetty != NULL && res->jetty[i] != NULL) {
+            urma_jetty_attr_t attr = { .mask = JETTY_STATE, .state = URMA_JETTY_STATE_ERROR };
+
+            (void)urma_modify_jetty(res->jetty[i], &attr);
+            (void)urma_unbind_jetty(res->jetty[i]);
+        }
+        if (res->import_tjetty != NULL && res->import_tjetty[i] != NULL) {
+            (void)urma_unimport_jetty(res->import_tjetty[i]);
+            res->import_tjetty[i] = NULL;
+        }
+        if (res->import_tseg != NULL && res->import_tseg[i] != NULL) {
+            (void)urma_unimport_seg(res->import_tseg[i]);
+            res->import_tseg[i] = NULL;
+        }
+    }
+    free(res->import_tjetty);
+    free(res->import_tseg);
+    res->import_tjetty = NULL;
+    res->import_tseg = NULL;
+
+    free(res->remote_seg);
+    free(res->remote_jetty_id);
+    res->remote_seg = NULL;
+    res->remote_jetty_id = NULL;
+
+    free(res->local_tp_info);
+    free(res->remote_tp_info);
+    free(res->tp_info);
+    res->local_tp_info = NULL;
+    res->remote_tp_info = NULL;
+    res->tp_info = NULL;
+
+    unregister_mem(res, cfg);
+
+    for (i = 0; i < cfg->jettys; i++) {
+        if (res->jetty != NULL && res->jetty[i] != NULL) {
+            (void)urma_delete_jetty(res->jetty[i]);
+            res->jetty[i] = NULL;
+        }
+    }
+    free(res->jetty);
+    res->jetty = NULL;
+
+    if (res->jfr != NULL) {
+        for (uint32_t j = 0; j < res->jfr_num; j++) {
+            if (res->jfr[j] != NULL) {
+                (void)urma_delete_jfr(res->jfr[j]);
+                res->jfr[j] = NULL;
+            }
+        }
+        free(res->jfr);
+        res->jfr = NULL;
+    }
+
+    destroy_jfc(res, cfg);
+    uninit_device(res);
+}
+
+int diag_res_create(diag_res_t *res, const diag_config_t *cfg)
+{
+    memset(res, 0, sizeof(*res));
+
+    if (init_device(res, cfg) != 0) {
+        return -1;
+    }
+    /* Every step rolls back its own partial resources on failure; this
+     * teardown releases what the earlier steps created (and tolerates the
+     * parts already rolled back), avoiding kernel resource leaks. */
+    if (check_dev_cap(res, cfg) != 0 ||
+        create_jfc(res, cfg) != 0 ||
+        create_jetties(res, cfg) != 0 ||
+        register_mem(res, cfg) != 0 ||
+        exchange_info(res, cfg) != 0 ||
+        create_tp_info(res, cfg) != 0 ||
+        exchange_tp_info(res, cfg) != 0 ||
+        import_and_connect(res, cfg) != 0 ||
+        diag_res_prepare_wr(res, cfg) != 0) {
+        destroy_res(res, cfg);
+        return -1;
+    }
+    return 0;
+}
+
+void diag_res_destroy(diag_res_t *res, const diag_config_t *cfg)
+{
+    if (res == NULL) {
+        return;
+    }
+    destroy_res(res, cfg);
+}
