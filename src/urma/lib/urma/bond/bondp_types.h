@@ -299,7 +299,8 @@ typedef struct bondp_comp {
 #endif
     struct ub_list vjetty_node; /* link in bondp_context_t.vjetty_list */
     /* Cold/hot standby (active_backup Jetty only). hot_pjetty_cnt == 0 or
-     * >= enabled_count means full-hot legacy mode. has_rplc_jfc records
+     * == enabled_count means full-hot legacy mode; greater values are
+     * rejected during Jetty creation. has_rplc_jfc records
      * whether the vjetty was created with a replacement shared JFC, needed to
      * rebuild the physical pjetty cfg of a cold pjetty on demand. */
     uint8_t has_rplc_jfc;
@@ -478,8 +479,8 @@ static inline bool bondp_jetty_port_usable(const bondp_comp_t *bdp_comp, uint32_
     return true;
 }
 
-/* Effective number of HOT pjettys: 0 (default) or a value >= enabled_count
- * means every enabled pjetty is HOT (full-hot legacy behavior). */
+/* Effective number of HOT pjettys: 0 (default) or enabled_count means every
+ * enabled pjetty is HOT. Greater values are rejected before this is used. */
 static inline uint32_t bondp_coldhot_effective_cnt(const bondp_comp_t *bdp_comp)
 {
     uint32_t cnt = atomic_load(&bdp_comp->hot_pjetty_cnt);
