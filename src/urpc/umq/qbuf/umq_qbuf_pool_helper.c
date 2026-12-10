@@ -8,7 +8,7 @@
  */
 
 #include "umq_qbuf_pool_helper.h"
-#include <malloc.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 #include "umq_errno.h"
 #include "umq_huge_qbuf_pool.h"
@@ -85,9 +85,15 @@ int umq_qbuf_alloc(uint32_t request_size, uint32_t num, umq_alloc_option_t *opti
     return umq_qbuf_alloc_from_pool(pool_type, request_size, num, option, list);
 }
 
-static inline uint64_t align_up_u64(uint64_t v, uint32_t align)
+static inline uint64_t align_up_u64(uint64_t v, uint64_t align)
 {
-    return (v + align - 1) & ~((uint64_t)align - 1);
+    return (v + align - 1) & ~(align - 1);
+}
+
+uint64_t umq_qbuf_page_size_get(void)
+{
+    long page_size_long = sysconf(_SC_PAGESIZE);
+    return (page_size_long > 0) ? (uint64_t)page_size_long : UMQ_RX_QBUF_BLOCK_SIZE;
 }
 
 void *umq_qbuf_unified_io_buf_malloc(umq_buf_mode_t mode, const umq_qbuf_pool_plan_t *plan)
@@ -99,20 +105,22 @@ void *umq_qbuf_unified_io_buf_malloc(umq_buf_mode_t mode, const umq_qbuf_pool_pl
     uint64_t total_size = plan->normal_io_buf_size;
     uint64_t rx_offset = 0;
     uint64_t tiny_offset = 0;
+    uint64_t page_size = umq_qbuf_page_size_get();
 
     if (plan->rx_block_count > 0) {
-        rx_offset = align_up_u64(total_size, UMQ_RX_QBUF_BLOCK_SIZE);
+        rx_offset = align_up_u64(total_size, page_size);
         total_size = rx_offset + plan->rx_io_buf_size;
     }
     if (plan->tiny_io_buf_size > 0) {
-        tiny_offset = align_up_u64(total_size, UMQ_RX_QBUF_BLOCK_SIZE);
+        tiny_offset = align_up_u64(total_size, page_size);
         total_size = tiny_offset + plan->tiny_io_buf_size;
     }
 
-    void *buf = (void *)memalign(QBUF_MEMALIGN_SIZE, total_size);
-    if (buf == NULL) {
-        UMQ_VLOG_ERR(VLOG_UMQ, "unified io buf malloc failed, total_size %llu, errno %d\n",
-                     (unsigned long long)total_size, errno);
+    void *buf = NULL;
+    int ret = posix_memalign(&buf, QBUF_MEMALIGN_SIZE, total_size);
+    if (ret != 0) {
+        UMQ_VLOG_ERR(VLOG_UMQ, "posix_memalign unified io buf failed, total_size %llu, page_size %lu, ret %d\n",
+                     (unsigned long long)total_size, page_size, ret);
         return NULL;
     }
     madvise(buf, total_size, MADV_HUGEPAGE);

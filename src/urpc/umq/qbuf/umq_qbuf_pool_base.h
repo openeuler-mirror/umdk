@@ -102,7 +102,7 @@ extern "C" {
  * Touch one byte per 2MB-aligned huge page to trigger page fault and force
  * kernel to back the region with 2MB transparent huge pages. Replaces full
  * memset(0) which is O(total_size) with O(total_size / 2MB).
- * buf must be 2MB-aligned (from memalign(QBUF_MEMALIGN_SIZE, ...)).
+ * buf must be 2MB-aligned (from posix_memalign(, QBUF_MEMALIGN_SIZE, ...)).
  */
 static ALWAYS_INLINE void qbuf_touch_huge_pages(void *buf, uint64_t total_size)
 {
