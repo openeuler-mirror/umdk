@@ -390,8 +390,8 @@ Zero-Buffer（SHMEM）路径下的通算大融合算子，融合 [Dispatch + FFN
 |x_active_mask|Tensor?|可选|形状：`(batch_size)`，数据类型 bool，取值范围 `[true, false]`，true 值必须排在 false 之前|dispatch 分发 token 时的 mask，true 代表正常分发，false 代表不分发|
 |gmm1_bias|Tensor[]|W4A8 必选|耦合模式下仅有 1 个 Tensor，形状：`(local_expert_num, gmm1_hidden_size)`；分离模式下包含 `local_expert_num` 个 Tensor，每个形状：`(gmm1_hidden_size)`；数据类型 `torch.float32`|W4A8 反量化补偿矩阵，`8.0 × Σ(INT4 权重) × weight_scale`，W8A8 传空 TensorList|
 |gmm2_bias|Tensor[]|W4A8 必选|耦合模式下仅有 1 个 Tensor，形状：`(local_expert_num, token_length)`；分离模式下包含 `local_expert_num` 个 Tensor，每个形状：`(token_length)`；数据类型 `torch.float32`|W4A8 反量化补偿矩阵，`8.0 × Σ(INT4 权重) × weight_scale`，W8A8 传空 TensorList|
-|share_gmm1_bias|Tensor?|可选|形状：`(share_mm1_hidden_size)`，数据类型 `torch.float32`|共享专家 MM1 的 W4A8 反量化补偿矩阵|
-|share_gmm2_bias|Tensor?|可选|形状：`(token_length)`，数据类型 `torch.float32`|共享专家 MM2 的 W4A8 反量化补偿矩阵|
+|share_gmm1_bias|Tensor?|W4A8 + 共享专家时必选|形状：`(share_mm1_hidden_size)`，数据类型 `torch.float32`|共享专家 MM1 的 W4A8 反量化补偿矩阵|
+|share_gmm2_bias|Tensor?|W4A8 + 共享专家时必选|形状：`(token_length)`，数据类型 `torch.float32`|共享专家 MM2 的 W4A8 反量化补偿矩阵|
 |group_ep|str|必选|Zero-Buffer 路径传空字符串 `""`|HCCL 通信域名称（预留；数据平面走 SHMEM 直写，无需真实通信域）|
 |ep_rank_size|int|必选|> 0，且 `moe_expert_num_per_rank * ep_rank_size <= 512`|EP 通信域大小|
 |ep_rank_id|int|必选|取值范围 `[0, ep_rank_size)`|本卡在通信域中的 rankID|
@@ -422,7 +422,7 @@ Zero-Buffer（SHMEM）路径下的通算大融合算子，融合 [Dispatch + FFN
  - 需要满足：`moe_expert_num_per_rank * ep_rank_size <= 512`
  - 需要满足：`global_bs >= 0` 且 `global_bs % ep_rank_size == 0`（传 0 时自动按 `batch_size * ep_rank_size` 计算）
  - 需要满足：gmm1_weight、gmm1_weight_scale、gmm2_weight、gmm2_weight_scale 四个入参的模式必须统一，不能一部分耦合模式一部分分离模式
-8. W4A8 模式：gmm1_bias、gmm2_bias 必须传入，且通过其存在性自动识别为 W4A8（`EXEC_FLAG_W4A8`）；W8A8 模式传空 TensorList。
+8. W4A8 模式：gmm1_bias、gmm2_bias 必须传入，且通过其存在性自动识别为 W4A8（`EXEC_FLAG_W4A8`）；W8A8 模式传空 TensorList。若同时启用共享专家，则 share_gmm1_bias（形状 `(share_mm1_hidden_size)`，float32）与 share_gmm2_bias（形状 `(token_length)`，float32）也必须传入。任一共享专家 bias 缺失或形状不符时，tiling 校验失败。
 9. 共享专家：若传入 share_gmm1_weight，则 share_gmm1_weight_scale、share_gmm2_weight、share_gmm2_weight_scale 必须同时存在；share 侧 scale 的数据类型必须与路由专家侧一致。
 10. smooth quant：若传入 expert_smooth_scales（形状 `(moe_expert_num, token_length)`，float32），当同时启用共享专家时 share_smooth_scales（形状 `(token_length)`，float32）也必须存在。
 11. x_active_mask：若传入，形状必须为 `(batch_size)` 且 true 值必须在 false 之前。

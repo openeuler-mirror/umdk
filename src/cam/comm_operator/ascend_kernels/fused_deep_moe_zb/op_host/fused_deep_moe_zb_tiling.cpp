@@ -340,6 +340,27 @@ static ge::graphStatus CheckShareExpertShapes(gert::TilingContext &context, Fuse
                 h, shareGmm2ScaleOriginShape.GetDim(1)), return ge::GRAPH_FAILED);
     }
 
+    // W4A8 share epilogue always loads share bias; null/short bias → AIV MTE DDR OOR.
+    // Host-only gate (no kernel branch). Share bias is OPTIONAL, not DYNAMIC — do not use
+    // CheckOptionalInputExist.
+    if (isW4a8) {
+        const gert::StorageShape *shareGmm1BiasShape =
+            context.GetOptionalInputShape(INPUT_SHARE_GMM1_BIAS_INDEX);
+        OPS_ERR_IF(shareGmm1BiasShape == nullptr ||
+            shareGmm1BiasShape->GetOriginShape().GetDimNum() != ONE_DIMS ||
+            static_cast<uint64_t>(shareGmm1BiasShape->GetOriginShape().GetDim(0)) != shareGmm1HLen,
+            OPS_LOG_E(nodeName, "W4A8 shared expert requires shareGmm1Bias shape [%lu].",
+                shareGmm1HLen),
+            return ge::GRAPH_FAILED);
+        const gert::StorageShape *shareGmm2BiasShape =
+            context.GetOptionalInputShape(INPUT_SHARE_GMM2_BIAS_INDEX);
+        OPS_ERR_IF(shareGmm2BiasShape == nullptr ||
+            shareGmm2BiasShape->GetOriginShape().GetDimNum() != ONE_DIMS ||
+            shareGmm2BiasShape->GetOriginShape().GetDim(0) != static_cast<int64_t>(h),
+            OPS_LOG_E(nodeName, "W4A8 shared expert requires shareGmm2Bias shape [%u].", h),
+            return ge::GRAPH_FAILED);
+    }
+
     return ge::GRAPH_SUCCESS;
 }
 
