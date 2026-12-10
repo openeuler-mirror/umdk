@@ -5,7 +5,7 @@
  * Create: 2026-6-12
  */
 
-#include <malloc.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 
 #include "umq_qbuf_pool_base.h"
@@ -76,8 +76,10 @@ void *umq_qbuf_base_io_buf_malloc(uint64_t total_len, uint64_t min_size)
         return NULL;
     }
 
-    void *buffer_addr = (void *)memalign(QBUF_MEMALIGN_SIZE, total_len);
-    if (buffer_addr == NULL) {
+    void *buffer_addr = NULL;
+    int ret = posix_memalign(&buffer_addr, QBUF_MEMALIGN_SIZE, total_len);
+    if (ret != 0) {
+        UMQ_VLOG_ERR(VLOG_UMQ, "posix_memalign for base io buf failed, ret %d\n", ret);
         return NULL;
     }
     madvise(buffer_addr, total_len, MADV_HUGEPAGE);

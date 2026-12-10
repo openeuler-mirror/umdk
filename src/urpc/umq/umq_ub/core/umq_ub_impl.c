@@ -10,6 +10,7 @@
 #include <malloc.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/eventfd.h>
 #include <sys/queue.h>
 #include <unistd.h>
@@ -82,14 +83,15 @@ static int huge_qbuf_pool_memory_init(uint16_t mempool_id, huge_qbuf_pool_size_t
 {
     uint32_t blk_size = umq_huge_qbuf_get_size_by_type(type);
     uint32_t total_len = blk_size * HUGE_QBUF_BUFFER_INC_BATCH;
-    void *addr = (void *)memalign(UMQ_QBUF_ALIGN_SIZE, total_len);
-    if (addr == NULL) {
-        UMQ_VLOG_ERR(VLOG_UMQ, "memalign for huge qbuf pool failed, errno: %d\n", errno);
+    uint64_t page_size = umq_qbuf_page_size_get();
+    void *addr = NULL;
+    int ret = posix_memalign(&addr, page_size, total_len);
+    if (ret != 0) {
+        UMQ_VLOG_ERR(VLOG_UMQ, "posix_memalign for huge qbuf pool failed, page_size %lu, ret %d\n", page_size, ret);
         return -UMQ_ERR_ENOMEM;
     }
 
     uint32_t failed_idx = 0;
-    int ret = 0;
     for (uint32_t i = 0; i < g_ub_ctx_count; i++) {
         ret = umq_ub_register_seg(&g_ub_ctx[i], mempool_id, addr, total_len);
         if (ret != UMQ_SUCCESS) {

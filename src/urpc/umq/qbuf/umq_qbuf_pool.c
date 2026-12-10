@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <malloc.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -1201,9 +1202,10 @@ static int slot_with_data_init(uint32_t sc, qbuf_expansion_pool_slot_t *slot)
 
     uint64_t t_start;
     t_start = get_monotonic_ns();
-    slot->buffer = (void *)memalign(QBUF_MEMALIGN_SIZE, total_size);
-    if (slot->buffer == NULL) {
-        UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "failed to alloc expansion pool memory\n");
+    slot->buffer = NULL;
+    ret = posix_memalign(&slot->buffer, QBUF_MEMALIGN_SIZE, total_size);
+    if (ret != 0) {
+        UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "posix_memalign for expansion pool memory failed, ret %d\n", ret);
         goto ROLLBACK_MEM_SIZE;
     }
     uint64_t t_end;
@@ -1279,10 +1281,11 @@ static int slot_without_data_init(qbuf_expansion_pool_t *exp_pool, qbuf_expansio
         return -UMQ_ERR_ENOMEM;
     }
 
-    slot->buffer = (void *)memalign(umq_buf_size_small(), total_size);
-    if (slot->buffer == NULL) {
+    slot->buffer = NULL;
+    int ret = posix_memalign(&slot->buffer, umq_buf_size_small(), total_size);
+    if (ret != 0) {
         __atomic_fetch_sub(&g_qbuf_pool.exp_total_mem_pool_size, total_size, __ATOMIC_RELEASE);
-        UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "failed to alloc expansion pool memory\n");
+        UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "posix_memalign for expansion pool memory failed, ret %d\n", ret);
         return -UMQ_ERR_ENOMEM;
     }
 
@@ -1864,9 +1867,10 @@ void *umq_io_buf_malloc(umq_buf_mode_t buf_mode, uint64_t size)
         g_total_len = UMQ_BUF_DEFAULT_TOTAL_SIZE;
     }
 
-    g_buffer_addr = (void *)memalign(QBUF_MEMALIGN_SIZE, g_total_len);
-    if (g_buffer_addr == NULL) {
-        UMQ_VLOG_ERR(VLOG_UMQ, "memalign for qbuf pool failed, errno: %d\n", errno);
+    g_buffer_addr = NULL;
+    int ret = posix_memalign(&g_buffer_addr, QBUF_MEMALIGN_SIZE, g_total_len);
+    if (ret != 0) {
+        UMQ_VLOG_ERR(VLOG_UMQ, "posix_memalign for qbuf pool failed, ret %d\n", ret);
         g_total_len = 0;
         return NULL;
     }
@@ -2412,6 +2416,12 @@ static int init_size_class_config(const qbuf_pool_cfg_t *cfg, uint64_t max_umq_b
         if (i > 0 && bs <= g_qbuf_pool.block_sizes[i - 1]) {
             UMQ_VLOG_ERR(VLOG_UMQ, "explicit_block_sizes not ascending: [%u]=%u <= [%u]=%u\n",
                          i, bs, i - 1, g_qbuf_pool.block_sizes[i - 1]);
+            return -UMQ_ERR_EINVAL;
+        }
+        /* posix_memalign uses block_size[sc] as alignment (umq_qbuf_alloc_escape),
+         * which requires apower of 2 -- reject non-2^n sizes here*/
+        if ((bs & (bs - 1)) != 0) {
+            UMQ_VLOG_ERR(VLOG_UMQ, "explicit_block_sizes[%u]=%u not power of 2\n", i, bs);
             return -UMQ_ERR_EINVAL;
         }
         if (i > 0 && bs % g_qbuf_pool.block_sizes[i - 1] != 0) {
@@ -3662,9 +3672,10 @@ static umq_buf_t *escape_registry_lookup(void *data)
 static ALWAYS_INLINE int umq_qbuf_alloc_escape(umq_buf_list_t *list, uint32_t sc)
 {
     uint32_t blk_size = g_qbuf_pool.block_sizes[sc];
-    char *buf_data = (char *)memalign(blk_size, blk_size + sizeof(umq_buf_t));
-    if (buf_data == NULL) {
-        UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "malloc buf data failed\n");
+    char *buf_data = NULL;
+    int ret = posix_memalign((void **)&buf_data, blk_size, blk_size + sizeof(umq_buf_t));
+    if (ret != 0) {
+        UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "posix_memalign for buf data failed, ret %d\n", ret);
         return -UMQ_ERR_ENOMEM;
     }
 
