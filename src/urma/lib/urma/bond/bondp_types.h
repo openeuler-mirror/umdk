@@ -313,6 +313,17 @@ typedef struct bondp_comp {
 #else
     std::atomic_int pjetty_state[URMA_UBAGG_DEV_MAX_NUM];
 #endif
+    /* Set before a failed pjetty's in-flight WRs become visible on the
+     * cold_pending queue, and cleared by the manager only after retirement.
+     * While pending is non-zero, no pending WR may be replayed. The unsafe
+     * mask keeps a failed retirement from being cleared by a duplicate FAULT. */
+#ifndef __cplusplus
+    atomic_uint fault_retire_pending_mask;
+    atomic_uint fault_retire_unsafe_mask;
+#else
+    std::atomic_uint fault_retire_pending_mask;
+    std::atomic_uint fault_retire_unsafe_mask;
+#endif
     /* Cold/hot retirement ownership. retiring_pjetty is used only while the
      * manager is draining/deleting one slot. A failed delete moves the object
      * to quarantined_pjetty; cleanup_failed permanently excludes the slot.
