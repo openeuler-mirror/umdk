@@ -2408,7 +2408,8 @@ static int init_size_class_config(const qbuf_pool_cfg_t *cfg, uint64_t max_umq_b
     }
     for (uint32_t i = 0; i < count; i++) {
         uint32_t bs = cfg->explicit_block_sizes[i];
-        if (bs == 0 || bs > QBUF_POOL_MAX_BLOCK_SIZE || bs % QBUF_POOL_BLOCK_SIZE_ALIGN != 0) {
+        if (bs == 0 || bs > QBUF_POOL_MAX_BLOCK_SIZE || (bs % QBUF_POOL_BLOCK_SIZE_ALIGN != 0) ||
+            ((bs & (bs - 1)) != 0)) {
             UMQ_VLOG_ERR(VLOG_UMQ, "explicit_block_sizes[%u]=%u invalid (must be 4K*2^n, <= %u)\n",
                          i, bs, QBUF_POOL_MAX_BLOCK_SIZE);
             return -UMQ_ERR_EINVAL;
@@ -2416,12 +2417,6 @@ static int init_size_class_config(const qbuf_pool_cfg_t *cfg, uint64_t max_umq_b
         if (i > 0 && bs <= g_qbuf_pool.block_sizes[i - 1]) {
             UMQ_VLOG_ERR(VLOG_UMQ, "explicit_block_sizes not ascending: [%u]=%u <= [%u]=%u\n",
                          i, bs, i - 1, g_qbuf_pool.block_sizes[i - 1]);
-            return -UMQ_ERR_EINVAL;
-        }
-        /* posix_memalign uses block_size[sc] as alignment (umq_qbuf_alloc_escape),
-         * which requires apower of 2 -- reject non-2^n sizes here*/
-        if ((bs & (bs - 1)) != 0) {
-            UMQ_VLOG_ERR(VLOG_UMQ, "explicit_block_sizes[%u]=%u not power of 2\n", i, bs);
             return -UMQ_ERR_EINVAL;
         }
         if (i > 0 && bs % g_qbuf_pool.block_sizes[i - 1] != 0) {
