@@ -357,8 +357,9 @@ static bool hc_switch_probe_target(bondp_hc_node_t *node, bondp_hc_path_t *path,
                                    bondp_context_t *bdp_ctx);
 
 /* Notify the cold/hot manager that every HOT pjetty reaching this local port
- * is faulty; the manager owns the demote/promote. Duplicates are harmless: the
- * manager ignores an event whose pjetty is no longer HOT. */
+ * is faulty; the manager owns the demote/promote. A duplicate after safe
+ * retirement acknowledges late-parked WRs, while an unsafe retirement keeps its
+ * barrier until error completion. */
 static void hc_post_fault_local_idx(bondp_context_t *bdp_ctx, uint32_t local_idx)
 {
     bondp_comp_t *comp = NULL;
@@ -372,7 +373,20 @@ static void hc_post_fault_local_idx(bondp_context_t *bdp_ctx, uint32_t local_idx
             continue;
         if (atomic_load(&comp->pjetty_state[local_idx]) != BONDP_PJETTY_HOT)
             continue;
-        (void)bondp_coldhot_post_fault(bdp_ctx, comp->v_jetty.jetty_id.id, local_idx);
+        struct bondp_coldhot_event *fault_event = bondp_coldhot_alloc_fault_event(
+            bdp_ctx, comp->v_jetty.jetty_id.id, local_idx);
+        if (fault_event == NULL) {
+            URMA_LOG_ERR("Failed to allocate cold/hot FAULT, vjetty_id=%u, pjetty_idx=%u\n",
+                         comp->v_jetty.jetty_id.id, local_idx);
+            continue;
+        }
+        pthread_spin_lock(&comp->send_lock);
+        bondp_coldhot_mark_fault_retire(comp, local_idx);
+        pthread_spin_unlock(&comp->send_lock);
+        if (bondp_coldhot_submit_event(fault_event) != 0) {
+            URMA_LOG_ERR("Failed to queue cold/hot FAULT, vjetty_id=%u, pjetty_idx=%u\n",
+                         comp->v_jetty.jetty_id.id, local_idx);
+        }
     }
     pthread_rwlock_unlock(&bdp_ctx->vjetty_list_lock);
 }
