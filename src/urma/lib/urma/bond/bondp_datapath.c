@@ -2028,6 +2028,10 @@ void bondp_coldhot_replay_pending(bondp_comp_t *bdp_comp)
     }
 
     pthread_spin_lock(&bdp_comp->send_lock);
+    if (bondp_coldhot_has_fault_retire(bdp_comp)) {
+        pthread_spin_unlock(&bdp_comp->send_lock);
+        return;
+    }
     for (uint32_t i = 0; i < bdp_comp->send_wr_buf.max_wr_num; i++) {
         jfs_wr_entry_t *wr_entry = (jfs_wr_entry_t *)__wr_buf_idx(&bdp_comp->send_wr_buf, i);
         if (wr_entry->entry_type != WR_BUF_ENTRY_JFS ||
@@ -2393,6 +2397,11 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
     }
 
     if (is_failover_cr(cr) && !bdp_comp->modify_to_error) {
+        struct bondp_coldhot_event *fault_event = NULL;
+        if (bondp_coldhot_active(bdp_comp)) {
+            fault_event = bondp_coldhot_alloc_fault_event(
+                bdp_comp->bondp_ctx, bdp_comp->v_jetty.jetty_id.id, send_idx);
+        }
         (void)pthread_spin_lock(&bdp_comp->send_lock);
         atomic_store(&bdp_comp->valid[send_idx], false);
         if (cr->status == URMA_CR_LOC_ACCESS_ERR &&
@@ -2409,6 +2418,13 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
         if (bondp_coldhot_active(bdp_comp)) {
             uint32_t old_send_idx = send_idx;
             uint32_t old_target_idx = target_idx;
+            if (fault_event == NULL) {
+                /* Keep the old error path when no manager event can be queued. */
+                (void)reclaim_stranded_jfs_wrs(bdp_comp, old_send_idx, wr_entry);
+                (void)pthread_spin_unlock(&bdp_comp->send_lock);
+                goto CONVERT_CR;
+            }
+            bondp_coldhot_mark_fault_retire(bdp_comp, old_send_idx);
             if (bondp_coldhot_has_recovery_path(bdp_comp, old_send_idx)) {
                 /* Park this path while another HOT can serve replay or a COLD
                  * candidate can be promoted. The manager replays after the
@@ -2418,7 +2434,10 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
                 wr_entry->send_idx = BONDP_INVALID_IDX;
                 bondp_coldhot_pending_matched(bdp_comp, wr_id, old_send_idx, old_target_idx);
                 (void)pthread_spin_unlock(&bdp_comp->send_lock);
-                (void)bondp_coldhot_post_fault(bdp_comp->bondp_ctx, bdp_comp->v_jetty.jetty_id.id, old_send_idx);
+                if (bondp_coldhot_submit_event(fault_event) != 0) {
+                    URMA_LOG_ERR_RL("Failed to queue cold/hot FAULT, vjetty_id=%u, pjetty_idx=%u\n",
+                                    bdp_comp->v_jetty.jetty_id.id, old_send_idx);
+                }
                 put_comp(bdp_comp);
                 return CONVERT_SKIP;
             }
@@ -2426,7 +2445,10 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
              * stranded WRs and return this one through its error CR below. */
             (void)reclaim_stranded_jfs_wrs(bdp_comp, old_send_idx, wr_entry);
             (void)pthread_spin_unlock(&bdp_comp->send_lock);
-            (void)bondp_coldhot_post_fault(bdp_comp->bondp_ctx, bdp_comp->v_jetty.jetty_id.id, old_send_idx);
+            if (bondp_coldhot_submit_event(fault_event) != 0) {
+                URMA_LOG_ERR_RL("Failed to queue cold/hot FAULT, vjetty_id=%u, pjetty_idx=%u\n",
+                                bdp_comp->v_jetty.jetty_id.id, old_send_idx);
+            }
             goto CONVERT_CR;
         }
 

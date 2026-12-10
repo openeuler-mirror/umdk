@@ -1683,6 +1683,8 @@ urma_jetty_t *bondp_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cf
     (void)pthread_spin_init(&bdp_jetty->send_lock, PTHREAD_PROCESS_PRIVATE);
     bdp_jetty->modify_to_error = false;
     atomic_init(&bdp_jetty->hot_pjetty_cnt, 0);
+    atomic_init(&bdp_jetty->fault_retire_pending_mask, 0);
+    atomic_init(&bdp_jetty->fault_retire_unsafe_mask, 0);
     for (uint32_t i = 0; i < URMA_UBAGG_DEV_MAX_NUM; i++) {
         for (uint32_t j = 0; j < URMA_UBAGG_DEV_MAX_NUM; j++) {
             atomic_init(&bdp_jetty->sqe_cnt[i][j], 0);
