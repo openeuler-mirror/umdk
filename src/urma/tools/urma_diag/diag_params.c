@@ -224,3 +224,213 @@ static void usage(const char *argv0)
         argv0);
 }
 
+static void init_cfg(diag_config_t *cfg)
+{
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->op = DIAG_OP_WRITE;
+    cfg->port = DIAG_DEF_PORT;
+    cfg->eid_idx = 0;
+    cfg->jetty_id = 0;
+    cfg->iters = DIAG_DEF_ITERS;
+    cfg->l = DIAG_DEF_JFS_POST_LIST;
+    cfg->jettys = DIAG_DEF_JETTYS;
+    cfg->size = DIAG_DEF_SIZE;
+    cfg->cq_mod = DIAG_DEF_CQ_MOD;
+    cfg->trans_mode = URMA_TM_RM;
+    cfg->jfs_depth = DIAG_DEF_JFS_DEPTH;
+    cfg->jfc_depth = DIAG_DEF_JFC_DEPTH;
+    cfg->warm_up = false;
+    cfg->bw_unit = DIAG_BW_MIB;
+    cfg->pattern.pattern_index = DIAG_DEF_PATTERN_IDX;
+    cfg->pattern.pattern_seed = 0;
+    cfg->pattern.pattern_str = NULL;
+    cfg->pair_num = 1;
+    cfg->pair_flag = false;
+    cfg->seg_pre_jetty = false;
+    cfg->enable_ipv6 = false;
+    cfg->page_size = DIAG_DEF_PAGE_SIZE;
+    cfg->use_huge_page = false;
+    cfg->tp_aware = false;
+    cfg->use_ctp = false;
+    cfg->uboe = false;
+    cfg->jfc_inline = false;
+    cfg->use_jfce = false;
+    cfg->lock_free = false;
+    cfg->sge_num = 1;
+    cfg->enable_err_continue = false;
+    cfg->share_jfr = false;
+    cfg->jettys_pre_jfr = 0; /* resolved in check_local_cfg (after -J / --pair_num) */
+    cfg->err_timeout = URMA_TYPICAL_ERR_TIMEOUT;
+    cfg->priority = 0;
+    cfg->wait_jfc_timeout = DIAG_DEF_WAIT_JFC_TIMEOUT;
+    cfg->error_suspend = false;
+    cfg->tp_reuse = false;
+    cfg->retry_num = DIAG_DEF_RETRY_NUM;
+    cfg->ack_timeout = DIAG_DEF_ACK_TIMEOUT;
+    cfg->oor_en = false;
+    cfg->spray_en = false;
+    cfg->cc_en = false;
+    cfg->cc_alg = 0;
+    cfg->is_rate_limit = false;
+    cfg->rate_limit = 0;
+    cfg->gap_cycles = 0;
+}
+
+void diag_destroy_cfg(diag_config_t *cfg)
+{
+    if (cfg == NULL) {
+        return;
+    }
+    free(cfg->server_ip);
+    free(cfg->bind_ip);
+    free((char *)cfg->pattern.pattern_str);
+    cfg->server_ip = NULL;
+    cfg->bind_ip = NULL;
+    cfg->pattern.pattern_str = NULL;
+}
+
+int diag_check_local_cfg(diag_config_t *cfg)
+{
+    if (cfg->dev_name[0] == '\0') {
+        DIAG_ERROR("urma_diag: missing required -d/--dev\n");
+        return -1;
+    }
+    if (cfg->size == 0) {
+        DIAG_ERROR("urma_diag: size must be > 0\n");
+        return -1;
+    }
+    if (cfg->page_size == 0 || (cfg->page_size & (cfg->page_size - 1)) != 0) {
+        DIAG_ERROR("urma_diag: page_size must be a power of two\n");
+        return -1;
+    }
+    if (cfg->size % cfg->page_size != 0) {
+        /* per-WR stride uses ALIGN(size, page); a non-aligned size would leave
+         * holes between WRs and break fill/verify (which walk contiguously). */
+        DIAG_ERROR("urma_diag: size must be a multiple of page_size (%llu)\n",
+                   (unsigned long long)cfg->page_size);
+        return -1;
+    }
+    if (cfg->jettys == 0) {
+        DIAG_ERROR("urma_diag: jettys must be > 0\n");
+        return -1;
+    }
+    if (cfg->pair_num == 0) {
+        DIAG_ERROR("urma_diag: pair_num must be > 0\n");
+        return -1;
+    }
+    if (cfg->l == 0) {
+        DIAG_ERROR("urma_diag: l must be > 0\n");
+        return -1;
+    }
+    if (cfg->iters == 0) {
+        DIAG_ERROR("urma_diag: iters must be > 0\n");
+        return -1;
+    }
+    if (cfg->l > cfg->jfs_depth) {
+        DIAG_ERROR("urma_diag: l > jfs_depth\n");
+        return -1;
+    }
+    if (cfg->cq_mod == 0 || cfg->l % cfg->cq_mod != 0) {
+        DIAG_ERROR("urma_diag: l %% cq_mod != 0\n");
+        return -1;
+    }
+    if (cfg->sge_num == 0 || cfg->size % cfg->sge_num != 0) {
+        DIAG_ERROR("urma_diag: size %% sge_num != 0\n");
+        return -1;
+    }
+    if (cfg->l / cfg->cq_mod > cfg->jfc_depth) {
+        DIAG_ERROR("urma_diag: l/cq_mod > jfc_depth\n");
+        return -1;
+    }
+    if (cfg->cq_mod > cfg->jfs_depth) {
+        DIAG_ERROR("urma_diag: cq_mod > jfs_depth\n");
+        return -1;
+    }
+    if (cfg->trans_mode == URMA_TM_UM) {
+        DIAG_ERROR("urma_diag: UM transport mode not supported\n");
+        return -1;
+    }
+    if (cfg->pattern.pattern_index < DIAG_PATTERN_BASE_A ||
+        cfg->pattern.pattern_index > DIAG_PATTERN_STR) {
+        DIAG_ERROR("urma_diag: pattern_index must be 1..4\n");
+        return -1;
+    }
+    if (cfg->pattern.pattern_index == DIAG_PATTERN_STR &&
+        (cfg->pattern.pattern_str == NULL || cfg->pattern.pattern_str[0] == '\0')) {
+        DIAG_ERROR("urma_diag: pattern_index=4 requires --pattern_str\n");
+        return -1;
+    }
+    if (cfg->pattern.pattern_index == DIAG_PATTERN_STR) {
+        cfg->pattern.pattern_str_len = (uint32_t)strlen(cfg->pattern.pattern_str);
+    }
+    if (cfg->use_ctp && (cfg->uboe || cfg->enable_sl)) {
+        DIAG_ERROR("urma_diag: --ctp is incompatible with --uboe/--sl\n");
+        return -1;
+    }
+    if (cfg->uboe && (!cfg->uboe_sip || !cfg->uboe_dip)) {
+        DIAG_ERROR("urma_diag: --uboe requires --sip and --dip\n");
+        return -1;
+    }
+    if (cfg->pair_flag) {
+        cfg->jettys = cfg->pair_num;
+        if (!cfg->seg_pre_jetty) {
+            DIAG_ERROR("urma_diag: --pair_num requires --seg_pre_jetty\n");
+            return -1;
+        }
+    }
+    if (cfg->jettys > 1 && !cfg->seg_pre_jetty) {
+        DIAG_ERROR("urma_diag: multiple jettys requires --seg_pre_jetty\n");
+        return -1;
+    }
+    if (cfg->jetty_id != 0 && cfg->jettys > 1) {
+        DIAG_ERROR("urma_diag: --jetty_id with multiple jettys not supported\n");
+        return -1;
+    }
+    if (cfg->jettys_pre_jfr == 0) {
+        cfg->jettys_pre_jfr = cfg->jettys;
+    }
+    if (cfg->jettys % cfg->jettys_pre_jfr != 0) {
+        DIAG_ERROR("urma_diag: jettys must be a multiple of jettys_pre_jfr\n");
+        return -1;
+    }
+    return 0;
+}
+
+enum {
+    DIAG_OPT_OP = DIAG_OPT_BASE,
+    DIAG_OPT_EID_IDX,
+    DIAG_OPT_JETTY_ID,
+    DIAG_OPT_BW_UNIT,
+    DIAG_OPT_PATTERN_INDEX,
+    DIAG_OPT_PATTERN_SEED,
+    DIAG_OPT_PATTERN_STR,
+    DIAG_OPT_PAIR_NUM,
+    DIAG_OPT_SEG_PRE_JETTY,
+    DIAG_OPT_ENABLE_IPV6,
+    DIAG_OPT_BIND_IP,
+    DIAG_OPT_HUGEPAGE_SIZE,
+    DIAG_OPT_PAGE_SIZE,
+    DIAG_OPT_TP_AWARE,
+    DIAG_OPT_CTP,
+    DIAG_OPT_SIP,
+    DIAG_OPT_DIP,
+    DIAG_OPT_DSCP,
+    DIAG_OPT_VLAN,
+    DIAG_OPT_SL,
+    DIAG_OPT_UBOE,
+    DIAG_OPT_INJECT,
+    DIAG_OPT_SGE_NUM,
+    DIAG_OPT_ENABLE_ERR_CONTINUE,
+    DIAG_OPT_JETTYS_PRE_JFR,
+    DIAG_OPT_RATE_LIMIT,
+    DIAG_OPT_WAIT_JFC_TIMEOUT,
+    DIAG_OPT_ERROR_SUSPEND,
+    DIAG_OPT_TP_REUSE,
+    DIAG_OPT_RETRY_NUM,
+    DIAG_OPT_ACK_TIMEOUT,
+    DIAG_OPT_OOR_EN,
+    DIAG_OPT_SPRAY_EN,
+    DIAG_OPT_CC_EN,
+    DIAG_OPT_CC_ALG,
+};
+
