@@ -1699,8 +1699,9 @@ urma_jetty_t *bondp_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cf
 
     const bondp_port_id_t *cfg_active_port_ids = NULL;
     uint32_t cfg_active_port_count = 0;
+    const bondp_jetty_cfg_t *bdp_cfg = NULL;
     if (jetty_cfg->flag.bs.has_drv_ext != 0) {
-        const bondp_jetty_cfg_t *bdp_cfg = (const bondp_jetty_cfg_t *)jetty_cfg;
+        bdp_cfg = (const bondp_jetty_cfg_t *)jetty_cfg;
         if (bdp_cfg->port_ids == NULL || bdp_cfg->port_count == 0) {
             URMA_LOG_ERR("Invalid active port config for jetty, port_ids is NULL or port_count is 0\n");
             goto FREE_JETTY;
@@ -1716,6 +1717,13 @@ urma_jetty_t *bondp_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cf
 
     if (init_active_indices(bdp_ctx, bdp_jetty, cfg_active_port_ids, cfg_active_port_count) != 0) {
         URMA_LOG_ERR("Failed to init active indices\n");
+        goto FREE_JETTY;
+    }
+
+    if (bdp_cfg != NULL && bdp_cfg->hot_pjetty_cnt > bdp_jetty->enabled_count) {
+        URMA_LOG_ERR("Invalid hot_pjetty_cnt=%u, enabled_count=%u\n",
+                     bdp_cfg->hot_pjetty_cnt, bdp_jetty->enabled_count);
+        errno = EINVAL;
         goto FREE_JETTY;
     }
 

@@ -250,7 +250,8 @@ typedef struct bondp_jetty_cfg {
     uint32_t port_count;
     /* Number of pjettys kept in service (HOT) when cold/hot standby is enabled
      * on the context. 0 means full-hot: every enabled pjetty is created and
-     * kept in service. Captured at Jetty creation time. */
+     * kept in service. A value equal to the enabled port count is also
+     * full-hot; a greater value is invalid. Captured at Jetty creation time. */
     uint32_t hot_pjetty_cnt;
 } bondp_jetty_cfg_t;
 
