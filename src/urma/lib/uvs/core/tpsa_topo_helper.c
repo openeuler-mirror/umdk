@@ -11,6 +11,7 @@
 #include <string.h>
 #include "tpsa_log.h"
 #include "uvs_ubagg_ioctl.h"
+#include "uvs_ubagg_netlink.h"
 #include "tpsa_topo_helper.h"
 
 #define UVS_MAIN_UE_EID_INVALID_INDEX UINT32_MAX
@@ -539,24 +540,6 @@ static int uvs_append_host_eid_mapping(uvs_host_eid_batch_table_t *table,
     return 0;
 }
 
-static const struct urma_topo_node *uvs_find_topo_node(
-    const struct urma_topo_node *topo, uint32_t topo_num, uint32_t node_id)
-{
-    uint32_t node_idx;
-
-    if (topo == NULL) {
-        return NULL;
-    }
-
-    for (node_idx = 0; node_idx < topo_num; node_idx++) {
-        if (topo[node_idx].node_id == node_id) {
-            return &topo[node_idx];
-        }
-    }
-
-    return NULL;
-}
-
 static void uvs_log_current_host_eid_mapping(const struct urma_topo_node *topo_node,
     const struct urma_topo_ue *ue, const struct urma_topo_ue *share_ue,
     uint32_t port_idx)
@@ -568,12 +551,12 @@ static void uvs_log_current_host_eid_mapping(const struct urma_topo_node *topo_n
         return;
     }
 
-    TPSA_LOG_INFO("host eid mapping, node_id=%u, entity_id=%u, chip_id=%u, "
-                  "die_id=%u, port_idx=%u, port_eid=" EID_FMT
-                  ", host_eid=" EID_FMT "\n",
-                  topo_node->node_id, share_ue->entity_id, share_ue->chip_id,
-                  share_ue->die_id, port_idx,
-                  EID_RAW_ARGS(port_eid), EID_RAW_ARGS(host_eid));
+    TPSA_LOG_DEBUG("host eid mapping, node_id=%u, entity_id=%u, chip_id=%u, "
+                   "die_id=%u, port_idx=%u, port_eid=" EID_FMT
+                   ", host_eid=" EID_FMT "\n",
+                   topo_node->node_id, share_ue->entity_id, share_ue->chip_id,
+                   share_ue->die_id, port_idx,
+                   EID_RAW_ARGS(port_eid), EID_RAW_ARGS(host_eid));
 }
 
 static int uvs_collect_host_eid_by_share_port(
@@ -706,20 +689,12 @@ static int uvs_add_host_eid_batch_count(uint32_t *total_batch_num,
 }
 
 static int uvs_update_host_eid_table_by_share_node(
-    const struct urma_topo_node *topo, uint32_t topo_num,
+    const struct urma_topo_node *topo_node,
     const struct urma_topo_node *share_node, uint32_t *total_batch_num,
     uint32_t *total_eid_num)
 {
     uvs_host_eid_batch_table_t table = {0};
-    const struct urma_topo_node *topo_node =
-        uvs_find_topo_node(topo, topo_num, share_node->node_id);
     int ret;
-
-    if (topo_node == NULL) {
-        TPSA_LOG_ERR("failed to find topo node, node_id=%u.\n",
-                     share_node->node_id);
-        return -ENOENT;
-    }
 
     ret = uvs_host_eid_batch_table_init(&table);
     if (ret != 0) {
@@ -790,11 +765,11 @@ int uvs_get_topo_info_alloc(struct urma_topo_node **nodes, uint32_t *node_num)
 int uvs_update_host_eid_table_by_share_topo(
     const struct urma_topo_node *share_topo, uint32_t share_topo_num)
 {
-    struct urma_topo_node *topo_info;
+    struct uvs_ubagg_get_topo_node_arg *arg;
+    struct uvs_ubagg_nl_ctx ctx = {0};
     uint32_t total_batch_num = 0;
     uint32_t total_eid_num = 0;
     uint32_t node_idx;
-    uint32_t fetched_topo_num = 0;
     int ret;
 
     if (share_topo == NULL || share_topo_num == 0 ||
@@ -802,25 +777,33 @@ int uvs_update_host_eid_table_by_share_topo(
         return -EINVAL;
     }
 
-    ret = uvs_get_topo_info_alloc(&topo_info, &fetched_topo_num);
-    if (ret != 0) {
-        return ret;
+    arg = malloc(sizeof(*arg));
+    if (arg == NULL) {
+        return -ENOMEM;
     }
-    if (topo_info == NULL) {
-        return -EINVAL;
+
+    ret = uvs_ubagg_nl_init(&ctx);
+    if (ret != 0) {
+        free(arg);
+        return ret;
     }
 
     for (node_idx = 0; node_idx < share_topo_num; node_idx++) {
         const struct urma_topo_node *share_node = &share_topo[node_idx];
 
-        ret = uvs_update_host_eid_table_by_share_node(topo_info,
-            fetched_topo_num, share_node, &total_batch_num, &total_eid_num);
+        ret = uvs_ubagg_nl_get_topo_node(&ctx, share_node->node_id, arg);
+        if (ret != 0) {
+            break;
+        }
+        ret = uvs_update_host_eid_table_by_share_node(&arg->out.topo_info,
+            share_node, &total_batch_num, &total_eid_num);
         if (ret != 0) {
             break;
         }
     }
 
-    free(topo_info);
+    uvs_ubagg_nl_uninit(&ctx);
+    free(arg);
     if (ret == 0) {
         TPSA_LOG_INFO("successfully updated host eid entries by batch, "
                       "batch_num = %u, eid_num = %u.\n",
