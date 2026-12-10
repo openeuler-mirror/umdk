@@ -434,3 +434,343 @@ enum {
     DIAG_OPT_CC_ALG,
 };
 
+int diag_parse_args(int argc, char *argv[], diag_config_t *cfg)
+{
+    static const struct option long_options[] = {
+        { "op",            required_argument, NULL, DIAG_OPT_OP },
+        { "dev",           required_argument, NULL, 'd' },
+        { "server",        required_argument, NULL, 'S' },
+        { "port",          required_argument, NULL, 'P' },
+        { "eid_idx",       required_argument, NULL, DIAG_OPT_EID_IDX },
+        { "jetty_id",      required_argument, NULL, DIAG_OPT_JETTY_ID },
+        { "iters",         required_argument, NULL, 'n' },
+        { "jfs_post_list", required_argument, NULL, 'l' },
+        { "jettys",        required_argument, NULL, 'J' },
+        { "size",          required_argument, NULL, 's' },
+        { "cq_mod",        required_argument, NULL, 'Q' },
+        { "trans_mode",    required_argument, NULL, 'p' },
+        { "jfs_depth",     required_argument, NULL, 'T' },
+        { "jfc_depth",     required_argument, NULL, 'C' },
+        { "warm_up",       no_argument,       NULL, 'w' },
+        { "bw_unit",       required_argument, NULL, DIAG_OPT_BW_UNIT },
+        { "pattern_index", required_argument, NULL, DIAG_OPT_PATTERN_INDEX },
+        { "pattern_seed",  required_argument, NULL, DIAG_OPT_PATTERN_SEED },
+        { "pattern_str",   required_argument, NULL, DIAG_OPT_PATTERN_STR },
+        { "pair_num",      required_argument, NULL, DIAG_OPT_PAIR_NUM },
+        { "seg_pre_jetty", no_argument,       NULL, DIAG_OPT_SEG_PRE_JETTY },
+        { "enable_ipv6",   no_argument,       NULL, DIAG_OPT_ENABLE_IPV6 },
+        { "bind_ip",       required_argument, NULL, DIAG_OPT_BIND_IP },
+        { "hugepage_size", required_argument, NULL, DIAG_OPT_HUGEPAGE_SIZE },
+        { "page_size",     required_argument, NULL, DIAG_OPT_PAGE_SIZE },
+        { "tp_aware",      no_argument,       NULL, DIAG_OPT_TP_AWARE },
+        { "ctp",           no_argument,       NULL, DIAG_OPT_CTP },
+        { "sip",           required_argument, NULL, DIAG_OPT_SIP },
+        { "dip",           required_argument, NULL, DIAG_OPT_DIP },
+        { "dscp",          required_argument, NULL, DIAG_OPT_DSCP },
+        { "vlan",          required_argument, NULL, DIAG_OPT_VLAN },
+        { "sl",            required_argument, NULL, DIAG_OPT_SL },
+        { "uboe",          no_argument,       NULL, DIAG_OPT_UBOE },
+        { "jfc_inline",    no_argument,       NULL, 'c' },
+        { "use_jfce",      no_argument,       NULL, 'e' },
+        { "lock_free",     no_argument,       NULL, 'L' },
+        { "share_jfr",     required_argument, NULL, 'j' },
+        { "sge_num",       required_argument, NULL, DIAG_OPT_SGE_NUM },
+        { "enable_err_continue", no_argument, NULL, DIAG_OPT_ENABLE_ERR_CONTINUE },
+        { "jettys_pre_jfr", required_argument, NULL, DIAG_OPT_JETTYS_PRE_JFR },
+        { "rate_limit",    required_argument, NULL, DIAG_OPT_RATE_LIMIT },
+        { "err_timeout",   required_argument, NULL, 'E' },
+        { "priority",      required_argument, NULL, 'O' },
+        { "wait_jfc_timeout", required_argument, NULL, DIAG_OPT_WAIT_JFC_TIMEOUT },
+        { "error_suspend", no_argument,       NULL, DIAG_OPT_ERROR_SUSPEND },
+        { "tp_reuse",      no_argument,       NULL, DIAG_OPT_TP_REUSE },
+        { "retry_num",     required_argument, NULL, DIAG_OPT_RETRY_NUM },
+        { "ack_timeout",   required_argument, NULL, DIAG_OPT_ACK_TIMEOUT },
+        { "oor_en",        no_argument,       NULL, DIAG_OPT_OOR_EN },
+        { "spray_en",      no_argument,       NULL, DIAG_OPT_SPRAY_EN },
+        { "cc_en",         no_argument,       NULL, DIAG_OPT_CC_EN },
+        { "cc_alg",        required_argument, NULL, DIAG_OPT_CC_ALG },
+        { "help",          no_argument,       NULL, 'h' },
+        { "version",       no_argument,       NULL, 'V' },
+        { "verbose",       no_argument,       NULL, 'v' },
+#ifdef DIAG_ENABLE_INJECT
+        { "inject",        required_argument, NULL, DIAG_OPT_INJECT },
+#endif
+        { NULL, 0, NULL, 0 },
+    };
+
+    const char *optstring = "cd:eS:P:n:l:J:s:Q:p:T:C:wVhLj:uE:O:v";
+    int c;
+
+    if (argc < 2) {
+        usage(argv[0]);
+        return -1;
+    }
+    init_cfg(cfg);
+
+    while ((c = getopt_long(argc, argv, optstring, long_options, NULL)) != -1) {
+        switch (c) {
+            case DIAG_OPT_OP:
+                if (parse_op(optarg, &cfg->op) != 0) {
+                    DIAG_ERROR("urma_diag: invalid --op %s\n", optarg);
+                    return -1;
+                }
+                break;
+            case 'd':
+                (void)snprintf(cfg->dev_name, sizeof(cfg->dev_name), "%s", optarg);
+                break;
+            case 'S':
+                cfg->server_ip = strdup(optarg);
+                if (cfg->server_ip == NULL) {
+                    DIAG_ERROR("urma_diag: strdup server ip failed\n");
+                    return -1;
+                }
+                break;
+            case 'P':
+                (void)ub_str_to_u16(optarg, &cfg->port);
+                break;
+            case DIAG_OPT_EID_IDX:
+                (void)ub_str_to_u32(optarg, &cfg->eid_idx);
+                break;
+            case DIAG_OPT_JETTY_ID:
+                (void)ub_str_to_u32(optarg, &cfg->jetty_id);
+                break;
+            case 'n':
+                (void)ub_str_to_u64(optarg, &cfg->iters);
+                break;
+            case 'l':
+                (void)ub_str_to_u32(optarg, &cfg->l);
+                break;
+            case 'J':
+                (void)ub_str_to_u32(optarg, &cfg->jettys);
+                break;
+            case 's':
+                if (parse_size(optarg, &cfg->size) != 0) {
+                    DIAG_ERROR("urma_diag: invalid --size %s\n", optarg);
+                    return -1;
+                }
+                break;
+            case 'Q':
+                (void)ub_str_to_u32(optarg, &cfg->cq_mod);
+                break;
+            case 'p': {
+                uint32_t v = 0;
+
+                /* keep the semantic check: 0x1u << v must stay a valid enum */
+                if (ub_str_to_u32(optarg, &v) != 0 || v > DIAG_TRANS_MODE_MAX_IDX) {
+                    DIAG_ERROR("urma_diag: invalid trans_mode %s (0=RM 1=RC 2=UM)\n", optarg);
+                    return -1;
+                }
+                cfg->trans_mode = (urma_transport_mode_t)(0x1u << v);
+                break;
+            }
+            case 'T':
+                (void)ub_str_to_u32(optarg, &cfg->jfs_depth);
+                break;
+            case 'C':
+                (void)ub_str_to_u32(optarg, &cfg->jfc_depth);
+                break;
+            case 'w':
+                cfg->warm_up = true;
+                break;
+            case DIAG_OPT_BW_UNIT:
+                if (parse_bw_unit(optarg, &cfg->bw_unit) != 0) {
+                    DIAG_ERROR("urma_diag: invalid --bw_unit %s\n", optarg);
+                    return -1;
+                }
+                break;
+            case DIAG_OPT_PATTERN_INDEX:
+                (void)ub_str_to_u32(optarg, &cfg->pattern.pattern_index);
+                break;
+            case DIAG_OPT_PATTERN_SEED:
+                (void)ub_str_to_u64(optarg, &cfg->pattern.pattern_seed);
+                break;
+            case DIAG_OPT_PATTERN_STR:
+                cfg->pattern.pattern_str = strdup(optarg);
+                if (cfg->pattern.pattern_str == NULL) {
+                    DIAG_ERROR("urma_diag: strdup pattern_str failed\n");
+                    return -1;
+                }
+                break;
+            case DIAG_OPT_PAIR_NUM:
+                (void)ub_str_to_u32(optarg, &cfg->pair_num);
+                cfg->pair_flag = true;
+                break;
+            case DIAG_OPT_SEG_PRE_JETTY:
+                cfg->seg_pre_jetty = true;
+                break;
+            case DIAG_OPT_ENABLE_IPV6:
+                cfg->enable_ipv6 = true;
+                break;
+            case DIAG_OPT_BIND_IP:
+                cfg->bind_ip = strdup(optarg);
+                if (cfg->bind_ip == NULL) {
+                    DIAG_ERROR("urma_diag: strdup bind_ip failed\n");
+                    return -1;
+                }
+                break;
+            case DIAG_OPT_HUGEPAGE_SIZE:
+                /* string form aligned with perftest (the enum values are not a
+                 * stable user interface) */
+                cfg->use_huge_page = true;
+                if (strcmp(optarg, "2MB") == 0) {
+                    cfg->huge_page = UB_HUGE_PAGE_SIZE_2MB;
+                } else if (strcmp(optarg, "1GB") == 0) {
+                    cfg->huge_page = UB_HUGE_PAGE_SIZE_1GB;
+                } else if (strcmp(optarg, "ANY") == 0) {
+                    cfg->huge_page = UB_HUGE_PAGE_SIZE_ANY;
+                } else {
+                    DIAG_ERROR("urma_diag: --hugepage_size only supports 2MB, 1GB, ANY (got %s)\n",
+                               optarg);
+                    return -1;
+                }
+                break;
+            case DIAG_OPT_PAGE_SIZE:
+                (void)ub_str_to_u64(optarg, &cfg->page_size);
+                break;
+            case DIAG_OPT_TP_AWARE:
+                cfg->tp_aware = true;
+                break;
+            case DIAG_OPT_CTP:
+                cfg->use_ctp = true;
+                break;
+            case DIAG_OPT_SIP:
+                if (str_to_ip(optarg, &cfg->sip) != 0) {
+                    DIAG_ERROR("urma_diag: invalid --sip %s\n", optarg);
+                    return -1;
+                }
+                cfg->uboe_sip = true;
+                break;
+            case DIAG_OPT_DIP:
+                if (str_to_ip(optarg, &cfg->dip) != 0) {
+                    DIAG_ERROR("urma_diag: invalid --dip %s\n", optarg);
+                    return -1;
+                }
+                cfg->uboe_dip = true;
+                break;
+            case DIAG_OPT_DSCP:
+                (void)ub_str_to_u8(optarg, &cfg->dscp);
+                cfg->uboe_dscp = true;
+                break;
+            case DIAG_OPT_VLAN:
+                (void)ub_str_to_u16(optarg, &cfg->vlan_id);
+                cfg->uboe_vlan = true;
+                break;
+            case DIAG_OPT_SL:
+                (void)ub_str_to_u8(optarg, &cfg->sl);
+                cfg->enable_sl = true;
+                break;
+            case DIAG_OPT_UBOE:
+            case 'u':
+                cfg->uboe = true;
+                break;
+            case 'c':
+                cfg->jfc_inline = true;
+                break;
+            case 'e':
+                cfg->use_jfce = true;
+                break;
+            case 'L':
+                cfg->lock_free = true;
+                break;
+            case 'j':
+                if (ub_str_to_bool(optarg, &cfg->share_jfr) != 0) {
+                    DIAG_ERROR("urma_diag: invalid --share_jfr %s\n", optarg);
+                    return -1;
+                }
+                break;
+            case DIAG_OPT_SGE_NUM:
+                (void)ub_str_to_u32(optarg, &cfg->sge_num);
+                break;
+            case DIAG_OPT_ENABLE_ERR_CONTINUE:
+                cfg->enable_err_continue = true;
+                break;
+            case DIAG_OPT_JETTYS_PRE_JFR:
+                (void)ub_str_to_u32(optarg, &cfg->jettys_pre_jfr);
+                break;
+            case DIAG_OPT_RATE_LIMIT: {
+                char *end = NULL;
+                double v;
+
+                errno = 0;
+                v = strtod(optarg, &end);
+                if (errno != 0 || end == optarg || *end != '\0' || !(v > 0.0) || !isfinite(v)) {
+                    DIAG_ERROR("urma_diag: invalid --rate_limit %s (Gbps, > 0)\n", optarg);
+                    return -1;
+                }
+                cfg->rate_limit = v;
+                cfg->is_rate_limit = true;
+                break;
+            }
+            case 'E':
+                (void)ub_str_to_u8(optarg, &cfg->err_timeout);
+                break;
+            case 'O':
+                /* keep the semantic check: jetty priority is a 4-bit field */
+                if (ub_str_to_u8(optarg, &cfg->priority) != 0 || cfg->priority > 15) {
+                    DIAG_ERROR("urma_diag: priority must be 0-15\n");
+                    return -1;
+                }
+                break;
+            case DIAG_OPT_WAIT_JFC_TIMEOUT:
+                (void)ub_str_to_int(optarg, &cfg->wait_jfc_timeout);
+                break;
+            case DIAG_OPT_ERROR_SUSPEND:
+                cfg->error_suspend = true;
+                break;
+            case DIAG_OPT_TP_REUSE:
+                cfg->tp_reuse = true;
+                break;
+            case DIAG_OPT_RETRY_NUM:
+                (void)ub_str_to_u32(optarg, &cfg->retry_num);
+                break;
+            case DIAG_OPT_ACK_TIMEOUT:
+                (void)ub_str_to_u32(optarg, &cfg->ack_timeout);
+                break;
+            case DIAG_OPT_OOR_EN:
+                cfg->oor_en = true;
+                break;
+            case DIAG_OPT_SPRAY_EN:
+                cfg->spray_en = true;
+                break;
+            case DIAG_OPT_CC_EN:
+                cfg->cc_en = true;
+                break;
+            case DIAG_OPT_CC_ALG:
+                (void)ub_str_to_u32(optarg, &cfg->cc_alg);
+                break;
+#ifdef DIAG_ENABLE_INJECT
+            case DIAG_OPT_INJECT: {
+                char *colon = strchr(optarg, ':');
+                if (colon != NULL && cfg->inject_cnt < DIAG_MAX_BIT_ERRORS) {
+                    *colon = '\0';
+                    cfg->inject_round[cfg->inject_cnt] = strtoull(optarg, NULL, 0);
+                    cfg->inject_bitpos[cfg->inject_cnt] = strtoull(colon + 1, NULL, 0);
+                    cfg->inject_cnt++;
+                }
+                break;
+            }
+#endif
+            case 'h':
+                usage(argv[0]);
+                exit(0);
+            case 'V':
+                DIAG_QUIET("urma_diag version: 1.0\n");
+                exit(0);
+            case 'v':
+                if (g_diag_vlog < DIAG_VLOG_VVERBOSE) {
+                    diag_vlog_set((diag_vlog_level_t)(g_diag_vlog + 1));
+                }
+                break;
+            default:
+                usage(argv[0]);
+                return -1;
+        }
+    }
+
+    return diag_check_local_cfg(cfg);
+}
+
+int diag_check_remote_cfg(diag_config_t *cfg)
+{
+    return diag_ctrl_exchange_cfg(cfg);
+}
