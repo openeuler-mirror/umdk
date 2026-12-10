@@ -267,9 +267,9 @@ int urpc_perftest_allocator_init(uint32_t worker_num, uint32_t *buf_size, uint32
     tatal_mem_size += (URPC_PERFTEST_PAGE_SIZE - (tatal_mem_size % URPC_PERFTEST_PAGE_SIZE));
 
     char *addr = NULL;
-    addr = memalign(URPC_PERFTEST_PAGE_SIZE, tatal_mem_size);
-    if (addr == NULL) {
-        LOG_PRINT("allocator malloc buffer failed\n");
+    int ret = posix_memalign((void **)&addr, URPC_PERFTEST_PAGE_SIZE, tatal_mem_size);
+    if (ret != 0) {
+        LOG_PRINT("posix_memalign allocator buffer failed, ret %d\n", ret);
         goto FREE_CTX;
     }
 
