@@ -81,11 +81,42 @@ static inline void pjetty_set_state(bondp_comp_t *comp, uint32_t idx, bondp_pjet
     atomic_store(&comp->pjetty_state[idx], (int)state);
 }
 
+static inline uint32_t pjetty_fault_retire_bit(uint32_t idx)
+{
+    return 1U << idx;
+}
+
+void bondp_coldhot_mark_fault_retire(bondp_comp_t *bdp_comp, uint32_t pjetty_idx)
+{
+    if (bdp_comp == NULL || pjetty_idx >= URMA_UBAGG_DEV_MAX_NUM) {
+        return;
+    }
+    (void)atomic_fetch_or(&bdp_comp->fault_retire_pending_mask, pjetty_fault_retire_bit(pjetty_idx));
+}
+
+bool bondp_coldhot_has_fault_retire(const bondp_comp_t *bdp_comp)
+{
+    return bdp_comp != NULL && atomic_load(&bdp_comp->fault_retire_pending_mask) != 0;
+}
+
+static bool pjetty_fault_retire_pending(const bondp_comp_t *bdp_comp, uint32_t pjetty_idx)
+{
+    return bdp_comp != NULL && pjetty_idx < URMA_UBAGG_DEV_MAX_NUM &&
+           (atomic_load(&bdp_comp->fault_retire_pending_mask) & pjetty_fault_retire_bit(pjetty_idx)) != 0;
+}
+
+static bool pjetty_fault_retire_unsafe(const bondp_comp_t *bdp_comp, uint32_t pjetty_idx)
+{
+    return bdp_comp != NULL && pjetty_idx < URMA_UBAGG_DEV_MAX_NUM &&
+           (atomic_load(&bdp_comp->fault_retire_unsafe_mask) & pjetty_fault_retire_bit(pjetty_idx)) != 0;
+}
+
 static bool pjetty_is_usable_hot(const bondp_comp_t *bdp_comp, uint32_t idx)
 {
     return bdp_comp->p_jetty[idx] != NULL &&
            pjetty_state(bdp_comp, idx) == BONDP_PJETTY_HOT &&
            atomic_load(&bdp_comp->valid[idx]) &&
+           !pjetty_fault_retire_pending(bdp_comp, idx) &&
            !atomic_load(&bdp_comp->bondp_ctx->port_status_bad[idx]);
 }
 
@@ -106,6 +137,7 @@ bool bondp_coldhot_has_cold(const bondp_comp_t *bdp_comp)
             continue;
         }
         if (pjetty_state(bdp_comp, idx) == BONDP_PJETTY_COLD &&
+            !pjetty_fault_retire_pending(bdp_comp, idx) &&
             !atomic_load(&bdp_comp->bondp_ctx->port_status_bad[idx])) {
             return true;
         }
@@ -128,6 +160,7 @@ bool bondp_coldhot_has_recovery_path(const bondp_comp_t *bdp_comp, uint32_t fail
             return true;
         }
         if (pjetty_state(bdp_comp, idx) == BONDP_PJETTY_COLD &&
+            !pjetty_fault_retire_pending(bdp_comp, idx) &&
             bdp_comp->retiring_pjetty[idx] == NULL &&
             bdp_comp->quarantined_pjetty[idx] == NULL &&
             !atomic_load(&bdp_comp->bondp_ctx->port_status_bad[idx])) {
@@ -164,6 +197,7 @@ static int first_cold(const bondp_comp_t *bdp_comp)
     for (uint32_t n = 0; n < bdp_comp->enabled_count; ++n) {
         uint32_t idx = bdp_comp->enabled_indices[n];
         if (idx < URMA_UBAGG_DEV_MAX_NUM && pjetty_state(bdp_comp, idx) == BONDP_PJETTY_COLD &&
+            !pjetty_fault_retire_pending(bdp_comp, idx) &&
             bdp_comp->retiring_pjetty[idx] == NULL &&
             bdp_comp->quarantined_pjetty[idx] == NULL &&
             !atomic_load(&bdp_comp->bondp_ctx->port_status_bad[idx])) {
@@ -178,7 +212,8 @@ static int lowest_hot(const bondp_comp_t *bdp_comp)
     int found = -1;
     for (uint32_t n = 0; n < bdp_comp->enabled_count; ++n) {
         uint32_t idx = bdp_comp->enabled_indices[n];
-        if (idx < URMA_UBAGG_DEV_MAX_NUM && pjetty_state(bdp_comp, idx) == BONDP_PJETTY_HOT) {
+        if (idx < URMA_UBAGG_DEV_MAX_NUM && pjetty_state(bdp_comp, idx) == BONDP_PJETTY_HOT &&
+            !pjetty_fault_retire_pending(bdp_comp, idx)) {
             found = (int)idx; /* keep scanning: later entries have lower priority */
         }
     }
@@ -369,6 +404,7 @@ static int create_pjetty(bondp_comp_t *comp, uint32_t idx)
     comp->p_jetty[idx] = jetty;
     comp->create_in_progress[idx] = false;
     atomic_store(&comp->pjettys_error_done[idx], 0);
+    (void)atomic_fetch_and(&comp->fault_retire_unsafe_mask, ~pjetty_fault_retire_bit(idx));
     atomic_store(&comp->valid[idx], true);
     pjetty_set_state(comp, idx, BONDP_PJETTY_HOT);
     pthread_spin_unlock(&comp->send_lock);
@@ -506,25 +542,46 @@ static void process_fault(bondp_coldhot_event_t *ev)
     if (comp == NULL) {
         return;
     }
-    /* Health fan-out may enqueue several faults for the same slot; only the
-     * HOT one is meaningful. */
-    if (ev->pjetty_idx >= URMA_UBAGG_DEV_MAX_NUM ||
-        pjetty_state(comp, ev->pjetty_idx) != BONDP_PJETTY_HOT) {
+    if (ev->pjetty_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         goto OUT;
     }
-    /* Clear the scheduling truth before changing state or detaching the
-     * physical pjetty. The manager is the only writer for this transition. */
+
+    bool retire_needed = false;
     pthread_spin_lock(&comp->send_lock);
-    atomic_store(&comp->valid[ev->pjetty_idx], false);
-    pjetty_set_state(comp, ev->pjetty_idx, BONDP_PJETTY_FAULTY);
+    if (pjetty_state(comp, ev->pjetty_idx) == BONDP_PJETTY_HOT) {
+        /* Health and data path both set the barrier before posting FAULT. */
+        bondp_coldhot_mark_fault_retire(comp, ev->pjetty_idx);
+        atomic_store(&comp->valid[ev->pjetty_idx], false);
+        pjetty_set_state(comp, ev->pjetty_idx, BONDP_PJETTY_FAULTY);
+        retire_needed = true;
+    } else if (!pjetty_fault_retire_pending(comp, ev->pjetty_idx) ||
+               pjetty_fault_retire_unsafe(comp, ev->pjetty_idx)) {
+        /* Ignore a duplicate after safe retirement with no late WRs, and keep
+         * an unsafe retirement permanently blocked. */
+        pthread_spin_unlock(&comp->send_lock);
+        goto OUT;
+    }
     pthread_spin_unlock(&comp->send_lock);
-    bondp_pjetty_retire_result_t retire_ret = retire_pjetty(comp, ev->pjetty_idx);
+
+    if (retire_needed) {
+        bondp_pjetty_retire_result_t retire_ret = retire_pjetty(comp, ev->pjetty_idx);
+        if (retire_ret == BONDP_PJETTY_CLEANUP_FAILED_UNSAFE) {
+            pthread_spin_lock(&comp->send_lock);
+            (void)atomic_fetch_or(&comp->fault_retire_unsafe_mask,
+                                  pjetty_fault_retire_bit(ev->pjetty_idx));
+            pthread_spin_unlock(&comp->send_lock);
+            goto OUT;
+        }
+    }
+
+    pthread_spin_lock(&comp->send_lock);
+    (void)atomic_fetch_and(&comp->fault_retire_unsafe_mask,
+                           ~pjetty_fault_retire_bit(ev->pjetty_idx));
+    (void)atomic_fetch_and(&comp->fault_retire_pending_mask,
+                           ~pjetty_fault_retire_bit(ev->pjetty_idx));
+    pthread_spin_unlock(&comp->send_lock);
 
     if (!bondp_coldhot_active(comp)) {
-        goto OUT;
-    }
-
-    if (retire_ret == BONDP_PJETTY_CLEANUP_FAILED_UNSAFE) {
         goto OUT;
     }
     if (has_usable_hot(comp)) {
@@ -738,27 +795,36 @@ void bondp_coldhot_stop(void)
     pthread_mutex_unlock(&g_coldhot_lock);
 }
 
-static int post_event(bondp_coldhot_ev_type_t type, bondp_context_t *bdp_ctx,
-                      uint32_t vjetty_id, uint32_t pjetty_idx)
+static bondp_coldhot_event_t *alloc_event(bondp_coldhot_ev_type_t type,
+                                          bondp_context_t *bdp_ctx,
+                                          uint32_t vjetty_id, uint32_t pjetty_idx)
 {
     /* Context teardown: drop late events instead of queueing them against a
      * context that is about to be freed. */
     if (bdp_ctx == NULL || atomic_load(&bdp_ctx->coldhot_canceling)) {
-        return -1;
+        return NULL;
     }
     if (bondp_coldhot_start() != 0) {
-        return -1;
+        return NULL;
     }
 
     bondp_coldhot_event_t *ev = (bondp_coldhot_event_t *)calloc(1, sizeof(*ev));
     if (ev == NULL) {
-        return -1;
+        return NULL;
     }
     ev->type = type;
     ev->bdp_ctx = bdp_ctx;
     ev->vjetty_id = vjetty_id;
     ev->pjetty_idx = pjetty_idx;
+    return ev;
+}
 
+int bondp_coldhot_submit_event(struct bondp_coldhot_event *event)
+{
+    bondp_coldhot_event_t *ev = event;
+    if (ev == NULL) {
+        return -1;
+    }
     pthread_mutex_lock(&g_coldhot_lock);
     if (!g_coldhot_running) {
         pthread_mutex_unlock(&g_coldhot_lock);
@@ -769,6 +835,22 @@ static int post_event(bondp_coldhot_ev_type_t type, bondp_context_t *bdp_ctx,
     (void)pthread_cond_signal(&g_coldhot_cond);
     pthread_mutex_unlock(&g_coldhot_lock);
     return 0;
+}
+
+static int post_event(bondp_coldhot_ev_type_t type, bondp_context_t *bdp_ctx,
+                      uint32_t vjetty_id, uint32_t pjetty_idx)
+{
+    bondp_coldhot_event_t *ev = alloc_event(type, bdp_ctx, vjetty_id, pjetty_idx);
+    if (ev == NULL) {
+        return -1;
+    }
+    return bondp_coldhot_submit_event(ev);
+}
+
+struct bondp_coldhot_event *bondp_coldhot_alloc_fault_event(
+    bondp_context_t *bdp_ctx, uint32_t vjetty_id, uint32_t pjetty_idx)
+{
+    return alloc_event(BONDP_COLDHOT_EV_FAULT, bdp_ctx, vjetty_id, pjetty_idx);
 }
 
 int bondp_coldhot_post_fault(bondp_context_t *bdp_ctx, uint32_t vjetty_id, uint32_t pjetty_idx)

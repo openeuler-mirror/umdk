@@ -26,6 +26,17 @@ void bondp_coldhot_stop(void);
  * the highest-priority COLD candidate is promoted and pending WRs are replayed. */
 int bondp_coldhot_post_fault(bondp_context_t *bdp_ctx, uint32_t vjetty_id, uint32_t pjetty_idx);
 
+struct bondp_coldhot_event;
+
+/* Allocate a FAULT event before setting the retirement barrier. The returned
+ * event must be passed to bondp_coldhot_submit_event(). */
+struct bondp_coldhot_event *bondp_coldhot_alloc_fault_event(
+    bondp_context_t *bdp_ctx, uint32_t vjetty_id, uint32_t pjetty_idx);
+
+/* Submit an event allocated by bondp_coldhot_alloc_fault_event(). Ownership is
+ * transferred even when submission fails. */
+int bondp_coldhot_submit_event(struct bondp_coldhot_event *event);
+
 /* Post a failback event: the local path at pjetty_idx recovered. If it is a
  * higher-priority COLD candidate than the lowest-priority HOT, swap them. */
 int bondp_coldhot_post_failback(bondp_context_t *bdp_ctx, uint32_t vjetty_id, uint32_t pjetty_idx);
@@ -38,6 +49,13 @@ void bondp_coldhot_cancel_ctx(bondp_context_t *bdp_ctx);
 
 /* True when at least one enabled pjetty of the component is in COLD state. */
 bool bondp_coldhot_has_cold(const bondp_comp_t *bdp_comp);
+
+/* Mark a pjetty as awaiting fault retirement. The caller must hold
+ * comp->send_lock before exposing any in-flight WRs on cold_pending. */
+void bondp_coldhot_mark_fault_retire(bondp_comp_t *bdp_comp, uint32_t pjetty_idx);
+
+/* True while any pjetty of this vjetty is awaiting fault retirement. */
+bool bondp_coldhot_has_fault_retire(const bondp_comp_t *bdp_comp);
 
 /* True when another enabled slot can serve replay now or can be activated.
  * Callers racing the manager must hold comp->send_lock. */
