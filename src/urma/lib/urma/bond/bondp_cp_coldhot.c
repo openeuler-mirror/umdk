@@ -38,6 +38,12 @@ typedef enum bondp_coldhot_ev_type {
     BONDP_COLDHOT_EV_RECONCILE,
 } bondp_coldhot_ev_type_t;
 
+typedef enum bondp_pjetty_retire_result {
+    BONDP_PJETTY_RETIRED = 0,
+    BONDP_PJETTY_CLEANUP_FAILED_SAFE,
+    BONDP_PJETTY_CLEANUP_FAILED_UNSAFE,
+} bondp_pjetty_retire_result_t;
+
 typedef struct bondp_coldhot_event {
     struct ub_list node;
     bondp_coldhot_ev_type_t type;
@@ -75,6 +81,20 @@ static inline void pjetty_set_state(bondp_comp_t *comp, uint32_t idx, bondp_pjet
     atomic_store(&comp->pjetty_state[idx], (int)state);
 }
 
+static bool pjetty_is_usable_hot(const bondp_comp_t *bdp_comp, uint32_t idx)
+{
+    return bdp_comp->p_jetty[idx] != NULL &&
+           pjetty_state(bdp_comp, idx) == BONDP_PJETTY_HOT &&
+           atomic_load(&bdp_comp->valid[idx]) &&
+           !atomic_load(&bdp_comp->bondp_ctx->port_status_bad[idx]);
+}
+
+static bool pjetty_is_cleanup_failed(const bondp_comp_t *bdp_comp, uint32_t idx)
+{
+    return bdp_comp->cleanup_failed[idx] ||
+           bdp_comp->quarantined_pjetty[idx] != NULL;
+}
+
 bool bondp_coldhot_has_cold(const bondp_comp_t *bdp_comp)
 {
     if (bdp_comp == NULL) {
@@ -86,6 +106,30 @@ bool bondp_coldhot_has_cold(const bondp_comp_t *bdp_comp)
             continue;
         }
         if (pjetty_state(bdp_comp, idx) == BONDP_PJETTY_COLD &&
+            !atomic_load(&bdp_comp->bondp_ctx->port_status_bad[idx])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool bondp_coldhot_has_recovery_path(const bondp_comp_t *bdp_comp, uint32_t failed_idx)
+{
+    if (bdp_comp == NULL || failed_idx >= URMA_UBAGG_DEV_MAX_NUM) {
+        return false;
+    }
+
+    for (uint32_t n = 0; n < bdp_comp->enabled_count; ++n) {
+        uint32_t idx = bdp_comp->enabled_indices[n];
+        if (idx >= URMA_UBAGG_DEV_MAX_NUM || idx == failed_idx) {
+            continue;
+        }
+        if (pjetty_is_usable_hot(bdp_comp, idx)) {
+            return true;
+        }
+        if (pjetty_state(bdp_comp, idx) == BONDP_PJETTY_COLD &&
+            bdp_comp->retiring_pjetty[idx] == NULL &&
+            bdp_comp->quarantined_pjetty[idx] == NULL &&
             !atomic_load(&bdp_comp->bondp_ctx->port_status_bad[idx])) {
             return true;
         }
@@ -120,6 +164,8 @@ static int first_cold(const bondp_comp_t *bdp_comp)
     for (uint32_t n = 0; n < bdp_comp->enabled_count; ++n) {
         uint32_t idx = bdp_comp->enabled_indices[n];
         if (idx < URMA_UBAGG_DEV_MAX_NUM && pjetty_state(bdp_comp, idx) == BONDP_PJETTY_COLD &&
+            bdp_comp->retiring_pjetty[idx] == NULL &&
+            bdp_comp->quarantined_pjetty[idx] == NULL &&
             !atomic_load(&bdp_comp->bondp_ctx->port_status_bad[idx])) {
             return (int)idx;
         }
@@ -137,6 +183,40 @@ static int lowest_hot(const bondp_comp_t *bdp_comp)
         }
     }
     return found;
+}
+
+static uint32_t cleanup_failed_count(const bondp_comp_t *bdp_comp)
+{
+    uint32_t cnt = 0;
+
+    for (uint32_t i = 0; i < URMA_UBAGG_DEV_MAX_NUM; ++i) {
+        if (bdp_comp->cleanup_failed[i]) {
+            cnt++;
+        }
+    }
+    return cnt;
+}
+
+static uint32_t physical_pjetty_count(const bondp_comp_t *bdp_comp)
+{
+    uint32_t cnt = 0;
+
+    for (uint32_t i = 0; i < URMA_UBAGG_DEV_MAX_NUM; ++i) {
+        if (bdp_comp->p_jetty[i] != NULL ||
+            bdp_comp->retiring_pjetty[i] != NULL ||
+            bdp_comp->quarantined_pjetty[i] != NULL ||
+            bdp_comp->create_in_progress[i]) {
+            cnt++;
+        }
+    }
+    return cnt;
+}
+
+static bool can_create_pjetty(const bondp_comp_t *bdp_comp)
+{
+    uint32_t limit = bondp_coldhot_effective_cnt(bdp_comp) + cleanup_failed_count(bdp_comp);
+
+    return physical_pjetty_count(bdp_comp) < limit;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -229,6 +309,22 @@ static void del_pjetty_mapping(bondp_comp_t *comp, urma_jetty_id_t id)
     pthread_rwlock_unlock(&bdp_ctx->p_vjetty_id_table.lock);
 }
 
+static void mark_pjetty_cleanup_failed(bondp_comp_t *comp, uint32_t idx, urma_jetty_t *jetty)
+{
+    pthread_spin_lock(&comp->send_lock);
+    comp->p_jetty[idx] = NULL;
+    comp->retiring_pjetty[idx] = NULL;
+    comp->quarantined_pjetty[idx] = jetty;
+    comp->cleanup_failed[idx] = true;
+    comp->create_in_progress[idx] = false;
+    atomic_store(&comp->valid[idx], false);
+    pjetty_set_state(comp, idx, BONDP_PJETTY_FAULTY);
+    pthread_spin_unlock(&comp->send_lock);
+
+    URMA_LOG_ERR("Cold/hot pjetty cleanup failed permanently, vjetty_id=%u, idx=%u.\n",
+                 comp->v_jetty.jetty_id.id, idx);
+}
+
 /* Create the physical pjetty at idx and publish it as HOT. Caller must not hold
  * send_lock (urma_create_jetty may sleep). */
 static int create_pjetty(bondp_comp_t *comp, uint32_t idx)
@@ -236,15 +332,24 @@ static int create_pjetty(bondp_comp_t *comp, uint32_t idx)
     bondp_context_t *bdp_ctx = comp->bondp_ctx;
     urma_jetty_cfg_t p_cfg;
 
-    if (idx >= URMA_UBAGG_DEV_MAX_NUM || bdp_ctx->p_ctxs[idx] == NULL) {
+    if (idx >= URMA_UBAGG_DEV_MAX_NUM || bdp_ctx->p_ctxs[idx] == NULL ||
+        comp->cleanup_failed[idx] || comp->retiring_pjetty[idx] != NULL ||
+        comp->quarantined_pjetty[idx] != NULL) {
         return -1;
     }
     if (build_pjetty_cfg(comp, idx, &p_cfg) != 0) {
         return -1;
     }
+    if (!can_create_pjetty(comp)) {
+        URMA_LOG_WARN("Skip cold/hot pjetty creation at physical limit, vjetty_id=%u, idx=%u.\n",
+                      comp->v_jetty.jetty_id.id, idx);
+        return -1;
+    }
 
+    comp->create_in_progress[idx] = true;
     urma_jetty_t *jetty = urma_create_jetty(bdp_ctx->p_ctxs[idx], &p_cfg);
     if (jetty == NULL) {
+        comp->create_in_progress[idx] = false;
         URMA_LOG_ERR("Failed to create cold/hot pjetty, vjetty_id=%u, idx=%u.\n",
                      comp->v_jetty.jetty_id.id, idx);
         return -1;
@@ -252,13 +357,18 @@ static int create_pjetty(bondp_comp_t *comp, uint32_t idx)
     jetty->jetty_cfg.user_ctx = (uint64_t)comp;
 
     if (add_pjetty_mapping(comp, jetty->jetty_id) != 0) {
-        (void)urma_delete_jetty(jetty);
+        if (urma_delete_jetty(jetty) != URMA_SUCCESS) {
+            mark_pjetty_cleanup_failed(comp, idx, jetty);
+        } else {
+            comp->create_in_progress[idx] = false;
+        }
         return -1;
     }
 
     pthread_spin_lock(&comp->send_lock);
     comp->p_jetty[idx] = jetty;
-    comp->pjettys_error_done[idx] = 0;
+    comp->create_in_progress[idx] = false;
+    atomic_store(&comp->pjettys_error_done[idx], 0);
     atomic_store(&comp->valid[idx], true);
     pjetty_set_state(comp, idx, BONDP_PJETTY_HOT);
     pthread_spin_unlock(&comp->send_lock);
@@ -268,28 +378,29 @@ static int create_pjetty(bondp_comp_t *comp, uint32_t idx)
     return 0;
 }
 
-/* Remove the physical pjetty at idx (if any). The pointer is cleared under
- * send_lock first so the data path never dereferences a deleted jetty; the
- * actual delete and the id-mapping removal run afterwards. */
-static void delete_pjetty(bondp_comp_t *comp, uint32_t idx)
+/* Retire the physical pjetty at idx. The pointer is cleared under send_lock
+ * before drain so the data path never selects the retiring instance. A delete
+ * failure is terminal for the slot and is never retried by the manager. */
+static bondp_pjetty_retire_result_t retire_pjetty(bondp_comp_t *comp, uint32_t idx)
 {
-    const uint8_t need = PJETTY_SUSPEND_DONE | PJETTY_FLUSH_ERROR_DONE;
+    const uint32_t need = PJETTY_SUSPEND_DONE | PJETTY_FLUSH_ERROR_DONE;
     urma_jetty_attr_t attr = {0};
     urma_jetty_t *old;
     int wait;
 
     if (idx >= URMA_UBAGG_DEV_MAX_NUM) {
-        return;
+        return BONDP_PJETTY_CLEANUP_FAILED_UNSAFE;
     }
 
     pthread_spin_lock(&comp->send_lock);
     old = comp->p_jetty[idx];
     comp->p_jetty[idx] = NULL;
+    comp->retiring_pjetty[idx] = old;
     atomic_store(&comp->valid[idx], false);
     pthread_spin_unlock(&comp->send_lock);
 
     if (old == NULL) {
-        return;
+        return BONDP_PJETTY_RETIRED;
     }
 
     /* Flush and drain: trigger the hardware to report SUSPEND/FLUSH fake CRs
@@ -301,20 +412,30 @@ static void delete_pjetty(bondp_comp_t *comp, uint32_t idx)
     attr.state = URMA_JETTY_STATE_ERROR;
     (void)urma_modify_jetty(old, &attr);
     for (wait = 0; wait < BONDP_COLDHOT_DRAIN_TIMEOUT_MS; wait++) {
-        if ((comp->pjettys_error_done[idx] & need) == need)
+        if ((atomic_load(&comp->pjettys_error_done[idx]) & need) == need)
             break;
         (void)usleep(1000);
     }
-    if (wait >= BONDP_COLDHOT_DRAIN_TIMEOUT_MS)
+    bool drained = wait < BONDP_COLDHOT_DRAIN_TIMEOUT_MS;
+    if (!drained) {
         URMA_LOG_WARN("Cold/hot pjetty drain timeout, vjetty_id=%u, idx=%u.\n",
                       comp->v_jetty.jetty_id.id, idx);
+    }
 
     del_pjetty_mapping(comp, old->jetty_id);
-    if (urma_delete_jetty(old) != URMA_SUCCESS)
+    if (urma_delete_jetty(old) != URMA_SUCCESS) {
         URMA_LOG_WARN("Failed to delete cold/hot pjetty, vjetty_id=%u, idx=%u.\n",
                       comp->v_jetty.jetty_id.id, idx);
+        mark_pjetty_cleanup_failed(comp, idx, old);
+        return drained ? BONDP_PJETTY_CLEANUP_FAILED_SAFE :
+                         BONDP_PJETTY_CLEANUP_FAILED_UNSAFE;
+    }
+    pthread_spin_lock(&comp->send_lock);
+    comp->retiring_pjetty[idx] = NULL;
+    pthread_spin_unlock(&comp->send_lock);
     URMA_LOG_DEBUG("Cold/hot pjetty drained and deleted, vjetty_id=%u, idx=%u.\n",
                    comp->v_jetty.jetty_id.id, idx);
+    return BONDP_PJETTY_RETIRED;
 }
 
 int bondp_coldhot_activate_cold(bondp_comp_t *bdp_comp, uint32_t pjetty_idx)
@@ -322,7 +443,9 @@ int bondp_coldhot_activate_cold(bondp_comp_t *bdp_comp, uint32_t pjetty_idx)
     if (bdp_comp == NULL || pjetty_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         return -1;
     }
-    if (pjetty_state(bdp_comp, pjetty_idx) != BONDP_PJETTY_COLD) {
+    if (pjetty_state(bdp_comp, pjetty_idx) != BONDP_PJETTY_COLD ||
+        pjetty_is_cleanup_failed(bdp_comp, pjetty_idx) ||
+        bdp_comp->retiring_pjetty[pjetty_idx] != NULL) {
         return -1;
     }
     if (bdp_comp->p_jetty[pjetty_idx] == NULL) {
@@ -335,10 +458,10 @@ int bondp_coldhot_activate_cold(bondp_comp_t *bdp_comp, uint32_t pjetty_idx)
     return 0;
 }
 
-static void demote_hot(bondp_comp_t *comp, uint32_t idx)
+static bondp_pjetty_retire_result_t demote_hot(bondp_comp_t *comp, uint32_t idx)
 {
     if (pjetty_state(comp, idx) != BONDP_PJETTY_HOT)
-        return;
+        return BONDP_PJETTY_RETIRED;
 
     /* Stop new sends, park the in-flight WRs so they can be replayed on the
      * remaining/new HOT, then flush/drain and delete the physical pjetty. A
@@ -348,11 +471,34 @@ static void demote_hot(bondp_comp_t *comp, uint32_t idx)
     pjetty_set_state(comp, idx, BONDP_PJETTY_COLD);
     pthread_spin_unlock(&comp->send_lock);
     bondp_coldhot_pending_idx(comp, idx);
-    delete_pjetty(comp, idx);
+    return retire_pjetty(comp, idx);
 }
 
 /* ------------------------------------------------------------------------- */
 /* Event processing                                                          */
+
+static bool has_usable_hot(const bondp_comp_t *comp)
+{
+    for (uint32_t n = 0; n < comp->enabled_count; ++n) {
+        uint32_t idx = comp->enabled_indices[n];
+        if (idx < URMA_UBAGG_DEV_MAX_NUM && pjetty_is_usable_hot(comp, idx)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void replenish_hot(bondp_comp_t *comp)
+{
+    uint32_t target = bondp_coldhot_effective_cnt(comp);
+
+    while (count_hot(comp) < target) {
+        int cand = first_cold(comp);
+        if (cand < 0 || bondp_coldhot_activate_cold(comp, (uint32_t)cand) != 0) {
+            break;
+        }
+    }
+}
 
 static void process_fault(bondp_coldhot_event_t *ev)
 {
@@ -366,20 +512,27 @@ static void process_fault(bondp_coldhot_event_t *ev)
         pjetty_state(comp, ev->pjetty_idx) != BONDP_PJETTY_HOT) {
         goto OUT;
     }
-    /* Mark FAULTY first so count_hot()/promotion never counts a slot whose
-     * p_jetty is being torn down, then flush/drain and delete. */
+    /* Clear the scheduling truth before changing state or detaching the
+     * physical pjetty. The manager is the only writer for this transition. */
+    pthread_spin_lock(&comp->send_lock);
+    atomic_store(&comp->valid[ev->pjetty_idx], false);
     pjetty_set_state(comp, ev->pjetty_idx, BONDP_PJETTY_FAULTY);
-    delete_pjetty(comp, ev->pjetty_idx);
+    pthread_spin_unlock(&comp->send_lock);
+    bondp_pjetty_retire_result_t retire_ret = retire_pjetty(comp, ev->pjetty_idx);
 
     if (!bondp_coldhot_active(comp)) {
         goto OUT;
     }
 
-    if (count_hot(comp) < bondp_coldhot_effective_cnt(comp)) {
-        int cand = first_cold(comp);
-        if (cand >= 0 && bondp_coldhot_activate_cold(comp, (uint32_t)cand) == 0) {
-            bondp_coldhot_replay_pending(comp);
-        }
+    if (retire_ret == BONDP_PJETTY_CLEANUP_FAILED_UNSAFE) {
+        goto OUT;
+    }
+    if (has_usable_hot(comp)) {
+        bondp_coldhot_replay_pending(comp);
+    }
+    replenish_hot(comp);
+    if (has_usable_hot(comp)) {
+        bondp_coldhot_replay_pending(comp);
     }
 OUT:
     put_comp_ref(comp);
@@ -394,6 +547,9 @@ static void process_failback(bondp_coldhot_event_t *ev)
     }
     uint32_t cand = ev->pjetty_idx;
     if (cand >= URMA_UBAGG_DEV_MAX_NUM) {
+        goto OUT;
+    }
+    if (pjetty_is_cleanup_failed(comp, cand) || comp->retiring_pjetty[cand] != NULL) {
         goto OUT;
     }
     /* Never create a HOT pjetty for a port outside this vjetty's enabled set. */
@@ -423,14 +579,17 @@ static void process_failback(bondp_coldhot_event_t *ev)
         low = l;
     }
 
-    /* Activate the recovered (higher-priority) pjetty first; the transient
-     * extra HOT is acceptable. Then migrate the demoted HOT's in-flight WRs
-     * onto the new HOT and drop the demoted pjetty (flush/drain + delete). */
+    if (low >= 0) {
+        bondp_pjetty_retire_result_t retire_ret = demote_hot(comp, (uint32_t)low);
+        if (retire_ret == BONDP_PJETTY_CLEANUP_FAILED_UNSAFE) {
+            goto OUT;
+        }
+    }
+    if (has_usable_hot(comp)) {
+        bondp_coldhot_replay_pending(comp);
+    }
     if (bondp_coldhot_activate_cold(comp, cand) != 0) {
         goto OUT;
-    }
-    if (low >= 0) {
-        demote_hot(comp, (uint32_t)low);
     }
     bondp_coldhot_replay_pending(comp);
 OUT:
@@ -454,8 +613,13 @@ static void process_reconcile(bondp_coldhot_event_t *ev)
         if (low < 0) {
             break;
         }
-        demote_hot(comp, (uint32_t)low);
+        if (demote_hot(comp, (uint32_t)low) == BONDP_PJETTY_CLEANUP_FAILED_UNSAFE) {
+            goto OUT;
+        }
         hot--;
+    }
+    if (has_usable_hot(comp)) {
+        bondp_coldhot_replay_pending(comp);
     }
     while (hot < target) {
         int cand = first_cold(comp);
@@ -468,6 +632,7 @@ static void process_reconcile(bondp_coldhot_event_t *ev)
         hot++;
     }
     bondp_coldhot_replay_pending(comp);
+OUT:
     put_comp_ref(comp);
 }
 

@@ -567,7 +567,7 @@ int bondp_set_bonding_mode(urma_context_t *ctx, bondp_bonding_mode_t bonding_mod
 
     if (atomic_load(&bdp_ctx->coldhot_enable)) {
         URMA_LOG_ERR("Cold/hot standby is enabled, bonding mode is immutable.\n");
-        ret = -EINVAL;
+        ret = URMA_EINVAL;
         goto EXIT;
     }
 
@@ -707,7 +707,7 @@ int bondp_set_ctx_cfg(urma_context_t *ctx, const bondp_set_ctx_cfg_in_t *cfg_in)
 
     if (atomic_load(&bdp_ctx->coldhot_enable)) {
         URMA_LOG_ERR("Cold/hot standby is enabled, context configuration is immutable.\n");
-        ret = -EINVAL;
+        ret = URMA_EINVAL;
         goto EXIT;
     }
 
