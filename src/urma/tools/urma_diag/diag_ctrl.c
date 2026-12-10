@@ -350,3 +350,213 @@ void diag_ctrl_close(void)
 }
 
 /* return the connected socket of pair @index, or -1 when it is not open */
+static int sock_fd_get(uint32_t index)
+{
+    if (g_ctrl.sock_fd == NULL || index >= g_ctrl.sock_num) {
+        return -1;
+    }
+    return g_ctrl.sock_fd[index];
+}
+
+int diag_sync_data_timeout(const diag_config_t *cfg, uint32_t index, int size,
+                           char *local, char *remote, int timeout_ms)
+{
+    int fd = sock_fd_get(index);
+
+    (void)cfg;
+    if (fd < 0) {
+        return -1;
+    }
+    if (send_all(fd, local, size) != 0 || recv_all(fd, remote, size, timeout_ms) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int diag_sync_data(const diag_config_t *cfg, uint32_t index, int size, char *local, char *remote)
+{
+    return diag_sync_data_timeout(cfg, index, size, local, remote, DIAG_SYNC_TIMEOUT_MS);
+}
+
+int diag_sync_time_timeout(const diag_config_t *cfg, uint32_t index, const char *tag,
+                           int timeout_ms)
+{
+    /* sync tags are short literals ("start"/"end"/"warm") */
+    char buf[DIAG_SYNC_TAG_MAX];
+    int len = (int)strlen(tag);
+    int ret;
+
+    if ((size_t)len >= sizeof(buf)) {
+        DIAG_ERROR("urma_diag: sync tag too long\n");
+        return -1;
+    }
+    ret = diag_sync_data_timeout(cfg, index, len, (char *)tag, buf, timeout_ms);
+    if (ret == 0) {
+        ret = (memcmp(tag, buf, (size_t)len) == 0) ? 0 : -1;
+    }
+    return ret;
+}
+
+int diag_sync_time(const diag_config_t *cfg, uint32_t index, const char *tag)
+{
+    return diag_sync_time_timeout(cfg, index, tag, DIAG_SYNC_TIMEOUT_MS);
+}
+
+ssize_t diag_comm_send(const diag_config_t *cfg, uint32_t index, const void *buf, size_t size)
+{
+    int fd = sock_fd_get(index);
+
+    (void)cfg;
+    if (fd < 0) {
+        return -1;
+    }
+    return send(fd, buf, size, MSG_NOSIGNAL);
+}
+
+ssize_t diag_comm_recv(const diag_config_t *cfg, uint32_t index, void *buf, size_t size)
+{
+    int fd = sock_fd_get(index);
+
+    (void)cfg;
+    if (fd < 0) {
+        return -1;
+    }
+    return recv(fd, buf, size, 0);
+}
+
+ssize_t diag_comm_peek(const diag_config_t *cfg, uint32_t index, void *buf, size_t size)
+{
+    int fd = sock_fd_get(index);
+
+    (void)cfg;
+    if (fd < 0) {
+        return -1;
+    }
+    return recv(fd, buf, size, MSG_PEEK);
+}
+
+int diag_comm_poll(const diag_config_t *cfg, uint32_t index, int timeout_ms)
+{
+    struct pollfd pfd;
+    int fd = sock_fd_get(index);
+
+    (void)cfg;
+    if (fd < 0) {
+        return -1;
+    }
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    return poll(&pfd, 1, timeout_ms);
+}
+
+int diag_ctrl_handshake(const diag_config_t *cfg)
+{
+    diag_hello_t local, remote;
+    uint32_t i;
+
+    local.magic = DIAG_MAGIC;
+    local.ver_major = DIAG_VER_MAJOR;
+    local.ver_minor = DIAG_VER_MINOR;
+    /* capability is static (tool supported features), not per-run config */
+    local.capability = DIAG_CAP_PATTERN_STR | DIAG_CAP_PAIR_NUM;
+
+    for (i = 0; i < cfg->pair_num; i++) {
+        if (diag_sync_data(cfg, i, (int)sizeof(diag_hello_t), (char *)&local, (char *)&remote) != 0) {
+            return -1;
+        }
+        if (remote.magic != DIAG_MAGIC) {
+            DIAG_ERROR("urma_diag: handshake magic mismatch\n");
+            return -1;
+        }
+        if (remote.ver_major != DIAG_VER_MAJOR) {
+            DIAG_ERROR("urma_diag: version major mismatch (peer %u.%u)\n",
+                       remote.ver_major, remote.ver_minor);
+            return -1;
+        }
+        if ((local.capability & remote.capability) != local.capability) {
+            DIAG_ERROR("urma_diag: peer lacks required capability\n");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int diag_ctrl_exchange_cfg(diag_config_t *cfg)
+{
+    diag_cfg_exchange_t local, remote;
+    bool is_client = (cfg->server_ip != NULL);
+    uint32_t i;
+
+    local.op = (uint32_t)cfg->op;
+    local.size = cfg->size;
+    local.l = cfg->l;
+    local.jettys = cfg->jettys;
+    local.pair_flag = cfg->pair_flag ? 1U : 0U;
+    local.cq_mod = cfg->cq_mod;
+    local.trans_mode = (uint32_t)cfg->trans_mode;
+    local.pattern_index = cfg->pattern.pattern_index;
+    local.pattern_seed = cfg->pattern.pattern_seed;
+    local.iters = cfg->iters;
+
+    for (i = 0; i < cfg->pair_num; i++) {
+        if (diag_sync_data(cfg, i, (int)sizeof(diag_cfg_exchange_t),
+                           (char *)&local, (char *)&remote) != 0) {
+            return -1;
+        }
+        /* Hard fields must match */
+        if (remote.op != local.op || remote.size != local.size || remote.l != local.l ||
+            remote.cq_mod != local.cq_mod || remote.trans_mode != local.trans_mode ||
+            remote.pattern_index != local.pattern_index ||
+            remote.pattern_seed != local.pattern_seed) {
+            DIAG_ERROR("urma_diag: hard config mismatch with peer\n");
+            return -1;
+        }
+        /* jettys must match only when both ends run non-pair mode: a pair-mode
+         * server may legitimately face non-pair clients with jettys=1 (N->1) */
+        if (!cfg->pair_flag && remote.pair_flag == 0 && remote.jettys != local.jettys) {
+            DIAG_ERROR("urma_diag: jettys mismatch with peer\n");
+            return -1;
+        }
+        /* Soft: iters, client wins */
+        if (!is_client) {
+            cfg->iters = remote.iters;
+            DIAG_INFO("urma_diag: iters follows client = %u\n", (unsigned)remote.iters);
+        }
+
+        /* Hard: pattern_str content must match when pattern_index == 4 */
+        if (cfg->pattern.pattern_index == DIAG_PATTERN_STR) {
+            uint32_t local_len;
+            uint32_t remote_len = 0;
+            char *remote_str;
+
+            if (cfg->pattern.pattern_str == NULL) {
+                DIAG_ERROR("urma_diag: pattern_str is NULL\n");
+                return -1;
+            }
+            local_len = (uint32_t)strlen(cfg->pattern.pattern_str);
+
+            if (diag_sync_data(cfg, i, (int)sizeof(uint32_t),
+                               (char *)&local_len, (char *)&remote_len) != 0) {
+                return -1;
+            }
+            if (remote_len != local_len) {
+                DIAG_ERROR("urma_diag: pattern_str length mismatch\n");
+                return -1;
+            }
+            remote_str = calloc(1, (size_t)remote_len + 1);
+            if (remote_str == NULL) {
+                return -1;
+            }
+            if (diag_sync_data(cfg, i, (int)local_len,
+                               (char *)cfg->pattern.pattern_str, remote_str) != 0 ||
+                strcmp(cfg->pattern.pattern_str, remote_str) != 0) {
+                DIAG_ERROR("urma_diag: pattern_str content mismatch\n");
+                free(remote_str);
+                return -1;
+            }
+            free(remote_str);
+        }
+    }
+    return 0;
+}
