@@ -712,6 +712,11 @@ public:
                 currentM = (groupIdx == 0) ? groupList.GetValue(groupIdx)
                                             : (groupList.GetValue(groupIdx) - groupList.GetValue(groupIdx - 1));
             }
+#ifdef L2_CACHE_HINT
+            // B tiles have no cross-M reuse when the whole expert fits in one M tile.
+            gmB.SetL2CacheHint(currentM <= L1TileShape::M
+                ? AscendC::CacheMode::CACHE_MODE_DISABLE : AscendC::CacheMode::CACHE_MODE_NORMAL);
+#endif
             GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
 
             LayoutA layoutA = params.layoutA.GetTileLayout(inGroupProblemShape.GetCoordMK());
@@ -773,6 +778,10 @@ public:
                 kMovingForward ? params.ptrC : params.ptrWorkspace));
 
             GemmCoord inGroupProblemShape = params.sharedGmm2ProblemShape;
+#ifdef L2_CACHE_HINT
+            // The shared expert uses normal caching even if the last routed expert bypassed L2.
+            gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_NORMAL);
+#endif
 
             LayoutA layoutA = params.sharedLayoutA;
             LayoutB layoutB = params.sharedLayoutB;
