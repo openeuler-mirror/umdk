@@ -6,6 +6,7 @@
  * Note:
  * History: 2025-07-19 create FusedDeepMoe tiling function implementation file
  */
+#include <algorithm>
 #include <cstdio>
 #include <cstdint>
 #include <string>
@@ -705,7 +706,6 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *no
 {
     size_t *workSpaces = context.GetWorkspaceSizes(1);
     OPS_ERR_IF(workSpaces == nullptr, OPS_LOG_E(nodeName, "workSpaces is nullptr."), return ge::GRAPH_FAILED);
-    size_t maxTokenNum;
     uint32_t epRankSize = tilingData.fusedDeepMoeInfo.epRankSize;
     uint32_t batchSize = tilingData.fusedDeepMoeInfo.bs;
     uint32_t globalBs = tilingData.fusedDeepMoeInfo.globalBs;
@@ -718,14 +718,9 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *no
     uint64_t shareGmm2HLen = shareGmm1HLen / 2;
     uint64_t gmm1HLen = tilingData.fusedDeepMoeInfo.gmm1HLen;
     uint64_t gmm2HLen = gmm1HLen / 2;
-    maxTokenNum = globalBs * std::min(topK, moeExpertNumPerRank);
+    const size_t maxTokenNum = static_cast<size_t>(globalBs) * std::min(topK, moeExpertNumPerRank);
 
-    size_t x1TokenSize = (shareExpertTokenNum * h + maxTokenNum * h) * sizeof(int8_t);
-    size_t x2TokenSize = (shareExpertTokenNum * shareGmm2HLen + maxTokenNum * gmm2HLen) * sizeof(int8_t);
-    size_t maxTokenSize = CeilUp(x1TokenSize < x2TokenSize ? x2TokenSize : x1TokenSize, GM_ALIGN_SIZE);
-    size_t tokenScaleSize = CeilUp((shareExpertTokenNum + maxTokenNum) * sizeof(float), GM_ALIGN_SIZE);
     size_t swap1Size = (maxTokenNum * gmm1HLen + shareExpertTokenNum * shareGmm1HLen) * sizeof(int32_t);
-    size_t swigluOutSize = (maxTokenNum * gmm1HLen + shareExpertTokenNum * shareGmm1HLen) * sizeof(float);
     size_t swap2Size = (maxTokenNum * h + shareExpertTokenNum * h) * sizeof(int32_t);
     size_t maxSwapSwigluSize = CeilUp(swap1Size < swap2Size ? swap2Size : swap1Size, GM_ALIGN_SIZE);
     size_t gmm2DepOutSize = CeilUp(moeExpertNumPerRank > 1 ?
@@ -745,11 +740,22 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *no
     tilingData.workSpaceOffset.reservedOffset = 0;
     size_t offset = FUSED_DEEP_MOE_RECV_WORKSPACE_BYTES;
 #ifdef ENABLE_REUSE_MEMORY
-    tilingData.workSpaceOffset.shareX1TokenOffset = offset;
+    const size_t shareX1Size = shareExpertTokenNum * h * sizeof(int8_t);
+    const size_t shareX2Size = shareExpertTokenNum * shareGmm2HLen * sizeof(int8_t);
+    const size_t x1TokenSize = shareX1Size + maxTokenNum * h * sizeof(int8_t);
+    const size_t x2TokenSize = shareX2Size + maxTokenNum * gmm2HLen * sizeof(int8_t);
+    // Quant writes X2 group by group while GMM1 may still read later X1 rows. Keep the end
+    // of each X2 prefix at or before the first unread X1 row. The gap is linear in the
+    // routed row count, so checking zero rows (shared only) and maxTokenNum covers every group.
+    const size_t shareShift = shareX2Size > shareX1Size ? shareX2Size - shareX1Size : 0;
+    const size_t totalShift = x2TokenSize > x1TokenSize ? x2TokenSize - x1TokenSize : 0;
+    const size_t x1Shift = CeilUp(std::max(shareShift, totalShift), GM_ALIGN_SIZE);
+    tilingData.workSpaceOffset.shareX1TokenOffset = offset + x1Shift;
     tilingData.workSpaceOffset.shareX2TokenOffset = offset;
-    tilingData.workSpaceOffset.x1TokenOffset = offset + shareExpertTokenNum * h * sizeof(int8_t);
-    tilingData.workSpaceOffset.x2TokenOffset = offset + shareExpertTokenNum * shareGmm2HLen * sizeof(int8_t);
-    offset += maxTokenSize;
+    tilingData.workSpaceOffset.x1TokenOffset = offset + x1Shift + shareX1Size;
+    tilingData.workSpaceOffset.x2TokenOffset = offset + shareX2Size;
+    offset += x1Shift + CeilUp(x1TokenSize, GM_ALIGN_SIZE);
+    const size_t tokenScaleSize = CeilUp((shareExpertTokenNum + maxTokenNum) * sizeof(float), GM_ALIGN_SIZE);
     tilingData.workSpaceOffset.shareX1ScaleOffset = offset;
     tilingData.workSpaceOffset.shareX2ScaleOffset = offset;
     tilingData.workSpaceOffset.x1ScaleOffset = offset + shareExpertTokenNum * sizeof(float);
@@ -782,6 +788,7 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *no
     tilingData.workSpaceOffset.shareSwigluOffset = offset;
     offset += CeilUp(shareExpertTokenNum * shareGmm1HLen * sizeof(float), GM_ALIGN_SIZE);
     tilingData.workSpaceOffset.swigluOffset = offset;
+    const size_t swigluOutSize = (maxTokenNum * gmm1HLen + shareExpertTokenNum * shareGmm1HLen) * sizeof(float);
     offset += CeilUp(swigluOutSize, GM_ALIGN_SIZE);
     tilingData.workSpaceOffset.y2TokenOffset = offset;
 #endif

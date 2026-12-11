@@ -107,7 +107,8 @@ public:
     };
 
     CATLASS_DEVICE
-    BlockQuant(Arch::Resource<ArchTag> const &resource, Params const &params_) : params(params_)
+    BlockQuant(Arch::Resource<ArchTag> const &resource, Params const &params_, bool isSharedExpert = false)
+        : params(params_)
     {
         int64_t ubOffset = 0;
         tileRow = params_.tileRow;
@@ -137,7 +138,8 @@ public:
         ubInputRightHalf = ubAbs;
         ubQuantF32 = ubAbs;
         ubQuantS32 = ubAbs.ReinterpretCast<int32_t>();
-        ubQuantF16 = ubAbs.ReinterpretCast<half>();
+        // Shared W8A8 reuses ubInput after ReduceMax to keep the FP16 cast separate from its INT32 source.
+        ubQuantF16 = isSharedExpert ? ubInput.ReinterpretCast<half>() : ubAbs.ReinterpretCast<half>();
 
         AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(BLOCK_QUANT_INPUT_EVENT_ID);
         AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(BLOCK_QUANT_INPUT_EVENT_ID);
@@ -207,6 +209,11 @@ public:
         auto tileShape = MakeCoord(tileRow, tileColumn);
         auto tileCoord = epilogueTileSwizzle.GetTileCoord(loopIdx);
         auto actualTileShape = epilogueTileSwizzle.GetActualTileShape(tileCoord);
+        const uint32_t validRows = actualTileShape.row();
+        if (validRows == 0) {
+            return;
+        }
+        const uint32_t validCount = validRows * tileColumn;
         auto tileOffsetInBlock = tileCoord * tileShape;
         auto tileOffset = blockOffset + tileOffsetInBlock;
 
@@ -223,40 +230,40 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(BLOCK_QUANT_INPUT_EVENT_ID);
 
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(BLOCK_QUANT_INPUT_EVENT_ID);
-        AscendC::Mul(ubInput, ubInput, ubInputRightHalf, tileCount);
+        AscendC::Mul(ubInput, ubInput, ubInputRightHalf, validCount);
         AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Abs(ubAbs, ubInput, tileCount);
+        AscendC::Abs(ubAbs, ubInput, validCount);
         AscendC::PipeBarrier<PIPE_V>();
 
-        for (uint32_t rowIdx = 0; rowIdx < tileRow; ++rowIdx) {
+        for (uint32_t rowIdx = 0; rowIdx < validRows; ++rowIdx) {
             AscendC::Max(ubMax[rowIdx * halfTileColumn], ubAbs[rowIdx * tileColumn],
                          ubAbs[rowIdx * tileColumn + halfTileColumn], halfTileColumn);
         }
 
         AscendC::PipeBarrier<PIPE_V>();
         // ubInput is dead after this and is reused as ReduceMax's work buffer below.
-        AscendC::Muls(ubInputTmp, ubInput, 127.f, tileCount);
+        AscendC::Muls(ubInputTmp, ubInput, 127.f, validCount);
         AscendC::PipeBarrier<PIPE_V>();
 
         // Rows of ubMax are halfTileColumn floats apart. The host guarantees that stride is
         // a whole number of 64-float vector repeats, which both keeps every ReduceMax source
         // address aligned and keeps the reduction free of a trailing partial repeat. Each row
         // also gets its own slice of the work buffer so the calls carry no mutual dependency.
-        for (uint32_t rowIdx = 0; rowIdx < tileRow; ++rowIdx) {
+        for (uint32_t rowIdx = 0; rowIdx < validRows; ++rowIdx) {
             AscendC::ReduceMax<float>(ubReduceMax[rowIdx * QuantSpaceInfo::REDUCE_MAX_DST_STRIDE],
                 ubMax[rowIdx * halfTileColumn], ubInput[rowIdx * halfTileColumn], halfTileColumn, false);
         }
         AscendC::PipeBarrier<PIPE_V>();
 
-        // Gather the per-row maxima back into tileRow contiguous floats: one element per
+        // Gather the per-row maxima back into validRows contiguous floats: one element per
         // repeat, with the source advancing one 32B block (REDUCE_MAX_DST_STRIDE floats).
-        AscendC::WholeReduceMax(ubQuantScale, ubReduceMax, 1, tileRow, 1, 1, 1,
+        AscendC::WholeReduceMax(ubQuantScale, ubReduceMax, 1, validRows, 1, 1, 1,
                                 AscendC::ReduceOrder::ORDER_ONLY_VALUE);
         AscendC::SetFlag<AscendC::HardEvent::V_S>(BLOCK_QUANT_INPUT_EVENT_ID);
         AscendC::PipeBarrier<PIPE_V>();
 
         AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(BLOCK_QUANT_INPUT_EVENT_ID);
-        AscendC::Muls(ubDequantScale, ubQuantScale, 1.0f / 127.0f, tileRow);
+        AscendC::Muls(ubDequantScale, ubQuantScale, 1.0f / 127.0f, validRows);
         AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(BLOCK_QUANT_INPUT_EVENT_ID);
     }
 
@@ -272,6 +279,11 @@ public:
         auto tileShape = MakeCoord(tileRow, tileColumn);
         auto tileCoord = epilogueTileSwizzle.GetTileCoord(loopIdx);
         auto actualTileShape = epilogueTileSwizzle.GetActualTileShape(tileCoord);
+        const uint32_t validRows = actualTileShape.row();
+        if (validRows == 0) {
+            return;
+        }
+        const uint32_t validCount = validRows * tileColumn;
         auto tileOffset = blockOffset + tileCoord * tileShape;
 
         auto dequantScaleTileOffset = tileOffset.template GetCoordByAxis<0>();
@@ -288,21 +300,21 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(BLOCK_QUANT_INPUT_EVENT_ID);
 
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(BLOCK_QUANT_INPUT_EVENT_ID);
-        for (uint32_t rowIdx = 0; rowIdx < tileRow; ++rowIdx) {
+        for (uint32_t rowIdx = 0; rowIdx < validRows; ++rowIdx) {
             AscendC::Muls(ubQuantF32[rowIdx * tileColumn], ubInputTmp[rowIdx * tileColumn],
                           1.f / ubReduceMax.GetValue(rowIdx * QuantSpaceInfo::REDUCE_MAX_DST_STRIDE),
                           tileColumn);
         }
 
         AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Cast(ubQuantS32, ubQuantF32, AscendC::RoundMode::CAST_RINT, tileCount);
+        AscendC::Cast(ubQuantS32, ubQuantF32, AscendC::RoundMode::CAST_RINT, validCount);
         AscendC::PipeBarrier<PIPE_V>();
         AscendC::SetDeqScale(static_cast<half>(1.0));
-        AscendC::Cast(ubQuantF16, ubQuantS32, AscendC::RoundMode::CAST_RINT, tileCount);
+        AscendC::Cast(ubQuantF16, ubQuantS32, AscendC::RoundMode::CAST_RINT, validCount);
         AscendC::PipeBarrier<PIPE_V>();
 
         AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(BLOCK_QUANT_OUTPUT_EVENT_ID);
-        AscendC::Cast(ubOutput, ubQuantF16, AscendC::RoundMode::CAST_RINT, tileCount);
+        AscendC::Cast(ubOutput, ubQuantF16, AscendC::RoundMode::CAST_RINT, validCount);
         AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(BLOCK_QUANT_OUTPUT_EVENT_ID);
         AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(BLOCK_QUANT_INPUT_EVENT_ID);
         auto gmTileOutput = gmOutput[params.layoutOutput.GetOffset(tileOffset)];

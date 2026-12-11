@@ -2735,7 +2735,7 @@ public:
                             gmShareX2Scale, layoutDequantScale,
                             gmShareX2, layoutShareOutput,
                             quantRowOnce,           nOut};
-                        BlockQuant<ArchTag> blockQuant(resource, quantParams);
+                        BlockQuant<ArchTag> blockQuant(resource, quantParams, /*isSharedExpert=*/true);
                         RunSwigluQuantBlocks(blockQuant, currentM, nOut, quantRowOnce,
                                              static_cast<bool>(EXEC_FLAG & EXEC_FLAG_DEEP_FUSE),
                                              compCoreIdx, quantStartCoreIdx);
@@ -2939,7 +2939,7 @@ public:
                 (__gm__ ElementDequantScale *)params.gmShareX2Scale, params.layoutDequantScale,
                 (__gm__ ElementOutput *)params.gmShareX2, params.layoutShareOutput,
                 quantRowOnce,           nOut};
-            BlockQuant<ArchTag> blockQuant(resource, quantParams);
+            BlockQuant<ArchTag> blockQuant(resource, quantParams, /*isSharedExpert=*/true);
             RunSwigluQuantBlocks(blockQuant, currentM, nOut, quantRowOnce, true, recvCoreIdx,
                                  quantStartCoreIdx);
             // Drain the shared quant writes, then announce to gmm2's AIC.
