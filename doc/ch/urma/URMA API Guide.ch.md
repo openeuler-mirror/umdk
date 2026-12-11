@@ -3000,8 +3000,9 @@ typedef struct urma_jfs_cfg {
     Services with low delay need to set high priority. */
     uint8_t max_sge; /* [Optional] max sge count in one wr, defaut urma_device_cap_t-\>max_jfs_sge */
     uint8_t max_rsge; /* [Optional] max remote sge count in one wr, defaut urma_device_cap_t-\>max_jfs_sge */
-    uint32_t max_inline_data; /* [Optional] the max inline data size of JFS. if the parameter is 0,
-    the system will assign device's max inline data length. */
+    uint32_t max_inline_data; /* [Optional] the max inline data size of JFS. the value 0 means
+    inline data is disabled; a nonzero value must not exceed
+    urma_device_cap_t-\>max_jfs_inline_len */
     uint8_t rnr_retry; /* [Optional] number of times that jfs will resend packets before report error,
     when the remote side is not ready to receive (RNR), ranging from [0, 7],
     the value 0 means never retry and,
