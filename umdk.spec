@@ -79,7 +79,7 @@
 %endif
 
 Name          : umdk
-Summary       : Unified memory development kit
+Summary       : Unified coMmunication development kit
 Version       : 26.06.0
 Release       : %{rpm_release}%{?dist}
 Group         : umdk

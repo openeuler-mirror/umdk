@@ -85,7 +85,7 @@
 
 ![](figures/urma-overview-01.png)
 
-The Unified Memory Development Kit (UMDK) is a distributed communication software library centered on memory semantics. It provides high-performance communication interfaces between hosts, between devices, and between hosts and devices within data center networks, enabling and unleashing the hardware capabilities of the UnifiedBus. UMDK includes the following components:
+The Unified coMmunication Development Kit (UMDK) is a distributed communication software library centered on memory semantics. It provides high-performance communication interfaces between hosts, between devices, and between hosts and devices within data center networks, enabling and unleashing the hardware capabilities of the UnifiedBus. UMDK includes the following components:
 
 1.  **URMA (Unified Remote Memory Access)**: The UB (Unified Bus) foundational communication library. By abstracting away the differences in underlying hardware drivers, it provides upper-layer users with unified methods for one-sided, two-sided, and atomic operations on remote memory — forming the basis for inter-application communication. To this end, URMA provides two categories of interfaces: northbound application programming interfaces that offer communication APIs to applications, and southbound driver programming interfaces that provide APIs for driver developers to integrate into UMDK.
 
@@ -2788,7 +2788,7 @@ Taking memory access as an example, the functional principles of UB access contr
 
         - Token ID and Token Value distribution and derivation through a secure out-of-band (OoB) channel.
 
-        - The Target exchanges a symmetric key with the Initiator through a secure out-of-band channel, then uses this symmetric key within UMDK (Unified Memory Device Kit) in kernel mode to further exchange the Token ID and Token Value.
+        - The Target exchanges a symmetric key with the Initiator through a secure out-of-band channel, then uses this symmetric key within UMDK in kernel mode to further exchange the Token ID and Token Value.
 
     b.  **Token Lookup and Use**:
 
