@@ -895,7 +895,9 @@ public:
     {
         if constexpr ((EXEC_FLAG & EXEC_FLAG_DEEP_FUSE) == 0) {
             AscendC::PipeBarrier<PIPE_ALL>();
-            AscendC::SyncAll<false>();
+            // Only AIVs reach the per-group quantization barrier. The AICs join the mixed
+            // barrier at the end of GMM1.
+            AscendC::SyncAll<true>();
             AscendC::PipeBarrier<PIPE_ALL>();
             return;
         }

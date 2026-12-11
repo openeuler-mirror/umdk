@@ -167,15 +167,6 @@ public:
             epSendCountLocal_ = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
             ubOffset += calcInfo.moeSendNum_ * sizeof(int32_t);
             AlignUbOffset();
-            AscendC::GlobalTensor<int32_t> epSendCountGM;
-            epSendCountGM.SetGlobalBuffer((__gm__ int32_t *)calcInfo.epSendCount_);
-            uint32_t epSendCountSize = calcInfo.moeSendNum_;
-            AscendC::DataCopyExtParams epSendCntParams = {1U, static_cast<uint32_t>(epSendCountSize * sizeof(uint32_t)),
-                                                          0U, 0U, 0U};
-            AscendC::DataCopyPadExtParams<int32_t> copyPadParams{false, 0U, 0U, 0U};
-            AscendC::DataCopyPad(epSendCountLocal_, epSendCountGM, epSendCntParams, copyPadParams);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(eventMTE2S);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(eventMTE2S);
         }
     }
 
@@ -215,6 +206,20 @@ public:
                                       LayoutD &layoutUbD, int64_t groupOffsetD, uint32_t expertIdx,
                                       uint32_t tileOffsetD)
     {
+        if (!epSendCountLoaded_) {
+            // Load after the first routed GMM2 tile is ready. With quant on receive cores,
+            // that tile's quant-ready dependency follows recv core 0's prefix publication.
+            AscendC::GlobalTensor<int32_t> epSendCountGM;
+            epSendCountGM.SetGlobalBuffer((__gm__ int32_t *)calcInfo.epSendCount_);
+            const AscendC::DataCopyExtParams epSendCntParams = {
+                1U, static_cast<uint32_t>(calcInfo.moeSendNum_ * sizeof(uint32_t)), 0U, 0U, 0U};
+            const AscendC::DataCopyPadExtParams<int32_t> copyPadParams{false, 0U, 0U, 0U};
+            AscendC::DataCopyPad(epSendCountLocal_, epSendCountGM, epSendCntParams, copyPadParams);
+            AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(eventMTE2S);
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(eventMTE2S);
+            epSendCountLoaded_ = true;
+        }
+
         const uint32_t copyTokenLen = layoutGmTileD.shape(1) * sizeof(ElementD);
         const uint32_t copyTokenSrcStride =
             (layoutUbD.stride(0) - layoutUbD.shape(1)) / (BYTE_PER_C0 / sizeof(ElementD));
@@ -405,6 +410,7 @@ private:
     int32_t eventUbDVMTE3List[UB_STAGES];
 
     AscendC::LocalTensor<int32_t> epSendCountLocal_;
+    bool epSendCountLoaded_{false};
 
     size_t ubOffset{0};
     int32_t eventVMTE2{0};
