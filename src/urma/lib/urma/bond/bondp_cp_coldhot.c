@@ -9,6 +9,8 @@
  * serialized with the data path through comp->send_lock.
  */
 
+#define _GNU_SOURCE
+
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -31,6 +33,8 @@
 #include "bondp_types.h"
 
 #include "bondp_cp_coldhot.h"
+
+#define BONDP_COLDHOT_THREAD_NAME "urma_bond_chmgr"
 
 typedef enum bondp_coldhot_ev_type {
     BONDP_COLDHOT_EV_FAULT = 0,
@@ -715,7 +719,13 @@ static void process_event(bondp_coldhot_event_t *ev)
 
 static void *coldhot_thread_main(void *arg)
 {
+    int ret = pthread_setname_np(pthread_self(), BONDP_COLDHOT_THREAD_NAME);
+
     (void)arg;
+
+    if (ret != 0) {
+        URMA_LOG_WARN("Failed to set cold/hot manager thread name, ret: %d.\n", ret);
+    }
 
     for (;;) {
         pthread_mutex_lock(&g_coldhot_lock);
