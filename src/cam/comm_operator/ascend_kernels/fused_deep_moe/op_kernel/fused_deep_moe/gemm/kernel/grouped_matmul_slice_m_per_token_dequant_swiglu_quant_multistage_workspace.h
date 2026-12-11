@@ -1379,12 +1379,70 @@ public:
         CalAndPublishExpertCounts(statusTensor_, startExpertId, endExpertId);
     }
 
+    CATLASS_DEVICE
+    void CountOwnedExperts(AscendC::LocalTensor<int32_t> &records, uint32_t first, uint32_t end)
+    {
+        // 统一路径：先压紧本 AIV 负责的专家路由，再逐专家用 EQ 掩码 + GatherMask 计数。
+        // 不再按 hits 回退；均衡时只扫 hits 个 id，热点时最多 owners * hits，仍在原路径的单遍量级内。
+        // n 是本 rank 的路由条数（有效 token 数 * topK），不是 token 数。
+        const uint32_t n = expertIdsCnt;
+        if (n == 0) {
+            return;  // 发布方仍需发送所有零计数。
+        }
+        const uint32_t lanes = CEIL(n, 64U) * 64U;
+        const uint32_t maskBytes = CEIL_UP(lanes / 8U);
+        // 路由 float、压紧后的 id 各一份，外加 lo/hi/keep 三份位掩码；发送阶段会复用这段 UB。
+        auto routesF = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
+        auto idsF = resource.ubBuf.template GetBufferByByte<float>(ubOffset + lanes * sizeof(float));
+        const int64_t masks = ubOffset + 2 * lanes * sizeof(float);
+        auto lo = resource.ubBuf.template GetBufferByByte<uint8_t>(masks);
+        auto hi = resource.ubBuf.template GetBufferByByte<uint8_t>(masks + maskBytes);
+        auto keep = resource.ubBuf.template GetBufferByByte<uint16_t>(masks + 2 * maskBytes);
+        // 尾部 lane 先填 -1：Cast 只覆盖 [0, n)，padding 不会落进任何专家区间。
+        if (lanes != n) {
+            AscendC::Duplicate(routesF[lanes - 64], -1.0f, 64);
+            AscendC::PipeBarrier<PIPE_V>();
+        }
+        AscendC::Cast(routesF, expertIdsTensor_, AscendC::RoundMode::CAST_ROUND, n);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::CompareScalar(lo, routesF, static_cast<float>(static_cast<int32_t>(first)), AscendC::CMPMODE::GE, lanes);
+        AscendC::CompareScalar(hi, routesF, static_cast<float>(static_cast<int32_t>(end)), AscendC::CMPMODE::LT, lanes);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::And(keep, lo.template ReinterpretCast<uint16_t>(), hi.template ReinterpretCast<uint16_t>(), lanes / 16U);
+        // ids 缓冲整体先填 -1：GatherMask 只覆盖 [0, hits)，其余 lane 都是未定义数据，
+        // 逐专家 EQ 时会读到 [hits, hLanes)，必须保证这段不可能等于任何专家号。
+        AscendC::Duplicate(idsF, -1.0f, lanes);
+        AscendC::PipeBarrier<PIPE_V>();
+        uint64_t hits = 0;
+        AscendC::GatherMask(idsF, routesF, keep.template ReinterpretCast<uint32_t>(), true, n, {1, 1, 0, 0}, hits);
+        AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
+        AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
+        if (hits == 0) {
+            return;
+        }
+        const uint32_t hLanes = CEIL(static_cast<uint32_t>(hits), 64U) * 64U;
+        // 每个专家一次 EQ 掩码 + 一次 GatherMask，rsvdCnt 就是该专家在本 rank 的计数。
+        for (uint32_t expertId = first; expertId < end; ++expertId) {
+            AscendC::CompareScalar(lo, idsF, static_cast<float>(static_cast<int32_t>(expertId)),
+                                   AscendC::CMPMODE::EQ, hLanes);
+            AscendC::PipeBarrier<PIPE_V>();
+            uint64_t count = 0;
+            AscendC::GatherMask(routesF, idsF, lo.template ReinterpretCast<uint32_t>(), true,
+                                static_cast<uint32_t>(hits), {1, 1, 0, 0}, count);
+            AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
+            AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
+            records.SetValue((expertId - first) * INT32_COUNT_PER_BLOCK + 1, static_cast<int32_t>(count));
+        }
+    }
+
     // Consecutive experts of one destination rank sit epRankSize bucket slots apart; blockLen counts
     // 32B blocks, so one record is exactly one block.
     CATLASS_DEVICE
     void CalAndPublishExpertCounts(AscendC::LocalTensor<int32_t> &statusTensor_, uint32_t startExpertId,
                                    uint32_t endExpertId)
     {
+        // 计数统一在这里算完；下面的发布循环只做 DMA。
+        CountOwnedExperts(statusTensor_, startExpertId, endExpertId);
         uint32_t dstStrideBlocks = epRankSize * (stateOffset / UB_BLOCK_SIZE) - 1;
         AscendC::GlobalTensor<int32_t> rankGMTensor;
         for (uint32_t curExpertId = startExpertId; curExpertId < endExpertId;) {
@@ -1398,11 +1456,6 @@ public:
                 uint32_t leftInRank = moeExpertNumPerRank - localExpertId;
                 uint32_t remainingExpertNum = endExpertId - curExpertId;
                 segNum = remainingExpertNum < leftInRank ? remainingExpertNum : leftInRank;
-            }
-            for (uint32_t index = 0; index < segNum; ++index) {
-                int32_t curExpertCnt = 0;
-                CalExpandxIdx(curExpertId + index, expertIdsCnt, curExpertCnt);
-                statusTensor_((curExpertId + index - startExpertId) * INT32_COUNT_PER_BLOCK + 1) = curExpertCnt;
             }
             // Earlier sends read disjoint records that stay untouched. Only drain MTE3 after
             // all segments, so publishing this segment can overlap the next one's counting.
@@ -1452,9 +1505,11 @@ public:
         AscendC::DataCopyExtParams expertIdsCntParams = {1U, static_cast<uint32_t>(expertIdsCnt * sizeof(uint32_t)),
                                                          0U, 0U, 0U};
         AscendC::DataCopyPadExtParams<int32_t> copyPadParams{false, 0U, 0U, 0U};
-        AscendC::DataCopyPad(expertIdsTensor_, expertIdsGMTensor_, expertIdsCntParams, copyPadParams);
-        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
+        if (expertIdsCnt != 0) {
+            AscendC::DataCopyPad(expertIdsTensor_, expertIdsGMTensor_, expertIdsCntParams, copyPadParams);
+            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
+        }
 
         CalAndSendTokenCount();
     }
@@ -1481,18 +1536,18 @@ public:
                       static_cast<uint8_t>(blockCntPerToken), spreadParams);
     }
 
+    // 只认 smooth 之前的 FP32 行：smooth、量化、打包都在这里；缓存由调用点负责。
     CATLASS_DEVICE
-    void QuantToken(AscendC::LocalTensor<XType> &xInTensor, AscendC::LocalTensor<float> &smoothScaleTensor,
-        AscendC::LocalTensor<int8_t> &yInt8Tensor, int32_t syncFlag = 0)
+    void QuantTokenFp32(AscendC::LocalTensor<float> &xFp32Row,
+        AscendC::LocalTensor<float> &smoothScaleTensor, AscendC::LocalTensor<int8_t> &yInt8Tensor,
+        int32_t syncFlag = 0)
     {
         AscendC::LocalTensor<int32_t> ytmpInt32Tensor = xFp32TmpTensor_.template ReinterpretCast<int32_t>();
         AscendC::LocalTensor<half> yHalfTensor = xFp32TmpTensor_.template ReinterpretCast<half>();
         AscendC::LocalTensor<float> yFp32Tensor = yInt8Tensor.template ReinterpretCast<float>();
 
-        AscendC::Cast(xFp32TmpTensor_, xInTensor, AscendC::RoundMode::CAST_NONE, tokenLength);
-        AscendC::PipeBarrier<PIPE_V>();
-        if constexpr(EXEC_FLAG & EXEC_FLAG_SMOOTH_QUANT) {
-            AscendC::Mul(xFp32TmpTensor_, xFp32TmpTensor_, smoothScaleTensor, tokenLength);
+        if constexpr (EXEC_FLAG & EXEC_FLAG_SMOOTH_QUANT) {
+            AscendC::Mul(xFp32TmpTensor_, xFp32Row, smoothScaleTensor, tokenLength);
             AscendC::PipeBarrier<PIPE_V>();
         }
         AscendC::Abs(xFp32AbsTensor_, xFp32TmpTensor_, tokenLength);
@@ -1518,6 +1573,16 @@ public:
         AscendC::Cast(yHalfTensor, ytmpInt32Tensor, AscendC::RoundMode::CAST_ROUND, tokenLength);
         AscendC::PipeBarrier<PIPE_V>();
         AscendC::Cast(yInt8Tensor, yHalfTensor, AscendC::RoundMode::CAST_TRUNC, tokenLength);
+    }
+
+    // 半精度入口：先 Cast 到临时 FP32 行，再走核心。共享专家路径继续用它。
+    CATLASS_DEVICE
+    void QuantToken(AscendC::LocalTensor<XType> &xInTensor, AscendC::LocalTensor<float> &smoothScaleTensor,
+        AscendC::LocalTensor<int8_t> &yInt8Tensor, int32_t syncFlag = 0)
+    {
+        AscendC::Cast(xFp32TmpTensor_, xInTensor, AscendC::RoundMode::CAST_NONE, tokenLength);
+        AscendC::PipeBarrier<PIPE_V>();
+        QuantTokenFp32(xFp32TmpTensor_, smoothScaleTensor, yInt8Tensor, syncFlag);
     }
 
     CATLASS_DEVICE
@@ -1567,7 +1632,7 @@ public:
         ubOffset += CEIL_UP(tokenLength * sizeof(float));
         xRowMaxTensor_ = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
         ubOffset += CEIL_UP(UB_BLOCK_SIZE);
-        // The dense payload QuantToken writes is consumed by the spread in the same iteration, both on
+        // The dense payload QuantTokenFp32 writes is consumed by the spread in the same iteration, both on
         // the vector pipe, and MTE3 only ever reads the block layout -- so one staging buffer serves
         // every ring slot instead of one per slot. It overlays xFp32AbsTensor_, which is dead from the
         // row-max onward and is 4 * tokenLength bytes, comfortably wider than the ~1.07 * tokenLength
@@ -1598,6 +1663,23 @@ public:
             AscendC::SetFlag<AscendC::HardEvent::MTE3_S>(i);
             AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(i);
         }
+        // 只用发送环剩下的 UB。同一核的连续路由最多覆盖 srcRows 个原始行。
+        const uint32_t firstSrcRow = startTokenId / axisK;
+        const uint32_t srcRows = (endTokenId - 1) / axisK - firstSrcRow + 1;
+        const uint32_t rowStride = CEIL_UP(tokenLength * sizeof(float));
+        // 行缓存按 localRow 直接映射，只缓存前缀 cacheRowLimit 行；其余行逐条走原路径。
+        // 上限同时受本核行数、剩余 UB 和 64 位位图约束。
+        constexpr bool kSmoothQuant = (EXEC_FLAG & EXEC_FLAG_SMOOTH_QUANT) != 0;
+        const uint32_t rowCapacity = (rowStride != 0 && ubOffset <= UB_SIZE)
+                                         ? static_cast<uint32_t>(UB_SIZE - ubOffset) / rowStride
+                                         : 0;
+        uint32_t cacheRowLimit = kSmoothQuant
+                                     ? (srcRows < rowCapacity ? srcRows : rowCapacity)
+                                     : 0U;
+        if (cacheRowLimit > 64U) {
+            cacheRowLimit = 64U;
+        }
+        uint64_t cachedRows = 0;
         // Fill the 32B tails once, up front. Nothing below ever writes them again -- the spread only
         // touches the 480B payload of each block -- so every block carries this launch's flag value
         // for free, and a flag becomes visible to a reader exactly when its block's payload does.
@@ -1668,7 +1750,14 @@ public:
                 dstWinGMTensor.SetGlobalBuffer((__gm__ int8_t *)rankGM);
 
                 AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(eventId);
-                AscendC::DataCopy(xInTensor[index], srcWinGMTensor[tokenIndex / axisK * tokenLength], tokenLength);
+                const uint32_t srcRow = tokenIndex / axisK;
+                const uint32_t localRow = srcRow - firstSrcRow;
+                const bool cachedRow = localRow < cacheRowLimit;
+                const uint64_t bit = cachedRow ? (1ULL << localRow) : 0ULL;
+                const bool needX = (cachedRows & bit) == 0;
+                if (needX) {
+                    AscendC::DataCopy(xInTensor[index], srcWinGMTensor[srcRow * tokenLength], tokenLength);
+                }
                 if constexpr(EXEC_FLAG & EXEC_FLAG_SMOOTH_QUANT) {
                     AscendC::PipeBarrier<PIPE_MTE2>();
                     AscendC::DataCopy(
@@ -1677,9 +1766,19 @@ public:
                 AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(eventId);
                 AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(eventId);
                 AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(outEventId);
-                QuantToken(xInTensor[index], moeSmoothScaleTensor[index], yDenseTensor, outEventId);
+                // 这一行的 smooth 前 FP32 放在哪：缓存行进 rowX，其余行进临时区。
+                AscendC::LocalTensor<float> xFp32Row = xFp32TmpTensor_;
+                if (cachedRow) {
+                    xFp32Row = resource.ubBuf.template GetBufferByByte<float>(ubOffset + localRow * rowStride);
+                }
+                if (needX) {
+                    AscendC::Cast(xFp32Row, xInTensor[index], AscendC::RoundMode::CAST_NONE, tokenLength);
+                    AscendC::PipeBarrier<PIPE_V>();
+                }
+                QuantTokenFp32(xFp32Row, moeSmoothScaleTensor[index], yDenseTensor, outEventId);
+                cachedRows |= bit;
                 AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(eventId);
-                // SpreadTokenToBlocks waits for the quantized dense payload; the next QuantToken's
+                // SpreadTokenToBlocks waits for the quantized dense payload; the next QuantTokenFp32's
                 // vector barrier protects reuse of that buffer. Release V->MTE3 after the spread.
                 SpreadTokenToBlocks(yInt8Tensor[outIndex], yDenseTensor);
                 AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(outEventId);
@@ -2339,7 +2438,7 @@ public:
                 AscendC::DataCopy(dense, tokGlobal, payloadParams);
                 AscendC::SetFlag<AscendC::HardEvent::MTE2_MTE3>(bufIdx);
                 AscendC::WaitFlag<AscendC::HardEvent::MTE2_MTE3>(bufIdx);
-                // The dequant scale rides at the end of the dense payload, where QuantToken put it.
+                // The dequant scale rides at the end of the dense payload, where QuantTokenFp32 put it.
                 AscendC::DataCopyPad(scaleOut[outputRow], denseFp32[tokenLength / sizeof(float)], scaleParams);
                 AscendC::DataCopy(expandXOutGlobal, dense, tokenLength);
                 AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(bufIdx);
@@ -3298,4 +3397,3 @@ private:
 };
 
 }  // namespace Catlass::Gemm::Kernel
-
