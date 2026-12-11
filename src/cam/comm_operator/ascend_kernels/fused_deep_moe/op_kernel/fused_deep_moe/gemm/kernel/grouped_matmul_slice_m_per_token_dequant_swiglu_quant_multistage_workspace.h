@@ -1127,9 +1127,10 @@ public:
         if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
             gmA.SetGlobalBuffer((__gm__ ElementA*)params.gmShareX1);
             gmB.SetGlobalBuffer((__gm__ ElementB*)params.ptrShareB);
+#ifndef L2_CACHE_HINT
+            gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+#endif
             currentM = params.bs;
-            gmB.SetL2CacheHint(currentM <= 128
-                ? AscendC::CacheMode::CACHE_MODE_DISABLE : AscendC::CacheMode::CACHE_MODE_NORMAL);
             GemmCoord inGroupProblemShape{currentM, params.shareN, params.problemShape.k()};
             LayoutA layoutA = params.layoutA.GetTileLayout(inGroupProblemShape.GetCoordMK());
             LayoutB layoutB = params.layoutShareB;
@@ -1220,10 +1221,11 @@ public:
                 currentM = (groupIdx == 0) ? groupList.GetValue(groupIdx)
                                                 : (groupList.GetValue(groupIdx) - groupList.GetValue(groupIdx - 1));
             }
-            // Gate on the whole expert, not one M tile: larger experts can reuse B.
-            // Set both modes explicitly so a preceding small expert cannot leak its hint.
-            gmB.SetL2CacheHint(currentM <= 256
+#ifdef L2_CACHE_HINT
+            // B tiles have no cross-M reuse when the whole expert fits in one M tile.
+            gmB.SetL2CacheHint(currentM <= L1TileShape::M
                 ? AscendC::CacheMode::CACHE_MODE_DISABLE : AscendC::CacheMode::CACHE_MODE_NORMAL);
+#endif
             GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
 
             LayoutA layoutA = params.layoutA.GetTileLayout(inGroupProblemShape.GetCoordMK());

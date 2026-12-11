@@ -198,10 +198,14 @@ build_ascend_proj() {
         if [ -n "${KERNEL_COMPILE_OPTS}" ]; then
             KERNEL_COMPILE_OPTS="${KERNEL_COMPILE_OPTS} "
         fi
-        KERNEL_COMPILE_OPTS="${KERNEL_COMPILE_OPTS}-DCATLASS_ARCH=2201 -DL2_CACHE_HINT"
+        KERNEL_COMPILE_OPTS="${KERNEL_COMPILE_OPTS}-DCATLASS_ARCH=2201"
     fi
     if [ -n "${KERNEL_COMPILE_OPTS}" ]; then
         echo "Patching kernel compile options: ${KERNEL_COMPILE_OPTS}"
+        local fdm_build_make="build_out/op_kernel/CMakeFiles/FusedDeepMoe_${soc_version}.dir/build.make"
+        if [[ "$soc_version" != "ascend950" && -f "$fdm_build_make" ]]; then
+            sed -i "s|--compile-options=\"\"|--compile-options=\\\"${KERNEL_COMPILE_OPTS} -DL2_CACHE_HINT\\\"|g" "$fdm_build_make"
+        fi
         find build_out/op_kernel/CMakeFiles -name "build.make" -exec sed -i "s|--compile-options=\"\"|--compile-options=\\\"${KERNEL_COMPILE_OPTS}\\\"|g" {} +
     fi
 
