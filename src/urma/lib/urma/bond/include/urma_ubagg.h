@@ -185,8 +185,10 @@ typedef struct bondp_query_port_in {
 
 typedef struct bondp_query_port_out {
     uint32_t enabled_indices[URMA_UBAGG_DEV_MAX_NUM];
+    /* Number of unique local ports configured for the queried component. */
     uint32_t enabled_count;
     uint32_t active_indices[URMA_UBAGG_DEV_MAX_NUM];
+    /* Number of local scheduling candidates; currently equals enabled_count. */
     uint32_t active_count;
 } bondp_query_port_out_t;
 
