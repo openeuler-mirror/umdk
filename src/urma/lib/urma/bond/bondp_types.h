@@ -288,8 +288,10 @@ typedef struct bondp_comp {
     };
     int dev_num;
     uint32_t enabled_indices[URMA_UBAGG_DEV_MAX_NUM];
+    /* Number of unique local ports configured for this component. */
     uint32_t enabled_count;
     uint32_t active_indices[URMA_UBAGG_DEV_MAX_NUM];
+    /* Number of local ports considered by datapath scheduling; initialized to enabled_count. */
     uint32_t active_count;
     bondp_context_t *bondp_ctx;
 #ifndef __cplusplus

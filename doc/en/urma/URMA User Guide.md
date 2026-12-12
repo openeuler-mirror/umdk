@@ -1449,6 +1449,13 @@ IODIE1:
 
 In Active-Backup and Balance modes, the receiver must pre-post RQEs according to the port count multiplier: if a single port requires N pre-posted RQEs, the aggregation device requires N × M pre-posted RQEs. Query the multiplier M by calling urma_user_ctl with the `BONDP_USER_CTL_QUERY_PORT` opcode and reading the active_count field in the returned bondp_query_port_out_t structure. After the initial pre-posting, replenish one RQE for each RQE consumed.
 
+The port counts in the `bondp_query_port_out_t` structure describe the port set of the queried JFR or Jetty:
+
+- `enabled_count` is the number of unique local ports configured for the queried component. Only the first `enabled_count` entries in `enabled_indices` are valid.
+- `active_count` is the number of local candidate ports traversed by datapath scheduling. In the current implementation it equals `enabled_count`, and only the first `active_count` entries in `active_indices` are valid. For a Jetty using the extended port configuration, it is calculated from `port_count` entries in `port_ids` after validation and deduplication; it therefore equals `port_count` when all entries are valid and unique, and is smaller when duplicates exist. Without the extended port configuration, it is taken from the local port count configured for the context.
+
+These fields do not indicate the current port health, the number of usable paths, or the number of HOT pjettys. Failover, failback, and cold/hot pjetty state transitions do not change them. Cold/hot standby applies only to active-backup TX Jetties. If the local port configuration is the same, enabling cold/hot standby does not change the query result compared with the default full-hot scheme; `hot_pjetty_cnt` controls how many pjettys are created as HOT and is not reported by this query.
+
 - **Bootstrapping Connection Setup Scenario**
 
 Bootstrapping connection setup refers to the connection method that uses a URMA well-known jetty as the channel for exchanging connection setup information. The overall flow is shown below:
