@@ -2272,6 +2272,22 @@ static cr_convert_ret_t handle_fake_cr_with_store(bondp_context_t *bdp_ctx, int 
     return CONVERT_SKIP;
 }
 
+/* Locked re-validation of a WR entry snapshot taken before send_lock. The
+ * wr_id comparison (per-slot generation) additionally rejects an entry that
+ * was released and re-allocated to a new WR on the same path while we were
+ * waiting for the lock; resends reuse the entry, so a live entry's wr_id
+ * never changes. */
+static inline bool is_send_wr_entry_matched(const jfs_wr_entry_t *wr_entry,
+                                            const bondp_comp_t *bdp_comp, uint64_t wr_id,
+                                            uint32_t send_idx, uint32_t target_idx)
+{
+    return wr_entry->wr_id == wr_id &&
+           wr_entry->entry_type == WR_BUF_ENTRY_JFS &&
+           wr_entry->bdp_comp == bdp_comp &&
+           wr_entry->send_idx == send_idx &&
+           wr_entry->target_idx == target_idx;
+}
+
 static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int idx, urma_cr_t *cr)
 {
     const uint64_t wr_id = cr->user_ctx;
@@ -2337,10 +2353,7 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
     const bondp_context_t *comp_ctx = bdp_comp->bondp_ctx;
     if (comp_ctx->enable_rnr_retry && is_rnr_retry_cr(cr) && !bdp_comp->modify_to_error) {
         (void)pthread_spin_lock(&bdp_comp->send_lock);
-        if (wr_entry->entry_type != WR_BUF_ENTRY_JFS ||
-            wr_entry->bdp_comp != bdp_comp ||
-            wr_entry->send_idx != send_idx ||
-            wr_entry->target_idx != target_idx) {
+        if (!is_send_wr_entry_matched(wr_entry, bdp_comp, wr_id, send_idx, target_idx)) {
             (void)pthread_spin_unlock(&bdp_comp->send_lock);
             put_comp(bdp_comp);
             return CONVERT_SKIP;
@@ -2400,6 +2413,24 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
                 bdp_comp->bondp_ctx, bdp_comp->v_jetty.jetty_id.id, send_idx);
         }
         (void)pthread_spin_lock(&bdp_comp->send_lock);
+        if (!is_send_wr_entry_matched(wr_entry, bdp_comp, wr_id, send_idx, target_idx)) {
+            /* Another thread (cold/hot manager or concurrent poller) already
+             * parked, resent or recycled this WR while we were waiting for
+             * the lock; this CR is stale and the completion comes from the
+             * new path. The fault event is still submitted: the path fault
+             * is real, and a duplicate FAULT is a no-op while the slot is
+             * still demoted or retiring (events carry no pjetty instance
+             * identity, so this guarantee lapses once the slot is rebuilt). */
+            (void)pthread_spin_unlock(&bdp_comp->send_lock);
+            if (fault_event != NULL) {
+                (void)bondp_coldhot_submit_event(fault_event);
+            }
+            URMA_LOG_WARN_RL("Ignore stale failover cr, wr_id=%lu, idx=%d, "
+                             "send_idx=%u, target_idx=%u\n",
+                             wr_id, idx, send_idx, target_idx);
+            put_comp(bdp_comp);
+            return CONVERT_SKIP;
+        }
         if (cr->status == URMA_CR_LOC_ACCESS_ERR &&
             send_idx < URMA_UBAGG_DEV_MAX_NUM) {
             bondp_set_port_status_bad(bdp_comp->bondp_ctx, send_idx);
@@ -2556,10 +2587,7 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
 
 CONVERT_CR:
     pthread_spin_lock(&bdp_comp->send_lock);
-    if (wr_entry->entry_type != WR_BUF_ENTRY_JFS ||
-        wr_entry->bdp_comp != bdp_comp ||
-        wr_entry->send_idx != send_idx ||
-        wr_entry->target_idx != target_idx) {
+    if (!is_send_wr_entry_matched(wr_entry, bdp_comp, wr_id, send_idx, target_idx)) {
         /*
          * Another polling thread may have already resent this WR to a backup
          * path (updating send_idx/target_idx) while holding send_lock.
