@@ -2969,8 +2969,10 @@ static int process_send_imm(umq_buf_t *rx_buf, umq_ub_imm_t imm, uint64_t umqh)
              * can't break qbuf list when send, because all qbufs of 128 wr are connected,
              * and the address of the first qbuf is placed in the user_ctx of the 128th wr, then released
              */
-            (void)umq_buf_break_and_free(buffer);
-            util_id_allocator_release(&g_umq_ub_id_allocator, msg_id);
+            if (buffer != NULL) {
+                (void)umq_buf_break_and_free(buffer);
+                util_id_allocator_release(&g_umq_ub_id_allocator, msg_id);
+            }
         }
         umq_buf_free(rx_buf); // release rx
         ret = UMQ_CONTINUE_FLAG;
@@ -3204,6 +3206,12 @@ uint32_t umq_ub_ref_sge_cnt(umq_buf_t *buffer)
     return ref_sge_cnt;
 }
 
+static void umq_ub_big_data_id_release(ub_queue_t *queue, uint16_t msg_id)
+{
+    (void)umq_ub_queue_addr_list_remove(umq_ub_queue_addr_list_get(queue), msg_id);
+    util_id_allocator_release(&g_umq_ub_id_allocator, msg_id);
+}
+
 static int umq_ub_send_big_data(ub_queue_t *queue, umq_buf_t **buffer)
 {
     if (umq_ub_queue_addr_list_alloc(queue) != UMQ_SUCCESS) {
@@ -3212,6 +3220,8 @@ static int umq_ub_send_big_data(ub_queue_t *queue, umq_buf_t **buffer)
     // apply for one to avoid memory leak
     urma_eid_t *eid = &queue->jetty[UB_QUEUE_JETTY_IO]->jetty_id.eid;
     uint32_t id = queue->jetty[UB_QUEUE_JETTY_IO]->jetty_id.id;
+    uint32_t msg_id_alloc = UTIL_ID_INVALID;
+    uint16_t msg_id = 0;
     umq_buf_t *send_buf = umq_buf_alloc(umq_buf_size_small(), UMQ_MAX_QBUF_NUM, UMQ_INVALID_HANDLE, NULL);
     if (send_buf == NULL) {
         UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "eid: " EID_FMT ", jetty_id: %u, umq malloc failed\n", EID_ARGS(*eid), id);
@@ -3235,13 +3245,13 @@ static int umq_ub_send_big_data(ub_queue_t *queue, umq_buf_t **buffer)
         }
     };
     buf_pro->imm_data = imm_temp.value;
-    uint32_t msg_id_alloc = util_id_allocator_get(&g_umq_ub_id_allocator);
+    msg_id_alloc = util_id_allocator_get(&g_umq_ub_id_allocator);
     if (msg_id_alloc == UTIL_ID_INVALID) {
         UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "eid: " EID_FMT ", jetty_id: %u, msg id exhausted\n", EID_ARGS(*eid), id);
         errno = UMQ_ERR_ENOBUFS;
         goto FREE_BUF;
     }
-    uint16_t msg_id = (uint16_t)msg_id_alloc;
+    msg_id = (uint16_t)msg_id_alloc;
     umq_ub_queue_addr_list_record(umq_ub_queue_addr_list_get(queue), msg_id, *buffer);
 
     umq_imm_head_t *umq_imm_head = (umq_imm_head_t *)(uintptr_t)send_buf->buf_data;
@@ -3322,6 +3332,7 @@ static int umq_ub_send_big_data(ub_queue_t *queue, umq_buf_t **buffer)
     }};
     int ret = umq_ub_send_imm(queue, imm.value, &sge, user_ctx);
     if (ret != UMQ_SUCCESS) {
+        umq_ub_big_data_id_release(queue, msg_id);
         umq_buf_free(send_buf);
         UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "eid: " EID_FMT ", jetty_id: %u, umq_ub_send_imm failed, status: %d\n",
             EID_ARGS(*eid), id, ret);
@@ -3330,6 +3341,9 @@ static int umq_ub_send_big_data(ub_queue_t *queue, umq_buf_t **buffer)
     return UMQ_SUCCESS;
 
 FREE_BUF:
+    if (msg_id_alloc != UTIL_ID_INVALID) {
+        umq_ub_big_data_id_release(queue, msg_id);
+    }
     umq_buf_free(send_buf);
     return UMQ_FAIL;
 }
