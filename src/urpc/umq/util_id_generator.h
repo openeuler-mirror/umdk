@@ -8,11 +8,16 @@
 #ifndef UTIL_ID_GENERATOR_H
 #define UTIL_ID_GENERATOR_H
 
+#include <stdint.h>
 #include "util_lock.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Returned by util_id_allocator_get when all ids are in use. Valid ids are
+ * always < max_num, so UINT32_MAX can never collide with a legal id. */
+#define UTIL_ID_INVALID (UINT32_MAX)
 
 typedef struct util_id_allocator {
     uint32_t *available_ids;

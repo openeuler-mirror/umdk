@@ -603,6 +603,10 @@ static int cfg_get_dev_name(struct urpc_example_config *cfg, char *data)
     char *new_data = strtok_r(data, ",", &save);
     uint32_t i = 0;
     while (i < EXAMPLE_MAX_DEV_NUM && (new_data != NULL)) {
+        if (strnlen(new_data, EXAMPLE_DEV_NAME_LEN) >= EXAMPLE_DEV_NAME_LEN) {
+            LOG_PRINT_ERR("dev name too long\n");
+            return -1;
+        }
         (void)strcpy(cfg->m_dev_name[i], new_data);
         new_data = strtok_r(NULL, ",", &save);
         i++;
@@ -630,6 +634,24 @@ static int cfg_get_eid_idx(struct urpc_example_config *cfg, char *data)
         return -1;
     }
     cfg->m_dev_num = i;
+    return 0;
+}
+
+/*
+ * Centralized validation of the parsed command line. All arguments are checked
+ * once here, after parsing completes, so call sites can copy them without
+ * repeating length checks.
+ */
+int validate_example_config(struct urpc_example_config *cfg)
+{
+    if (cfg->dev_name != NULL && strnlen(cfg->dev_name, UMQ_DEV_NAME_SIZE) >= UMQ_DEV_NAME_SIZE) {
+        LOG_PRINT_ERR("dev name too long\n");
+        return -1;
+    }
+    if (cfg->server_ip != NULL && strnlen(cfg->server_ip, UMQ_IPV4_SIZE) >= UMQ_IPV4_SIZE) {
+        LOG_PRINT_ERR("server ip too long\n");
+        return -1;
+    }
     return 0;
 }
 
@@ -746,7 +768,7 @@ int parse_arguments(int argc, char **argv, struct urpc_example_config *cfg)
         }
     }
 
-    return 0;
+    return validate_example_config(cfg);
 }
 
 void print_config(struct urpc_example_config *cfg)
