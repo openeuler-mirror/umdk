@@ -164,7 +164,7 @@ CATLASS_DEVICE void GmmDeq(GemmCoord problemShape, uint32_t groupCount, GM_ADDR 
                        layout::VectorLayout sharedLayoutPerTokenScale, layout::RowMajor sharedLayoutD,
                        uint32_t epRankId, GM_ADDR gmWorkspace, void *combiner,
                        GM_ADDR gmGmm2C, GM_ADDR gmGroupListI32, uint32_t epRankSize,
-                       GM_ADDR gmExpertTokenNums, GM_ADDR gmReserved)
+                       GM_ADDR gmExpertTokenNums)
 {
     using ArchTag = Arch::AtlasA2;
     using DispatchPolicy = DispatchPolicy_;
@@ -236,8 +236,7 @@ CATLASS_DEVICE void GmmDeq(GemmCoord problemShape, uint32_t groupCount, GM_ADDR 
                                        gmGmm2C,
                                        gmGroupListI32,
                                        epRankSize,
-                                       gmExpertTokenNums,
-                                       gmReserved};
+                                       gmExpertTokenNums};
 
     // call a kernel
     GemmKernel gemm{epRankId};
@@ -459,6 +458,6 @@ __aicore__ inline void FusedDeepMoe<TemplateMC2TypeFunc>::Process()
                                shareGmm2ProblemShape, gmShareX2, gmShareWeight2_, gmShareOutput_, gmShareWeight2Scale_,
                                gmShareX2Scale, layoutShareX2, layoutShareWeight2, layoutShareX2Scale,
                                layoutShareOutput, epRankId_, gmWorkspace, &combiner,
-                               gmGmm2C, gmEpSendCount, epRankSize_, gmExpertTokenNums_, gmReserved);
+                               gmGmm2C, gmEpSendCount, epRankSize_, gmExpertTokenNums_);
 }
 #endif  // FUSED_DEEP_MOE_H

@@ -11,6 +11,16 @@
 
 #include <kernel_operator.h>
 #include "../fused_deep_moe_base.h"
+#include "../fused_deep_moe_workspace.h"
+
+namespace Cam::FdmRecvState {
+// Publication and tail cleanup must agree even when consecutive calls use
+// different EP sizes or expert counts.
+__aicore__ inline bool UseSplit(uint32_t groups, uint32_t cores, uint32_t epSize)
+{
+    return groups != 0 && groups <= cores && groups <= MAX_GROUPS && epSize <= MAX_SPLIT_EP;
+}
+} // namespace Cam::FdmRecvState
 
 namespace CVSoftSync {
     constexpr uint32_t SOFT_SYNC_SPACE_SIZE = 512;

@@ -12,6 +12,7 @@
 #include "ascendc/basic_api/interface/kernel_operator_list_tensor_intf.h"
 #include "../../raw_distributed/cam_moe_distribute_combine.h"
 #include "../../fused_deep_moe_utils.h"
+#include "../../../fused_deep_moe_workspace.h"
 #include "catlass/catlass.hpp"
 #include "catlass/arch/cross_core_sync.hpp"
 #include "catlass/arch/resource.hpp"
@@ -73,35 +74,6 @@ namespace GMM2 {
     // LateStateCleanup's zero-staging chunk, 32KB per copy - also the staging capacity: the
     // byte offset right after it is where the expertTokenNums staging begins.
     constexpr uint32_t CLEAN_CHUNK_INTS = 8192;
-    // gmm1's deep-fuse receive-side regions inside the reserved workspace (gmReserved), also
-    // cleaned by LateStateCleanup; must match the constants in
-    // grouped_matmul_slice_m_per_token_dequant_swiglu_quant_multistage_workspace.h, which owns
-    // the authoritative derivation.
-    constexpr uint64_t RECV_PREFIX_OFFSET = 4096;
-    constexpr uint32_t RECV_PREFIX_GROUP_STRIDE = 512;
-    constexpr uint32_t RECV_PREFIX_MAX_GROUPS = 16;
-    constexpr uint32_t RECV_REPLICATE_MAX_CORES = 32;
-    constexpr uint32_t RECV_PERFLAG_CORE_INTS = 512 / sizeof(int32_t);  // one full line per core
-    constexpr uint32_t RECV_PERFLAG_GROUP_INTS = RECV_REPLICATE_MAX_CORES * RECV_PERFLAG_CORE_INTS;
-    constexpr uint64_t RECV_PREFIX_FLAG_BASE =
-        RECV_PREFIX_OFFSET + static_cast<uint64_t>(RECV_PREFIX_MAX_GROUPS) * RECV_PREFIX_GROUP_STRIDE;
-    constexpr uint32_t RECV_PREFIX_COPY_STRIDE = 288;  // (8 header + 64 ranks) * 4B, EP64 worst case
-    constexpr uint32_t RECV_PREFIX_COPY_INTS =
-        RECV_PREFIX_MAX_GROUPS * RECV_REPLICATE_MAX_CORES * (RECV_PREFIX_COPY_STRIDE / sizeof(int32_t));
-    constexpr uint64_t FIRST_EXPERT_FRACTAL_BYTES = 512;
-    constexpr uint64_t FIRST_EXPERT_ACK_OFFSET =
-        (RECV_PREFIX_FLAG_BASE +
-         static_cast<uint64_t>(RECV_PREFIX_MAX_GROUPS) * RECV_PERFLAG_GROUP_INTS * sizeof(int32_t) +
-         RECV_PREFIX_COPY_INTS * sizeof(int32_t) + FIRST_EXPERT_FRACTAL_BYTES - 1) /
-        FIRST_EXPERT_FRACTAL_BYTES * FIRST_EXPERT_FRACTAL_BYTES;
-    constexpr uint32_t FIRST_EXPERT_CORE_SLOT = 24;
-    constexpr uint32_t FIRST_EXPERT_MMA_M = 16;
-    constexpr uint32_t FIRST_EXPERT_OUT_TILES = 3;
-    constexpr uint32_t FIRST_EXPERT_SLOT_TOTAL = FIRST_EXPERT_OUT_TILES * FIRST_EXPERT_MMA_M;
-    constexpr uint32_t FIRST_EXPERT_OUT_STRIDE_BYTES = 512;
-    constexpr uint64_t FIRST_EXPERT_REGION_BYTES =
-        FIRST_EXPERT_CORE_SLOT * FIRST_EXPERT_FRACTAL_BYTES +
-        static_cast<uint64_t>(FIRST_EXPERT_SLOT_TOTAL) * FIRST_EXPERT_OUT_STRIDE_BYTES;
 }
 
 template <TemplateMC2TypeClass, class BlockMmad_, class BlockEpilogue_, class BlockScheduler_,
@@ -165,9 +137,6 @@ public:
         GM_ADDR ptrGroupListI32;
         uint32_t epRankSize;
         GM_ADDR ptrExpertTokenNums;
-        // this tree's deep-fuse receive-side regions (recv-prefix flags, first-expert
-        // ACK/publish) cleaned by LateStateCleanup
-        GM_ADDR gmReserved;
 
         // Methods
         CATLASS_DEVICE
@@ -182,7 +151,7 @@ public:
                LayoutB sharedLayoutB_,
                LayoutPerTokenScale sharedLayoutPerTokenScale_, LayoutD sharedLayoutD_,
                GM_ADDR ptrWorkspace_, void *combiner_, GM_ADDR ptrC_, GM_ADDR ptrGroupListI32_,
-               uint32_t epRankSize_, GM_ADDR ptrExpertTokenNums_, GM_ADDR gmReserved_)
+               uint32_t epRankSize_, GM_ADDR ptrExpertTokenNums_)
             : problemShape(problemShape_),
               problemCount(problemCount_),
               ptrGroupList(reinterpret_cast<__gm__ ElementGroupList *>(ptrGroupList_)),
@@ -212,8 +181,7 @@ public:
               ptrC(ptrC_),
               ptrGroupListI32(ptrGroupListI32_),
               epRankSize(epRankSize_),
-              ptrExpertTokenNums(ptrExpertTokenNums_),
-              gmReserved(gmReserved_)
+              ptrExpertTokenNums(ptrExpertTokenNums_)
         {}
     };
 
@@ -362,8 +330,7 @@ public:
     // which this cleanup must not overwrite).
     //
     // Zero staging: ONE Duplicate, sized for the largest single copy this core will issue
-    // (the two big reserved-workspace regions are copied in CLEAN_CHUNK_INTS chunks, every
-    // other region is smaller), and every clean below re-reads it with plain MTE3 copies.
+    // (up to 256 group slots of 128B), and every clean reuses it for MTE3 copies.
     // Only that first Duplicate needs its V->MTE3 handoff: the staging is never rewritten
     // afterwards, so no copy needs a pipe-event pair of its own - the old per-chunk
     // re-Duplicate V_MTE3 pairs and the trailing MTE3_S drains only serialized the MTE3
@@ -523,46 +490,35 @@ public:
                               notifySlotCount * GMM2::NOTIFY_GMM2_SLOT_STRIDE);
         }
         if constexpr (EXEC_FLAG & EXEC_FLAG_DEEP_FUSE) {
-            CleanLateRecvFlagRegions(params, localExpertNum, tmpZeroLocalTensor);
+            // Legacy RecvCount never publishes a prefix flag or private group-0 ACK.
+            if (FdmRecvState::UseSplit(localExpertNum, AscendC::GetBlockNum(), params.epRankSize)) {
+                CleanLateRecvFlagRegions(localExpertNum, tmpZeroLocalTensor);
+            }
         }
     }
 
-    // This tree's deep-fuse receive-side regions in the reserved workspace, moved here from
-    // the gmm1 kernel's UpdateAndCleanInfo like the cleans above (gmReserved plumbed through
-    // GmmDeq). Zero the per-(expert, recv-core) ready flag lines and the whole first-expert
-    // ACK/publish region, so a stale value can never read as ready on the next launch: a
-    // zero flag never satisfies a flag wait, a zero first-expert slot adds nothing to the
-    // fold's byte sum, and a zeroed publish line can never be read as this launch's
-    // completion. The flag region is laid out for RECV_PREFIX_MAX_GROUPS groups and the
-    // split receive that publishes the flags itself requires no more groups than that, so
-    // the clean is capped at the layout bound: with localExpertNum above it the gmm1-side
-    // flagInts form would run past the region into the rest of the workspace.
+    // Only the first word of each prefix and fold-output slot is polled. Sweep
+    // the 32B heads with the same 512B pitch as the writers. The ACK fold reads
+    // every byte of all 24 fractals, so those must be cleared in full.
     CATLASS_DEVICE
-    void CleanLateRecvFlagRegions(Params const &params, uint32_t localExpertNum,
-                                  AscendC::LocalTensor<int32_t> &tmpZeroLocalTensor)
+    void CleanLateRecvFlagRegions(uint32_t localExpertNum, AscendC::LocalTensor<int32_t> &zeros)
     {
-        const uint32_t flagGroups = (localExpertNum < GMM2::RECV_PREFIX_MAX_GROUPS)
-                                        ? localExpertNum : GMM2::RECV_PREFIX_MAX_GROUPS;
-        const uint32_t flagInts = flagGroups * GMM2::RECV_PERFLAG_GROUP_INTS;
-        AscendC::GlobalTensor<int32_t> flagRegion;
-        flagRegion.SetGlobalBuffer(
-            (__gm__ int32_t *)(params.gmReserved + GMM2::RECV_PREFIX_FLAG_BASE));
-        for (uint32_t done = 0; done < flagInts; done += GMM2::CLEAN_CHUNK_INTS) {
-            const uint32_t thisChunk = (flagInts - done < GMM2::CLEAN_CHUNK_INTS)
-                                          ? (flagInts - done) : GMM2::CLEAN_CHUNK_INTS;
-            AscendC::DataCopy(flagRegion[done], tmpZeroLocalTensor, thisChunk);
-        }
-        const uint32_t firstExpertInts =
-            static_cast<uint32_t>(GMM2::FIRST_EXPERT_REGION_BYTES / sizeof(int32_t));
-        AscendC::GlobalTensor<int32_t> firstExpertRegion;
-        firstExpertRegion.SetGlobalBuffer(
-            (__gm__ int32_t *)(params.gmReserved + GMM2::FIRST_EXPERT_ACK_OFFSET),
-            firstExpertInts);
-        for (uint32_t done = 0; done < firstExpertInts; done += GMM2::CLEAN_CHUNK_INTS) {
-            const uint32_t thisChunk = (firstExpertInts - done < GMM2::CLEAN_CHUNK_INTS)
-                                          ? (firstExpertInts - done) : GMM2::CLEAN_CHUNK_INTS;
-            AscendC::DataCopy(firstExpertRegion[done], tmpZeroLocalTensor, thisChunk);
-        }
+        constexpr uint16_t gap = FdmRecvState::SLOT_BYTES / 32 - 1;
+        constexpr uint32_t ackInts = (FdmRecvState::OUT_BASE - FdmRecvState::ACK_BASE) / sizeof(int32_t);
+        static_assert(ackInts <= GMM2::CLEAN_CHUNK_INTS);
+        static_assert(FdmRecvState::MAX_GROUPS * FdmRecvState::MAX_CORES * GMM2::INT32_COUNT_PER_BLOCK
+                      <= GMM2::CLEAN_CHUNK_INTS);
+        const uint16_t flagSlots = static_cast<uint16_t>(localExpertNum * FdmRecvState::MAX_CORES);
+        AscendC::GlobalTensor<int32_t> flags;
+        flags.SetGlobalBuffer((__gm__ int32_t *)(syncGmAddr + FdmRecvState::FLAG_BASE));
+        AscendC::DataCopy(flags, zeros, AscendC::DataCopyParams{flagSlots, 1, 0, gap});
+
+        AscendC::GlobalTensor<int32_t> ack;
+        ack.SetGlobalBuffer((__gm__ int32_t *)(syncGmAddr + FdmRecvState::ACK_BASE));
+        AscendC::DataCopy(ack, zeros, ackInts);
+        AscendC::GlobalTensor<int32_t> out;
+        out.SetGlobalBuffer((__gm__ int32_t *)(syncGmAddr + FdmRecvState::OUT_BASE));
+        AscendC::DataCopy(out, zeros, AscendC::DataCopyParams{FdmRecvState::OUT_SLOTS, 1, 0, gap});
     }
 
     // LateStateCleanup's expertTokenNums (op OUTPUT) write, by the cleanup owner, exactly as
