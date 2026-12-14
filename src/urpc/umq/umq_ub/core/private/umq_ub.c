@@ -2955,7 +2955,14 @@ static int process_send_imm(umq_buf_t *rx_buf, umq_ub_imm_t imm, uint64_t umqh)
     } else if (imm.bs_ext.extend_type == IMM_TYPE_EXTEND_PULL_MEM_FREE) {
         uint16_t msg_id = (uint16_t)(imm.ub_plus.msg_id);
         umq_buf_t *addr_list = umq_ub_queue_addr_list_get(queue);
-        if (msg_id != 0 && addr_list != NULL) {
+        if (msg_id >= UMQ_MAX_MSG_ID_NUM) {
+            /* peer-controlled index: never index addr_list out of bounds */
+            UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "eid: " EID_FMT ", jetty_id: %u, invalid msg id: %u\n",
+                EID_ARGS(queue->jetty[UB_QUEUE_JETTY_IO]->jetty_id.eid),
+                queue->jetty[UB_QUEUE_JETTY_IO]->jetty_id.id, msg_id);
+            umq_buf_free(rx_buf);
+            return UMQ_CONTINUE_FLAG;
+        } else if (msg_id != 0 && addr_list != NULL) {
             umq_buf_t *buffer = umq_ub_queue_addr_list_remove(addr_list, msg_id);
             /*
              * break qbuf list for many batches connected, only release the first batch,
@@ -3228,7 +3235,13 @@ static int umq_ub_send_big_data(ub_queue_t *queue, umq_buf_t **buffer)
         }
     };
     buf_pro->imm_data = imm_temp.value;
-    uint16_t msg_id = util_id_allocator_get(&g_umq_ub_id_allocator);
+    uint32_t msg_id_alloc = util_id_allocator_get(&g_umq_ub_id_allocator);
+    if (msg_id_alloc == UTIL_ID_INVALID) {
+        UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "eid: " EID_FMT ", jetty_id: %u, msg id exhausted\n", EID_ARGS(*eid), id);
+        errno = UMQ_ERR_ENOBUFS;
+        goto FREE_BUF;
+    }
+    uint16_t msg_id = (uint16_t)msg_id_alloc;
     umq_ub_queue_addr_list_record(umq_ub_queue_addr_list_get(queue), msg_id, *buffer);
 
     umq_imm_head_t *umq_imm_head = (umq_imm_head_t *)(uintptr_t)send_buf->buf_data;
