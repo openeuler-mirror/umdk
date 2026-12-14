@@ -153,6 +153,7 @@ urma_target_seg_t *udma_u_register_seg(urma_context_t *urma_ctx,
 		if (ret != -ERANGE)
 			UDMA_LOG_ERR_RL("segment grant failed, access = %u, ret = %d.\n",
 					seg_cfg->flag.bs.access, ret);
+		ret = abs(ret);
 		goto err_ummu_grant;
 	}
 
