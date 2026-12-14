@@ -600,6 +600,12 @@ static ge::graphStatus CheckData(const char *nodeName, FusedDeepMoeTilingData &t
         return ge::GRAPH_FAILED);
     uint32_t moeExpertNumPerRank = tilingData.fusedDeepMoeInfo.moeExpertNumPerRank;
     if (moeExpertNumPerRank != 1) {  // deep fuse: per-expert status slots are window-budget-capped
+        // One receive AIV per launched AIC, with two AIV self-state slots per AIC.
+        const uint32_t aicNum = tilingData.fusedDeepMoeInfo.aicNum;
+        OPS_ERR_IF(aicNum > FdmRecvState::MAX_CORES,
+            OPS_LOG_E(nodeName, "deep fuse supports at most %u receive cores, got %u.",
+                FdmRecvState::MAX_CORES, aicNum),
+            return ge::GRAPH_FAILED);
         OPS_ERR_IF(moeExpertNumPerRank > MAX_DEEP_FUSE_EXPERT_PER_RANK,
             OPS_LOG_E(nodeName, "deep fuse (moeExpertNumPerRank != 1) supports at most %u experts per rank"
                 " (128B status slots in the 1MB windowsExp), but got %u.",

@@ -167,10 +167,8 @@ constexpr uint32_t INT32_COUNT_PER_BLOCK = 8;
 // Per-expert receive records published into the reserved workspace. Magic, the expert total and the
 // running prefix over source ranks live at fixed words inside a 512B line; the prefix run starts at
 // index 8 so a vector load of it is 32B aligned.
-constexpr uint64_t RECV_PREFIX_OFFSET = 4096;
 constexpr uint32_t RECV_PREFIX_GROUP_STRIDE = 512;
-constexpr uint32_t RECV_PREFIX_GROUP_INTS = RECV_PREFIX_GROUP_STRIDE / sizeof(int32_t);
-constexpr uint32_t RECV_PREFIX_MAX_GROUPS = 16;
+constexpr uint32_t RECV_PREFIX_MAX_GROUPS = Cam::FdmRecvState::MAX_GROUPS;
 constexpr uint32_t RECV_PREFIX_MAGIC = 0x52454356;     // 'RECV'
 constexpr uint32_t RECV_PREFIX_MAGIC_INDEX = 0;
 constexpr uint32_t RECV_PREFIX_TOTAL_INDEX = 1;
@@ -182,25 +180,30 @@ constexpr uint32_t RECV_PREFIX_DATA_INDEX = 8;
 // travel by DMA. RECV_REPLICATE_MAX_CORES bounds the receive-core count for the GM layout only; the
 // record width itself is derived from epRankSize at run time.
 constexpr uint32_t RECV_REPLICATE_MAX_CORES = 32;
-// One flag per (expert, receive core), each on its own 512B line. At a 32B stride all the waiters
-// still packed into two lines, so their polls contended in L2 even though each nominally owned a
-// word of its own.
-constexpr uint32_t RECV_PERFLAG_CORE_INTS = 512 / sizeof(int32_t);   // one full line per core
-constexpr uint32_t RECV_PERFLAG_GROUP_INTS = RECV_REPLICATE_MAX_CORES * RECV_PERFLAG_CORE_INTS;
-constexpr uint64_t RECV_PREFIX_FLAG_BASE =
-    RECV_PREFIX_OFFSET + RECV_PREFIX_MAX_GROUPS * RECV_PREFIX_GROUP_STRIDE;
+static_assert(Cam::FdmRecvState::MAX_CORES <= RECV_REPLICATE_MAX_CORES);
+// The first band has a 512B self-state slot per AIV followed by the receive
+// flags. Keep 24 separate 512B slots per expert, regardless of the copy layout.
+static_assert(SELF_STATE_OFFSET + 2 * Cam::FdmRecvState::MAX_CORES * SELF_STATE_SLOT_INTS * sizeof(int32_t)
+              <= Cam::FdmRecvState::FLAG_BASE);
+static_assert(Cam::FdmRecvState::END_OFFSET <= WIN_STATE_OFFSET);
+constexpr uint32_t RECV_PERFLAG_CORE_INTS = Cam::FdmRecvState::SLOT_BYTES / sizeof(int32_t);
+constexpr uint32_t RECV_PERFLAG_GROUP_INTS = Cam::FdmRecvState::GROUP_BYTES / sizeof(int32_t);
 constexpr uint32_t RECV_PREFIX_FLAG_INDEX = 0;
-constexpr uint64_t RECV_PREFIX_COPY_BASE =
-    RECV_PREFIX_FLAG_BASE +
-    static_cast<uint64_t>(RECV_PREFIX_MAX_GROUPS) * RECV_PERFLAG_GROUP_INTS * sizeof(int32_t);
-// Record copies are touched only by DMA, so they no longer need a line each: the stride is just the
-// widest record rounded to a DMA block, which leaves room for the per-core flag lines.
-constexpr uint32_t RECV_PREFIX_COPY_STRIDE = 288;   // (8 header + 64 ranks) * 4B, EP64 worst case
+// Leave the old workspace prefix copies in place. No polling or ACKs use workspace.
+constexpr uint64_t RECV_PREFIX_COPY_BASE = 268 * 1024;
+// Replicas hold a 32B header and up to EP64 prefix words, rounded to full DMA blocks.
+constexpr uint32_t RECV_PREFIX_COPY_STRIDE =
+    (RECV_PREFIX_DATA_INDEX + Cam::FdmRecvState::MAX_SPLIT_EP) * sizeof(int32_t);
+static_assert(RECV_PREFIX_COPY_STRIDE % 32 == 0 && RECV_PREFIX_COPY_STRIDE <= RECV_PREFIX_GROUP_STRIDE);
 constexpr uint32_t RECV_PREFIX_COPY_INTS =
     RECV_PREFIX_MAX_GROUPS * RECV_REPLICATE_MAX_CORES * (RECV_PREFIX_COPY_STRIDE / sizeof(int32_t));
+static_assert(RECV_PREFIX_COPY_BASE + RECV_PREFIX_COPY_INTS * sizeof(int32_t) <=
+              Cam::FUSED_DEEP_MOE_RECV_WORKSPACE_BYTES);
 constexpr uint32_t RECV_FLAG_BLOCK_INTS = 8;           // 32B / sizeof(int32_t)
 constexpr int64_t RECV_FLAG_READ_OFFSET = 128;         // past the 128B record line in scratch
-constexpr uint32_t RECV_FLAG_STAGE_BYTES = RECV_REPLICATE_MAX_CORES * 512;  // line per core staged
+// Keep the UB scratch offsets independent of the GM flag layout.
+constexpr uint32_t RECV_FLAG_STAGE_BYTES = RECV_REPLICATE_MAX_CORES * 512;
+static_assert(RECV_FLAG_STAGE_BYTES >= Cam::FdmRecvState::GROUP_BYTES);
 // Expert 0's arrival check. It is the one expert with nothing to hide its wait behind: no cube can do
 // anything between the last token of group 0 landing and group 0's first block starting. So its receive
 // cores skip the shared atomic-add record -- 24 read-modify-writes queued on one 32B line -- and each
@@ -213,7 +216,7 @@ constexpr uint32_t RECV_FLAG_STAGE_BYTES = RECV_REPLICATE_MAX_CORES * 512;  // l
 // *every* row of A, so the whole C tile carries the sum instead of only row 0. That is what makes the
 // strided publish below possible -- with a 32B slot only C[0][0] is meaningful and all 47 readers end
 // up polling that one word.
-constexpr uint32_t FIRST_EXPERT_CORE_SLOT = 24;
+constexpr uint32_t FIRST_EXPERT_CORE_SLOT = Cam::FdmRecvState::MAX_CORES;
 constexpr uint32_t FIRST_EXPERT_C0_BYTES = 32;
 constexpr uint32_t FIRST_EXPERT_FRACTAL_BYTES = 512;
 constexpr uint32_t FIRST_EXPERT_SLOT_BYTES = FIRST_EXPERT_FRACTAL_BYTES;
@@ -225,7 +228,7 @@ constexpr uint32_t FIRST_EXPERT_MMA_K = FIRST_EXPERT_CORE_SLOT * FIRST_EXPERT_C0
 // scatter the M equal rows of C onto M separate cache lines. Three such writes cover every reader of
 // group 0 -- the 23 other cubes and the 24 vector cores that run the epilogue -- one line each, so the
 // only two parties on a line are its reader and the fixpipe that is writing it anyway.
-constexpr uint32_t FIRST_EXPERT_OUT_STRIDE_BYTES = 512;
+constexpr uint32_t FIRST_EXPERT_OUT_STRIDE_BYTES = Cam::FdmRecvState::SLOT_BYTES;
 constexpr uint32_t FIRST_EXPERT_OUT_STRIDE_INTS = FIRST_EXPERT_OUT_STRIDE_BYTES / sizeof(int32_t);
 constexpr uint32_t FIRST_EXPERT_OUT_TILES = 3;
 constexpr uint32_t FIRST_EXPERT_SLOT_TOTAL = FIRST_EXPERT_OUT_TILES * FIRST_EXPERT_MMA_M;
@@ -234,19 +237,8 @@ constexpr uint32_t FIRST_EXPERT_SLOT_TOTAL = FIRST_EXPERT_OUT_TILES * FIRST_EXPE
 constexpr uint32_t FIRST_EXPERT_AIV_SLOT_BASE = FIRST_EXPERT_CORE_SLOT;
 static_assert(FIRST_EXPERT_AIV_SLOT_BASE + FIRST_EXPERT_CORE_SLOT <= FIRST_EXPERT_SLOT_TOTAL,
               "first-expert output tiles must cover one slot per cube and per vector core");
-// The region sits in the tail of the reserved workspace, past everything RecvCount publishes. The
-// fixpipe wants a 512B-aligned destination and the record load wants whole fractals, which the prefix
-// copy region's end already satisfies.
-constexpr uint64_t FIRST_EXPERT_ACK_OFFSET =
-    (RECV_PREFIX_COPY_BASE + RECV_PREFIX_COPY_INTS * sizeof(int32_t) + FIRST_EXPERT_FRACTAL_BYTES - 1) /
-    FIRST_EXPERT_FRACTAL_BYTES * FIRST_EXPERT_FRACTAL_BYTES;
-constexpr uint64_t FIRST_EXPERT_OUT_OFFSET =
-    FIRST_EXPERT_ACK_OFFSET + FIRST_EXPERT_CORE_SLOT * FIRST_EXPERT_SLOT_BYTES;
-constexpr uint64_t FIRST_EXPERT_REGION_BYTES =
-    FIRST_EXPERT_CORE_SLOT * FIRST_EXPERT_SLOT_BYTES +
-    FIRST_EXPERT_SLOT_TOTAL * FIRST_EXPERT_OUT_STRIDE_BYTES;
-static_assert(FIRST_EXPERT_ACK_OFFSET + FIRST_EXPERT_REGION_BYTES <= Cam::FUSED_DEEP_MOE_RECV_WORKSPACE_BYTES,
-              "first-expert region overflows the reserved workspace");
+static_assert(FIRST_EXPERT_SLOT_BYTES == Cam::FdmRecvState::SLOT_BYTES);
+static_assert(FIRST_EXPERT_SLOT_TOTAL == Cam::FdmRecvState::OUT_SLOTS);
 // BlockMmad owns L1 [0, 384KB); the fold borrows the tail for its record tile.
 constexpr uint32_t FIRST_EXPERT_L1_OFFSET = 384 * 1024;
 // BlockMmad spends 32KB of the 64KB L0B, so its upper half is free for the constant ones tile.
@@ -743,10 +735,10 @@ public:
         FillFirstExpertOnes(l0Ones);
 
         AscendC::GlobalTensor<int8_t> gmRecords;
-        gmRecords.SetGlobalBuffer((__gm__ int8_t *)(gmReserved_ + FIRST_EXPERT_ACK_OFFSET),
+        gmRecords.SetGlobalBuffer((__gm__ int8_t *)(statusDataSpaceGm + Cam::FdmRecvState::ACK_BASE),
                                   FIRST_EXPERT_CORE_SLOT * FIRST_EXPERT_SLOT_BYTES);
         AscendC::GlobalTensor<int32_t> gmOut;
-        gmOut.SetGlobalBuffer((__gm__ int32_t *)(gmReserved_ + FIRST_EXPERT_OUT_OFFSET),
+        gmOut.SetGlobalBuffer((__gm__ int32_t *)(statusDataSpaceGm + Cam::FdmRecvState::OUT_BASE),
                               FIRST_EXPERT_SLOT_TOTAL * FIRST_EXPERT_OUT_STRIDE_INTS);
 
         const int32_t target = FirstExpertTarget(coreNumPerGroup);
@@ -787,7 +779,7 @@ public:
     void WaitFirstExpertSlot(uint32_t slot, uint32_t coreNumPerGroup)
     {
         AscendC::GlobalTensor<int32_t> slotTensor;
-        slotTensor.SetGlobalBuffer((__gm__ int32_t *)(gmReserved_ + FIRST_EXPERT_OUT_OFFSET +
+        slotTensor.SetGlobalBuffer((__gm__ int32_t *)(statusDataSpaceGm + Cam::FdmRecvState::OUT_BASE +
                                                       static_cast<uint64_t>(slot) *
                                                           FIRST_EXPERT_OUT_STRIDE_BYTES),
                                    FIRST_EXPERT_OUT_STRIDE_INTS);
@@ -1900,10 +1892,7 @@ public:
     // record underflows the copy's dstStride, so those launches take the legacy prefix instead.
     __aicore__ inline bool UseSplitRecvCount() const
     {
-        return localExpertNum != 0 && localExpertNum <= recvCoreNum &&
-               localExpertNum <= RECV_PREFIX_MAX_GROUPS &&
-               (RECV_PREFIX_DATA_INDEX + epRankSize) <= RECV_PREFIX_GROUP_INTS &&
-               PrefixCopyInts() * static_cast<uint32_t>(sizeof(int32_t)) <= RECV_PREFIX_COPY_STRIDE;
+        return Cam::FdmRecvState::UseSplit(localExpertNum, recvCoreNum, epRankSize);
     }
 
     // Words moved per record: the header plus one int32 per source rank, rounded up to a DataCopy
@@ -2106,7 +2095,8 @@ public:
         const uint32_t group = recvCoreIdx;
         const int32_t publishFlag = (state == 0) ? 1 : 2;
         AscendC::GlobalTensor<int32_t> flagTensor;
-        flagTensor.SetGlobalBuffer((__gm__ int32_t *)(gmReserved_ + RECV_PREFIX_FLAG_BASE), RECV_FLAG_BLOCK_INTS);
+        flagTensor.SetGlobalBuffer((__gm__ int32_t *)(statusDataSpaceGm + Cam::FdmRecvState::FLAG_BASE),
+                                   RECV_PREFIX_MAX_GROUPS * RECV_PERFLAG_GROUP_INTS);
         int64_t flagUbOffset = ubOffset + CEIL_UP(static_cast<int64_t>(expertCntUp) * UB_BLOCK_SIZE) +
                                CEIL_UP(static_cast<int64_t>(PrefixReplicateBytes())) + PrefixExtraRecordBytes();
         auto flagBuf = resource.ubBuf.template GetBufferByByte<int32_t>(flagUbOffset);
@@ -2168,12 +2158,12 @@ public:
         }
         const int32_t publishFlag = (state == 0) ? 1 : 2;
         // This core's own flag word: no two waiters share an address.
-        const int64_t flagElem = static_cast<int64_t>(sizeof(int32_t));
-        const int64_t flagByteOffset = group * RECV_PERFLAG_GROUP_INTS * flagElem +
-                                       recvCoreIdx * RECV_PERFLAG_CORE_INTS * flagElem;
+        const uint32_t flagByteOffset = group * Cam::FdmRecvState::GROUP_BYTES +
+                                        recvCoreIdx * Cam::FdmRecvState::SLOT_BYTES;
         AscendC::GlobalTensor<int32_t> flagTensor;
-        flagTensor.SetGlobalBuffer((__gm__ int32_t *)(gmReserved_ + RECV_PREFIX_FLAG_BASE + flagByteOffset),
-                                   RECV_FLAG_BLOCK_INTS);
+        flagTensor.SetGlobalBuffer(
+            (__gm__ int32_t *)(statusDataSpaceGm + Cam::FdmRecvState::FLAG_BASE + flagByteOffset),
+            RECV_FLAG_BLOCK_INTS);
         // Back off with a plain empty loop. The old form read SYS_CNT twice per round to bound the wait,
         // but that counter is just a MOV from the system register -- it is not precise across cores and
         // it costs scalar work inside the spin. A fixed instruction count is enough to keep the poll
@@ -2496,7 +2486,7 @@ public:
             AscendC::Duplicate(notifyTensor, vToCFlag, FIRST_EXPERT_SLOT_INTS);
             AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(0);
             AscendC::GlobalTensor<int32_t> ackTensor;
-            ackTensor.SetGlobalBuffer((__gm__ int32_t *)(gmReserved_ + FIRST_EXPERT_ACK_OFFSET +
+            ackTensor.SetGlobalBuffer((__gm__ int32_t *)(statusDataSpaceGm + Cam::FdmRecvState::ACK_BASE +
                                                          recvCoreIdx * FIRST_EXPERT_SLOT_BYTES),
                                       FIRST_EXPERT_SLOT_INTS);
             AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(0);
