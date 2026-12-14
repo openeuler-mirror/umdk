@@ -373,7 +373,11 @@ static int urpc_perftest_server_client_start(perftest_framework_config_t *cfg)
         LOG_PRINT("urpc_perftest_server_client_start in ipv6 %s\n", cfg->local_ip);
         cp_cfg.server.server_type = SERVER_TYPE_IPV6;
         cp_cfg.server.ipv6.port = cfg->instance_mode == SERVER ? cfg->tcp_port : cfg->tcp_port - 1;
-        (void)strcpy(cp_cfg.server.ipv6.ip_addr, cfg->local_ip);
+        ret = snprintf(cp_cfg.server.ipv6.ip_addr, URPC_IPV6_SIZE, "%s", cfg->local_ip);
+        if (ret < 0 || ret >= URPC_IPV6_SIZE) {
+            LOG_PRINT("snprintf local ipv6 failed\n");
+            return -1;
+        }
     }
     uint64_t *qh_list;
     uint32_t qh_cnt = urpc_get_local_qh(&qh_list);
@@ -430,16 +434,25 @@ static int urpc_perftest_server_client_channel_attach(perftest_framework_config_
     urpc_server_info_t server_info = {0};
 
     uint32_t addr;
+    int ret;
     if (inet_pton(AF_INET, cfg->local_ip, &addr) == 1) {
         LOG_PRINT("urpc_perftest_server_client_channel_attach in ipv4 %s\n", cfg->remote_ip);
         server_info.server_type = SERVER_TYPE_IPV4;
         server_info.ipv4.port = cfg->instance_mode == SERVER ? cfg->tcp_port - 1 : cfg->tcp_port;
-        (void)strcpy(server_info.ipv4.ip_addr, cfg->remote_ip);
+        ret = snprintf(server_info.ipv4.ip_addr, URPC_IPV4_SIZE, "%s", cfg->remote_ip);
+        if (ret < 0 || ret >= URPC_IPV4_SIZE) {
+            LOG_PRINT("snprintf remote ipv4 failed\n");
+            return -1;
+        }
     } else {
         LOG_PRINT("urpc_perftest_server_client_channel_attach in ipv6 %s\n", cfg->remote_ip);
         server_info.server_type = SERVER_TYPE_IPV6;
         server_info.ipv6.port = cfg->instance_mode == SERVER ? cfg->tcp_port - 1 : cfg->tcp_port;
-        (void)strcpy(server_info.ipv6.ip_addr, cfg->remote_ip);
+        ret = snprintf(server_info.ipv6.ip_addr, URPC_IPV6_SIZE, "%s", cfg->remote_ip);
+        if (ret < 0 || ret >= URPC_IPV6_SIZE) {
+            LOG_PRINT("snprintf remote ipv6 failed\n");
+            return -1;
+        }
     }
 
     urpc_host_info_t local_host;

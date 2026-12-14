@@ -167,6 +167,10 @@ static void keepalive_callback(urpc_keepalive_event_type_t type, urpc_keepalive_
 static int ctrl_msg_callback(urpc_ctrl_msg_type_t msg_type, urpc_ctrl_msg_t *ctrl_msg)
 {
     remote_qid_t *info = (remote_qid_t *)(void *)ctrl_msg->msg;
+    if (ctrl_msg->msg_size < sizeof(remote_qid_t) ||
+        info->num < 0 || info->num > 256) {
+        return URPC_FAIL;
+    }
     if (ctrl_msg->is_server) {
         // send msg
         info->num = g_server_rqid_array.num;
@@ -523,24 +527,28 @@ static int fill_client_urpc_config(urpc_lib_example_config_t *cfg, urpc_config_t
 static int fill_client_attach_info(urpc_lib_example_config_t *cfg, urpc_server_info_t *server_info)
 {
     if (cfg->attach_ipv6) {
+        size_t ip_len = strnlen(cfg->ip_addr, URPC_IPV6_SIZE);
         server_info->server_type = SERVER_TYPE_IPV6;
         server_info->ipv6.port = cfg->port;
-        memcpy(server_info->ipv6.ip_addr, cfg->ip_addr, strlen(cfg->ip_addr));
+        memcpy(server_info->ipv6.ip_addr, cfg->ip_addr, ip_len);
         if (cfg->bind_local_addr_enabled) {
+            size_t loc_len = strnlen(cfg->loc_ip_addr, URPC_IPV6_SIZE);
             server_info->assigned_addr.bind_local_addr_enabled = true;
             server_info->assigned_addr.port = cfg->loc_port;
-            memcpy(server_info->assigned_addr.ipv6_addr, cfg->loc_ip_addr, strlen(cfg->loc_ip_addr));
+            memcpy(server_info->assigned_addr.ipv6_addr, cfg->loc_ip_addr, loc_len);
         }
         return 0;
     }
 
+    size_t ip_len = strnlen(cfg->ip_addr, URPC_IPV4_SIZE);
     server_info->server_type = SERVER_TYPE_IPV4;
     server_info->ipv4.port = cfg->port;
-    memcpy(server_info->ipv4.ip_addr, cfg->ip_addr, strlen(cfg->ip_addr));
+    memcpy(server_info->ipv4.ip_addr, cfg->ip_addr, ip_len);
     if (cfg->bind_local_addr_enabled) {
+        size_t loc_len = strnlen(cfg->loc_ip_addr, URPC_IPV4_SIZE);
         server_info->assigned_addr.bind_local_addr_enabled = true;
         server_info->assigned_addr.port = cfg->loc_port;
-        memcpy(server_info->assigned_addr.ipv4_addr, cfg->loc_ip_addr, strlen(cfg->loc_ip_addr));
+        memcpy(server_info->assigned_addr.ipv4_addr, cfg->loc_ip_addr, loc_len);
     }
 
     return 0;
@@ -1595,15 +1603,17 @@ static int fill_server_urpc_config(urpc_lib_example_config_t *cfg, urpc_config_t
 static int fill_server_cp_config(urpc_lib_example_config_t *cfg, urpc_control_plane_config_t *cp_cfg)
 {
     if (cfg->attach_ipv6) {
+        size_t ip_len = strnlen(cfg->ip_addr, URPC_IPV6_SIZE);
         cp_cfg->server.server_type = SERVER_TYPE_IPV6;
         cp_cfg->server.ipv6.port = cfg->port;
-        memcpy(cp_cfg->server.ipv6.ip_addr, cfg->ip_addr, strlen(cfg->ip_addr));
+        memcpy(cp_cfg->server.ipv6.ip_addr, cfg->ip_addr, ip_len);
         return 0;
     }
 
+    size_t ip_len = strnlen(cfg->ip_addr, URPC_IPV4_SIZE);
     cp_cfg->server.server_type = SERVER_TYPE_IPV4;
     cp_cfg->server.ipv4.port = cfg->port;
-    memcpy(cp_cfg->server.ipv4.ip_addr, cfg->ip_addr, strlen(cfg->ip_addr));
+    memcpy(cp_cfg->server.ipv4.ip_addr, cfg->ip_addr, ip_len);
 
     return 0;
 }
@@ -1754,6 +1764,24 @@ UNINIT_URPC:
     return ret;
 }
 
+/* Validate all parsed arguments once, so call sites can copy them without
+ * repeating the length checks. */
+static int validate_config(urpc_lib_example_config_t *cfg)
+{
+    size_t max_len = cfg->attach_ipv6 ? URPC_IPV6_SIZE : URPC_IPV4_SIZE;
+
+    if (cfg->ip_addr != NULL && strnlen(cfg->ip_addr, URPC_IPV6_SIZE) >= max_len) {
+        LOG_PRINT("ip addr too long\n");
+        return -1;
+    }
+    if (cfg->bind_local_addr_enabled && cfg->loc_ip_addr != NULL &&
+        strnlen(cfg->loc_ip_addr, URPC_IPV6_SIZE) >= max_len) {
+        LOG_PRINT("local ip addr too long\n");
+        return -1;
+    }
+    return 0;
+}
+
 /* Parse the command line parameters for client and server */
 int parse_arguments(int argc, char **argv, urpc_lib_example_config_t *cfg)
 {
@@ -1869,7 +1897,7 @@ int parse_arguments(int argc, char **argv, urpc_lib_example_config_t *cfg)
                 return -1;
         }
     }
-    return 0;
+    return validate_config(cfg);
 }
 
 void print_config(urpc_lib_example_config_t *cfg)

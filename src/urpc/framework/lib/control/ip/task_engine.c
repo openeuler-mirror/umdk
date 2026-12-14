@@ -3098,7 +3098,7 @@ int server_queue_bind(urpc_async_task_ctx_t *task)
     }
     if (remote_q == NULL) {
         (void)pthread_rwlock_unlock(&server_channel->rw_lock);
-        URPC_LIB_LOG_ERR("process bind find remote queue failed, qid %u\n", remote_q->qid);
+        URPC_LIB_LOG_ERR("process bind find remote queue failed, qid %u\n", r_bind_info->l_qid);
         return URPC_FAIL;
     }
 
