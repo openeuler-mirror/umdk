@@ -52,6 +52,7 @@ uint32_t util_id_allocator_get(util_id_allocator_t *id_allocator)
         id = id_allocator->next_id++;
         if (id >= id_allocator->max_num) {
             id_allocator->next_id--;
+            id = UTIL_ID_INVALID;
         }
     }
     (void)util_mutex_unlock(id_allocator->lock);
@@ -65,7 +66,9 @@ void util_id_allocator_release(util_id_allocator_t *id_allocator, uint32_t util_
         return;
     }
     (void)util_mutex_lock(id_allocator->lock);
-    if (id_allocator->num_available < id_allocator->max_num) {
+    /* ids from untrusted sources (e.g. wire-derived msg_id) must never enter
+     * the pool: an out-of-range id recycled as valid causes OOB indexing. */
+    if (util_id < id_allocator->max_num && id_allocator->num_available < id_allocator->max_num) {
         id_allocator->available_ids[id_allocator->num_available++] = util_id;
     }
     (void)util_mutex_unlock(id_allocator->lock);

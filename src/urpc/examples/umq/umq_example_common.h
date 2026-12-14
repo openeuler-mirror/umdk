@@ -99,6 +99,7 @@ int example_dequeue_data(uint64_t umqh, const char *check_data, uint32_t data_si
 
 void example_flush(uint64_t umqh);
 
+int validate_example_config(struct urpc_example_config *cfg);
 int parse_arguments(int argc, char **argv, struct urpc_example_config *cfg);
 void print_config(struct urpc_example_config *cfg);
 
