@@ -41,6 +41,7 @@ static urma_token_id_t *udma_u_alloc_tid_common(urma_context_t *ctx, enum ummu_m
 	ret = ummu_allocate_tid(&tid_attr, &tid);
 	if (ret != 0) {
 		UDMA_LOG_ERR("UMMU allocate TID failed, ret = %d.\n", ret);
+		ret = abs(ret);
 		goto err_ummu_alloc_tid;
 	}
 
@@ -82,7 +83,7 @@ urma_status_t udma_u_free_tid(urma_token_id_t *tid)
 		return ret;
 	}
 
-	ret = (urma_status_t)ummu_free_tid(udma_tid->tid);
+	ret = ummu_free_tid(udma_tid->tid);
 	if (ret != 0)
 		UDMA_LOG_ERR("UMMU free TID failed, ret = %d.\n", ret);
 
