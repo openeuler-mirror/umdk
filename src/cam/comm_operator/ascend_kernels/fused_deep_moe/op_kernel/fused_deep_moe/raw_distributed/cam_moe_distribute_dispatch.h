@@ -436,7 +436,8 @@ __aicore__ inline void CamMoeDistributeDispatch<TemplateDispatchTypeFunc>::Token
     SumParams params{1, inner, axisBS_};
     Sum(sumOutTensor, maskTmpTensor, params);
     SyncFunc<AscendC::HardEvent::V_S>();
-    activeMaskBsCnt_ = static_cast<int32_t>(sumOutTensor.GetValue(0));
+    uint32_t cnt = static_cast<uint32_t>(static_cast<int32_t>(sumOutTensor.GetValue(0)));
+    activeMaskBsCnt_ = (cnt > axisBS_) ? axisBS_ : cnt;
     sendToMoeExpTokenCnt_ = activeMaskBsCnt_ * axisK_;
 }
 
@@ -457,7 +458,7 @@ __aicore__ inline void CamMoeDistributeDispatch<TemplateDispatchTypeFunc>::SendT
     GlobalTensor<ExpandXOutType> dstWinGMTensor;
     for (uint32_t tokenIndex = startTokenId; tokenIndex < endTokenId; ++tokenIndex) {
         int32_t dstExpertId = expertIdsTensor_(tokenIndex);
-        if (dstExpertId < 0) {
+        if (dstExpertId < 0 || dstExpertId >= static_cast<int32_t>(moeExpertNum_)) {
             continue;
         }
         uint32_t tempRankId = dstExpertId / moeExpertNumPerRank_;
@@ -504,7 +505,7 @@ __aicore__ inline void CamMoeDistributeDispatch<TemplateDispatchTypeFunc>::FillE
     for (int tokenIndex = startTokenRow * axisK_; tokenIndex < endTokenRow * axisK_; ++tokenIndex) {
         int row = tokenIndex / axisK_;
         int32_t expertId = expertIdsTensor_(tokenIndex);
-        if (expertId < 0) {
+        if (expertId < 0 || expertId >= static_cast<int32_t>(moeExpertNum_)) {
             continue;
         }
         expertCountTensor_(tokenIndex) =
@@ -522,7 +523,7 @@ __aicore__ inline void CamMoeDistributeDispatch<TemplateDispatchTypeFunc>::Count
 
     for (int tokenIndex = 0; tokenIndex < static_cast<int>(expertIdsCnt); ++tokenIndex) {  // 0: not send; 1: send
         int expertId = expertIdsTensor_(tokenIndex);
-        if (expertId < 0) {
+        if (expertId < 0 || expertId >= static_cast<int32_t>(moeExpertNum_)) {
             continue;
         }
         tableLocalTensor_((tokenIndex / axisK_ + 1) * moeExpertRankNumAligned_ + expertId) = 1;
@@ -602,7 +603,7 @@ __aicore__ inline void CamMoeDistributeDispatch<TemplateDispatchTypeFunc>::Allto
     } else {
         for (uint32_t tokenIndex = 0; tokenIndex < expertIdsCnt; ++tokenIndex) {
             int32_t expertId = expertIdsTensor_(tokenIndex);
-            if (expertId < 0) {
+            if (expertId < 0 || expertId >= static_cast<int32_t>(moeExpertNum_)) {
                 continue;
             }
             expertCountTensor_(tokenIndex) = statusTensor_(expertId * INT32_NUM_PER_BLOCK + 1);

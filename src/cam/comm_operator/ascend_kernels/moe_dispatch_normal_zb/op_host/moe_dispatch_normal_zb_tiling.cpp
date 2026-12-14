@@ -121,6 +121,14 @@ static bool CheckTensorDim(gert::TilingContext *context, const char *nodeName, c
         return false);
     OP_LOGD(nodeName, "expertId dim0 = %ld", topkIdxStorageShape->GetStorageShape().GetDim(0));
     OP_LOGD(nodeName, "expertId dim1 = %ld", topkIdxStorageShape->GetStorageShape().GetDim(1));
+    const auto *sendTokenIdx = context->GetInputShape(SEND_TOKENIDX_INDEX);
+    OP_TILING_CHECK(sendTokenIdx == nullptr || sendTokenIdx->GetStorageShape().GetDimNum() != TWO_DIMS,
+        OP_LOGE(nodeName, "sendTokenIdx must be a 2D tensor."), return false);
+    const auto &indices = sendTokenIdx->GetStorageShape();
+    const auto &topk = topkIdxStorageShape->GetStorageShape();
+    OP_TILING_CHECK(indices.GetDim(0) != topk.GetDim(0) || indices.GetDim(1) != topk.GetDim(1),
+        OP_LOGE(nodeName, "sendTokenIdx must match topkIdx [%ld, %ld].", topk.GetDim(0), topk.GetDim(1)),
+        return false);
     const gert::StorageShape *expandXStorageShape = context->GetOutputShape(OUTPUT_EXPAND_X_INDEX);
     OP_TILING_CHECK(expandXStorageShape == nullptr, OP_LOGE(nodeName, "expandXShape is null."), return false);
     OP_TILING_CHECK(expandXStorageShape->GetStorageShape().GetDimNum() != TWO_DIMS,
@@ -155,6 +163,9 @@ static bool CheckTensorDataType(gert::TilingContext *context, const char *nodeNa
     OP_TILING_CHECK(topkIdxDesc->GetDataType() != ge::DT_INT32,
         OP_LOGE(nodeName, "topkIdx dataType is invalid, dataType should be int32, but is ."),
         return false);
+    const auto *sendTokenIdx = context->GetInputDesc(SEND_TOKENIDX_INDEX);
+    OP_TILING_CHECK(sendTokenIdx == nullptr || sendTokenIdx->GetDataType() != ge::DT_INT32,
+        OP_LOGE(nodeName, "sendTokenIdx must be an int32 tensor."), return false);
     auto expandXDesc = context->GetOutputDesc(OUTPUT_EXPAND_X_INDEX);
     OP_TILING_CHECK(expandXDesc == nullptr, OP_LOGE(nodeName, "expandXDesc is null."), return false);
     if (quantMode != NO_SCALES) {
@@ -335,9 +346,6 @@ static ge::graphStatus CheckAttrs(gert::TilingContext *context, const char *node
 static ge::graphStatus CheckTensorShape(gert::TilingContext *context, const char *nodeName,
     MoeDispatchNormalZbTilingData &tilingData, const uint32_t quantMode, const int64_t localMoeExpertNum)
 {
-    uint32_t A = 0U;
-    uint32_t globalBs = tilingData.moeDispatchNormalInfo.globalBs;
-
     // Validate x dim1 and set h (bs already checked)
     const gert::StorageShape *xStorageShape = context->GetInputShape(X_INDEX);
     const int64_t xDim0 = xStorageShape->GetStorageShape().GetDim(0);
@@ -364,8 +372,6 @@ static ge::graphStatus CheckTensorShape(gert::TilingContext *context, const char
             K_MAX, moeExpertNum, topkIdxDim1),
         return ge::GRAPH_FAILED);
     tilingData.moeDispatchNormalInfo.k = static_cast<uint32_t>(topkIdxDim1);
-
-    A = globalBs;
 
     // Validate expandX dims
     const gert::StorageShape *expandXStorageShape = context->GetOutputShape(OUTPUT_EXPAND_X_INDEX);

@@ -14,5 +14,10 @@
 namespace Moe {
 constexpr uint64_t COMBINE_STATE_WIN_OFFSET = 4U * 1024UL * 1024UL;
 constexpr uint64_t NOTIFY_DISPATCH_WIN_OFFSET = 204U * 1024UL * 1024UL;
+
+constexpr uint64_t AlignUbBytes(uint64_t bytes, uint64_t alignment = 32)
+{
+    return (bytes + alignment - 1) / alignment * alignment;
+}
 } // namespace Moe
 #endif // TILING_ARGS_H

@@ -134,6 +134,9 @@ public:
             SyncFunc<AscendC::HardEvent::V_S>();
             for (uint32_t j = 0; j < numTopk_; ++j) {
                 int32_t expertIdx = topkIdxLocal.GetValue(i * numTopk_ + j);
+                if (expertIdx < 0 || expertIdx >= static_cast<int32_t>(numExperts_)) {
+                    continue;
+                }
                 expertLocal.SetValue(expertIdx, expertLocal.GetValue(expertIdx) + 1);
                 int rankId = expertIdx / expertsPerRank;
                 if (!seenLocal.GetValue(rankId)) {
@@ -180,6 +183,9 @@ public:
         for (uint32_t i = 0; i < roundTokens; ++i) {
             for (uint32_t j = 0; j < numTopk_; ++j) {
                 int32_t expertIdx = topkIdxLocal.GetValue(i * numTopk_ + j);
+                if (expertIdx < 0 || expertIdx >= static_cast<int32_t>(numExperts_)) {
+                    continue;
+                }
                 T val = expertLocal(expertIdx);
                 sendIdxLocal(i * numTopk_ + j) = val;
                 expertLocal(expertIdx) = val + 1;

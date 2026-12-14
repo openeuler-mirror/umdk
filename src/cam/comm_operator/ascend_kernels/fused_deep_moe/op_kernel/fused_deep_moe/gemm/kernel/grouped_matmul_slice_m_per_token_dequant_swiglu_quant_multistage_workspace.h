@@ -1323,7 +1323,8 @@ public:
         AscendC::Sum(sumOutTensor, maskTmpTensor, sharedTmpBuffer, params);
         AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
-        activeMaskBsCnt = static_cast<int32_t>(sumOutTensor.GetValue(0));
+        uint32_t cnt = static_cast<uint32_t>(static_cast<int32_t>(sumOutTensor.GetValue(0)));
+        activeMaskBsCnt = (cnt > axisBS) ? axisBS : cnt;
     }
 
     CATLASS_DEVICE
@@ -1711,7 +1712,7 @@ public:
         uint32_t sendValidTokenIndex = 0;
         for (uint32_t tokenIndex = startTokenId; tokenIndex < endTokenId; ++tokenIndex) {
             int32_t dstExpertId = expertIdsTensor_(tokenIndex);
-            if (dstExpertId < 0) {
+            if (dstExpertId < 0 || dstExpertId >= static_cast<int32_t>(moeExpertNum)) {
                 continue;
             }
             int32_t curExpertCnt = 0;
@@ -1737,7 +1738,7 @@ public:
         for (uint32_t sendGroupIndex = 0; sendGroupIndex < moeExpertNumPerRank; ++sendGroupIndex) {
             for (uint32_t tokenIndex = startTokenId; tokenIndex < endTokenId; ++tokenIndex) {
                 int32_t dstExpertId = expertIdsTensor_(tokenIndex);
-                if (dstExpertId < 0) {
+                if (dstExpertId < 0 || dstExpertId >= static_cast<int32_t>(moeExpertNum)) {
                     continue;
                 }
                 // Send to preferentically to the specicied expert

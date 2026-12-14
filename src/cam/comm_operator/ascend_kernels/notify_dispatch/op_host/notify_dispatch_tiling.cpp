@@ -26,6 +26,7 @@
 #include "register/op_def_registry.h"
 #include "tiling/hccl/hccl_tiling.h"
 #include "tiling/platform/platform_ascendc.h"
+#include "tiling_args.h"
 #include "../op_kernel/notify_dispatch_tiling.h"
 
 #ifdef USE_CANN83_PATH
@@ -69,6 +70,8 @@ constexpr int32_t HCCL_BUFFER_SIZE_DEFAULT = 200 * 1024 * 1024; // Bytes
 constexpr uint64_t MB_SIZE = 1024UL * 1024UL;
 constexpr uint64_t SIZE_TWO = 2;
 constexpr uint64_t SIZE_FOUR = 4;
+constexpr uint64_t UB_FLAG_BYTES = 8 * 1024;
+constexpr uint64_t SEND_PER_GROUP = 3;
 
 constexpr static int TILING_KEY_FLOAT16 = 20;
 constexpr static int TILING_KEY_BFLOAT16 = 21;
@@ -166,71 +169,44 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *no
     return ge::GRAPH_SUCCESS;
 }
 
-static bool CheckTensorDataType(gert::TilingContext &context, const char *nodeName)
+static bool CheckTensorDataType(gert::TilingContext &context, const char *nodeName, ge::DataType &sendDtype)
 {
-    auto sendData = context.GetInputDesc(INPUT_SEND_DATA_INDEX);
-    OPS_ERR_IF(sendData == nullptr, OPS_LOG_E(nodeName, "sendData is null."), return false);
-    OPS_ERR_IF(
-        (sendData->GetDataType() != ge::DT_BF16) && (sendData->GetDataType() != ge::DT_FLOAT16) &&
-        (sendData->GetDataType() != ge::DT_FLOAT) && (sendData->GetDataType() != ge::DT_INT32),
-        OPS_LOG_E(nodeName,
-            "sendData datatype is invalid, datatype should be bf16 or float16 or float or int, but is %d.",
-            static_cast<ge::DataType>(sendData->GetDataType())),
-        return false);
-    uint64_t dataSize;
-    if ((sendData->GetDataType() == ge::DT_BF16) || (sendData->GetDataType() == ge::DT_FLOAT16)) {
-        dataSize = SIZE_TWO;
-    } else {
-        dataSize = SIZE_FOUR;
-    }
-    auto tokenPerExpertData = context.GetInputDesc(INPUT_TOKEN_PER_EXPERT_INDEX);
-    OPS_ERR_IF(tokenPerExpertData == nullptr, OPS_LOG_E(nodeName, "tokenPerExpertData is null."), return false);
-    OPS_ERR_IF(
-        (tokenPerExpertData->GetDataType() != ge::DT_BF16) && (tokenPerExpertData->GetDataType() != ge::DT_FLOAT16) &&
-        (tokenPerExpertData->GetDataType() != ge::DT_FLOAT) && (tokenPerExpertData->GetDataType() != ge::DT_INT32),
-        OPS_LOG_E(
-            nodeName,
-            "tokenPerExpertData datatype is invalid, datatype should be bf16 or float16 or float or int, but is %d.",
-            static_cast<ge::DataType>(tokenPerExpertData->GetDataType())),
-        return false);
-
-    auto sendDataOffset = context.GetInputDesc(OUTPUT_SEND_DATA_OFFSET_INDEX);
-    OPS_ERR_IF(sendDataOffset == nullptr, OPS_LOG_E(nodeName, "sendDataOffset is null."), return false);
-    OPS_ERR_IF(
-        (sendDataOffset->GetDataType() != ge::DT_BF16) && (sendDataOffset->GetDataType() != ge::DT_FLOAT16) &&
-        (sendDataOffset->GetDataType() != ge::DT_FLOAT) && (sendDataOffset->GetDataType() != ge::DT_INT32),
-        OPS_LOG_E(nodeName,
-            "sendDataOffset datatype is invalid, datatype should be bf16 or float16 or float or int, but is %d.",
-            static_cast<ge::DataType>(sendDataOffset->GetDataType())),
-        return false);
-
-    auto recvData = context.GetInputDesc(OUTPUT_RECV_DATA_INDEX);
-    OPS_ERR_IF(recvData == nullptr, OPS_LOG_E(nodeName, "recvData is null."), return false);
-    OPS_ERR_IF(
-        (recvData->GetDataType() != ge::DT_BF16) && (recvData->GetDataType() != ge::DT_FLOAT16) &&
-        (recvData->GetDataType() != ge::DT_FLOAT) && (recvData->GetDataType() != ge::DT_INT32),
-        OPS_LOG_E(nodeName,
-            "recvData datatype is invalid, datatype should be bf16 or float16 or float or int, but is %d.",
-            static_cast<ge::DataType>(recvData->GetDataType())),
-        return false);
-
-    // Verify the size of the win area
-    NotifyDispatchTilingData *tilingData = context.GetTilingData<NotifyDispatchTilingData>();
-    OPS_ERR_IF(tilingData == nullptr, OPS_LOG_E(nodeName, "tilingData is nullptr."), return false);
-    uint64_t maxWindowSize = Mc2TilingUtils::GetMaxWindowSize();
-    uint64_t actualSize = dataSize * tilingData->notifyDispatchInfo.sendCount + 2 * 1024 * 1024; // 2MB flag bits
-    if (actualSize > maxWindowSize) {
-        OPS_LOG_E(nodeName, "HCCL_BUFFSIZE is too SMALL, should larger than %luMB.", actualSize / MB_SIZE);
+    const auto *sendData = context.GetInputDesc(INPUT_SEND_DATA_INDEX);
+    auto checkType = [nodeName](decltype(sendData) desc, const char *name) {
+        OPS_ERR_IF(desc == nullptr, OPS_LOG_E(nodeName, "%s is null.", name), return false);
+        const auto dtype = desc->GetDataType();
+        OPS_ERR_IF(dtype != ge::DT_BF16 && dtype != ge::DT_FLOAT16 && dtype != ge::DT_FLOAT && dtype != ge::DT_INT32,
+            OPS_LOG_E(nodeName, "%s must be bf16, float16, float or int32, got %d.", name, static_cast<int>(dtype)),
+            return false);
+        return true;
+    };
+    if (!checkType(sendData, "sendData") ||
+        !checkType(context.GetInputDesc(INPUT_TOKEN_PER_EXPERT_INDEX), "tokenPerExpertData") ||
+        !checkType(context.GetOutputDesc(OUTPUT_SEND_DATA_OFFSET_INDEX), "sendDataOffset") ||
+        !checkType(context.GetOutputDesc(OUTPUT_RECV_DATA_INDEX), "recvData")) {
         return false;
     }
+    sendDtype = sendData->GetDataType();
     return true;
 }
 
-static ge::graphStatus TilingCheckTensor(gert::TilingContext &context, const char *nodeName)
+// Block 0 holds the Init tables plus the AssembleSendData and BuildTotalRecvTokens tables,
+// so it is the peak. The send data and its offsets follow the input width, the rest are int32.
+static ge::graphStatus CheckUbCapacity(const char *nodeName, const NotifyDispatchTilingData &tilingData,
+                                       uint64_t dataSize, uint64_t ubSize)
 {
-    OPS_ERR_IF(!CheckTensorDataType(context, nodeName), OPS_LOG_E(nodeName, "params dataType is invalid."),
-        return ge::GRAPH_FAILED);
-
+    const uint64_t numExperts = tilingData.notifyDispatchInfo.sendCount / SEND_PER_GROUP;
+    const uint64_t expertIntBytes = Moe::AlignUbBytes(numExperts * SIZE_FOUR);
+    const uint64_t initBytes = expertIntBytes * 2 + Moe::AlignUbBytes(numExperts * SEND_PER_GROUP * SIZE_FOUR);
+    const uint64_t assembleBytes = expertIntBytes + Moe::AlignUbBytes(numExperts * SEND_PER_GROUP * dataSize) +
+        Moe::AlignUbBytes(numExperts * dataSize);
+    const uint64_t ubNeed = UB_FLAG_BYTES + initBytes + assembleBytes + expertIntBytes * 4;
+    OPS_ERR_IF(ubNeed > ubSize,
+               OPS_LOG_E(nodeName,
+                         "UB size is too small for notify dispatch, need=%lu, ubSize=%lu, numExperts=%lu, "
+                         "sendCount=%u, dataSize=%lu.",
+                         ubNeed, ubSize, numExperts, tilingData.notifyDispatchInfo.sendCount, dataSize),
+               return ge::GRAPH_FAILED);
     return ge::GRAPH_SUCCESS;
 }
 
@@ -246,17 +222,22 @@ static ge::graphStatus NotifyDispatchTilingFuncImpl(gert::TilingContext &context
     OPS_ERR_IF(GetAttrAndSetTilingData(context, nodeName, *tilingData, commGroup) != ge::GRAPH_SUCCESS,
         OPS_LOG_E(nodeName, "Get attr and set tiling data failed."), return ge::GRAPH_FAILED);
 
-    OPS_ERR_IF(TilingCheckTensor(context, nodeName) != ge::GRAPH_SUCCESS,
-        OPS_LOG_E(nodeName, "Tiling check param failed."), return ge::GRAPH_FAILED);
+    ge::DataType sendDtype = ge::DT_INT32;
+    if (!CheckTensorDataType(context, nodeName, sendDtype)) {
+        return ge::GRAPH_FAILED;
+    }
+    const uint64_t dataSize = (sendDtype == ge::DT_BF16 || sendDtype == ge::DT_FLOAT16) ? SIZE_TWO : SIZE_FOUR;
+    const uint64_t maxWindowSize = Mc2TilingUtils::GetMaxWindowSize();
+    const uint64_t actualSize = dataSize * tilingData->notifyDispatchInfo.sendCount + 2 * MB_SIZE; // Flag bits
+    OPS_ERR_IF(actualSize > maxWindowSize,
+        OPS_LOG_E(nodeName, "HCCL_BUFFSIZE is too SMALL, should larger than %luMB.", actualSize / MB_SIZE),
+        return ge::GRAPH_FAILED);
 
     OPS_ERR_IF(SetWorkSpace(context, nodeName) != ge::GRAPH_SUCCESS,
         OPS_LOG_E(nodeName, "Tiling set workspace failed."), return ge::GRAPH_FAILED);
     SetHcommCfg(context, *tilingData, commGroup);
 
     int tilingKey = TILING_KEY_INT;
-    OPS_ERR_IF(context.GetInputDesc(0) == nullptr, OPS_LOG_E(nodeName, "sendData is null."),
-        return ge::GRAPH_FAILED);
-    auto sendDtype = (context.GetInputDesc(0))->GetDataType();
     if (sendDtype == ge::DT_FLOAT16) {
         tilingKey = TILING_KEY_FLOAT16;
     } else if (sendDtype == ge::DT_BF16) {
@@ -283,6 +264,10 @@ static ge::graphStatus NotifyDispatchTilingFuncImpl(gert::TilingContext &context
     uint32_t aivNum = ascendcPlatform.GetCoreNumAiv();
     uint64_t ubSize = 0UL;
     ascendcPlatform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubSize);
+
+    if (CheckUbCapacity(nodeName, *tilingData, dataSize, ubSize) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
 
     blockDim = aivNum;
     context.SetBlockDim(blockDim);

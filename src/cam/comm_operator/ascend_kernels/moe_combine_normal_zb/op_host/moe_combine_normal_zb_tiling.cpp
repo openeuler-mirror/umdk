@@ -67,11 +67,11 @@ constexpr int64_t H_MIN = 1024;
 constexpr int64_t H_MAX = 7168;
 constexpr uint64_t MB_SIZE = 1024UL * 1024UL;
 constexpr uint64_t TRIPLE = 3;
-constexpr uint64_t WIN_ADDR_ALIGN = 512UL;
 constexpr uint64_t SCALE_RECV_IDX_BUFFER = 44UL;  // scale32B + 3*4 src info
 constexpr uint64_t DOUBLE_DATA_BUFFER = 2UL;
 constexpr uint64_t MAX_OUT_DTYPE_SIZE = 2UL;
-constexpr uint64_t UB_ALIGN = 32UL;
+constexpr uint64_t UB_256_ALIGN = 256UL;
+constexpr uint64_t TOPK_BUFFER_NUM = 3UL;
 constexpr int64_t DISPATCH_STATUS_MAX_SUPPORT_NUM = 1280UL;
 
 enum class CommQuantMode : int32_t { NON_QUANT = 0, INT12_QUANT = 1, INT8_QUANT = 2 };
@@ -192,6 +192,20 @@ static bool CheckInputTensorDim(gert::TilingContext *context, const char *nodeNa
         return false);
     OP_LOGD(nodeName, "topkWeights dim0 = %ld", topkWeightsStorageShape->GetStorageShape().GetDim(0));
     OP_LOGD(nodeName, "topkWeights dim1 = %ld", topkWeightsStorageShape->GetStorageShape().GetDim(1));
+    // Both index tensors use the same [bs, k] stride as topkWeights.
+    const auto &weights = topkWeightsStorageShape->GetStorageShape();
+    auto matchesWeights = [&](const gert::StorageShape *shape) {
+        return shape != nullptr && shape->GetStorageShape().GetDimNum() == TWO_DIMS &&
+            shape->GetStorageShape().GetDim(0) == weights.GetDim(0) &&
+            shape->GetStorageShape().GetDim(1) == weights.GetDim(1);
+    };
+    OP_TILING_CHECK(!matchesWeights(context->GetInputShape(TOPK_IDX_INDEX)),
+        OP_LOGE(nodeName, "topkIdx must match topkWeights [%ld, %ld].", weights.GetDim(0), weights.GetDim(1)),
+        return false);
+    const auto *sendTokenIdx = context->GetOptionalInputShape(SEND_TOPKEN_IDX_INDEX);
+    OP_TILING_CHECK(sendTokenIdx != nullptr && !matchesWeights(sendTokenIdx),
+        OP_LOGE(nodeName, "sendTokenIdx must match topkWeights [%ld, %ld].", weights.GetDim(0), weights.GetDim(1)),
+        return false);
     return true;
 }
 
@@ -245,6 +259,12 @@ static bool CheckTensorDataType(gert::TilingContext *context, const char *nodeNa
     OP_TILING_CHECK((topkWeightsDesc->GetDataType() != ge::DT_FLOAT),
         OP_LOGE(nodeName, "topkWeights dataType is invalid, dataType should be float, but is "),
         return false);
+    const auto *topkIdx = context->GetInputDesc(TOPK_IDX_INDEX);
+    OP_TILING_CHECK(topkIdx == nullptr || topkIdx->GetDataType() != ge::DT_INT32,
+        OP_LOGE(nodeName, "topkIdx must be an int32 tensor."), return false);
+    const auto *sendTokenIdx = context->GetOptionalInputDesc(SEND_TOPKEN_IDX_INDEX);
+    OP_TILING_CHECK(sendTokenIdx != nullptr && sendTokenIdx->GetDataType() != ge::DT_INT32,
+        OP_LOGE(nodeName, "sendTokenIdx must have dtype int32."), return false);
     auto xDesc = context->GetOutputDesc(OUTPUT_X_INDEX);
     OP_TILING_CHECK(xDesc == nullptr, OP_LOGE(nodeName, "xDesc is null."), return false);
     OP_TILING_CHECK((xDesc->GetDataType() != recvXDesc->GetDataType()),
@@ -409,6 +429,28 @@ static ge::graphStatus SetWorkspace(gert::TilingContext *context, const char *no
     return ge::GRAPH_SUCCESS;
 }
 
+// ReadBufferFromRemote holds the per-token buffers, which follow h, and the whole ranks-by-experts
+// count table at the same time. Each one fits on its own, only the sum tells whether the core does.
+static ge::graphStatus CheckUbCapacity(const char *nodeName, const MoeCombineNormalZbTilingData &tilingData,
+    uint64_t ubSize)
+{
+    const uint64_t h = static_cast<uint64_t>(tilingData.moeCombineNormalInfo.h);
+    const uint64_t k = static_cast<uint64_t>(tilingData.moeCombineNormalInfo.k);
+    const uint64_t epWorldSize = static_cast<uint64_t>(tilingData.moeCombineNormalInfo.epWorldSize);
+    const uint64_t moeExpertNum = static_cast<uint64_t>(tilingData.moeCombineNormalInfo.moeExpertNum);
+    const uint64_t hRecvXBytes = Moe::AlignUbBytes(h * MAX_OUT_DTYPE_SIZE);
+    const uint64_t ubNeed = hRecvXBytes * (1UL + DOUBLE_DATA_BUFFER) +
+        Moe::AlignUbBytes(h * sizeof(float)) * 2UL +
+        Moe::AlignUbBytes(h * sizeof(float), UB_256_ALIGN) + Moe::AlignUbBytes(k * sizeof(float)) * TOPK_BUFFER_NUM +
+        Moe::AlignUbBytes(epWorldSize * moeExpertNum * sizeof(int32_t));
+    OP_TILING_CHECK(ubNeed > ubSize,
+        OP_LOGE(nodeName,
+            "UB size is too small for combine, need=%lu, ubSize=%lu, h=%lu, k=%lu, epWorldSize=%lu, moeExpertNum=%lu.",
+            ubNeed, ubSize, h, k, epWorldSize, moeExpertNum),
+        return ge::GRAPH_FAILED);
+    return ge::GRAPH_SUCCESS;
+}
+
 static ge::graphStatus MoeCombineNormalZbA3TilingFuncImpl(gert::TilingContext *context)
 {
     const char *nodeName = context->GetNodeName();
@@ -429,31 +471,23 @@ static ge::graphStatus MoeCombineNormalZbA3TilingFuncImpl(gert::TilingContext *c
     // Validate attribute values
     OP_TILING_CHECK(!CheckAttrs(context, *tilingData, nodeName, localMoeExpertNum),
         OP_LOGE(nodeName, "attr check failed."), return ge::GRAPH_FAILED);
-    uint32_t epRankId = tilingData->moeCombineNormalInfo.epRankId;
 
     // Check shape dims and assign h, k
     OP_TILING_CHECK(!CheckTensorShape(context, *tilingData, nodeName, localMoeExpertNum),
         OP_LOGE(nodeName, "param dim check failed."), return ge::GRAPH_FAILED);
 
-    // Validate win-buffer size
-    uint64_t h = static_cast<uint64_t>(tilingData->moeCombineNormalInfo.h);
-    uint64_t epWorldSize = static_cast<uint64_t>(tilingData->moeCombineNormalInfo.epWorldSize);
-    uint64_t k = static_cast<uint64_t>(tilingData->moeCombineNormalInfo.k);
-    uint64_t maxBs = static_cast<uint64_t>(tilingData->moeCombineNormalInfo.globalBs) / epWorldSize;
-    // Combine data region: token base address 512-byte aligned
-    uint64_t tokenNeedSizeCombine = ((h * MAX_OUT_DTYPE_SIZE + WIN_ADDR_ALIGN - 1UL) / WIN_ADDR_ALIGN) * WIN_ADDR_ALIGN;
-    uint64_t actualSize =
-        (maxBs * k * tokenNeedSizeCombine + COMBINE_STATE_WIN_OFFSET + NOTIFY_DISPATCH_WIN_OFFSET) * DOUBLE_DATA_BUFFER;
-
     OP_TILING_CHECK(SetWorkspace(context, nodeName) != ge::GRAPH_SUCCESS,
         VECTOR_INNER_ERR_REPORT_TILIING(context->GetNodeName(), "Tiling set workspace Failed"),
         return ge::GRAPH_FAILED);
-    uint64_t tpWorldSize = static_cast<uint64_t>(tilingData->moeCombineNormalInfo.tpWorldSize);
     uint32_t blockDim = 1U;
     auto ascendcPlatform = platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
     uint64_t aivNum = ascendcPlatform.GetCoreNumAiv();
     uint64_t ubSize = 0UL;
     ascendcPlatform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubSize);
+    // recvX is bf16 or float16, both two bytes wide.
+    if (CheckUbCapacity(nodeName, *tilingData, ubSize) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
     blockDim = ascendcPlatform.CalcTschBlockDim(aivNum, 0, aivNum);
     context->SetBlockDim(blockDim);
     tilingData->moeCombineNormalInfo.aivNum = aivNum;

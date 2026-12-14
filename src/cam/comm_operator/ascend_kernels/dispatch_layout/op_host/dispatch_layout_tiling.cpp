@@ -25,6 +25,7 @@
 #include "register/op_def_registry.h"
 #include "tiling/hccl/hccl_tiling.h"
 #include "tiling/platform/platform_ascendc.h"
+#include "tiling_args.h"
 #include "../op_kernel/dispatch_layout_tiling.h"
 
 #ifdef USE_CANN83_PATH
@@ -93,20 +94,20 @@ static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &contex
     OPS_ERR_IF(numExpertsPtr == nullptr, OPS_LOG_E(nodeName, "numExpertsPtr is null."), return ge::GRAPH_FAILED);
     OPS_ERR_IF(numTopkPtr == nullptr, OPS_LOG_E(nodeName, "numTopkPtr is null."), return ge::GRAPH_FAILED);
     OPS_ERR_IF(localRankSizePtr == nullptr, OPS_LOG_E(nodeName, "localRankSizePtr is null."),
-               return ge::GRAPH_FAILED);
+        return ge::GRAPH_FAILED);
 
     OPS_ERR_IF((*numRanksPtr <= 0) || (*numRanksPtr > MAX_COMM_WORLD_SIZE),
-               OPS_LOG_E(nodeName, "rankSize is invalid, only support (0, %ld], but got rankSize=%ld.",
-                         MAX_COMM_WORLD_SIZE, *numRanksPtr),
-               return ge::GRAPH_FAILED);
+        OPS_LOG_E(nodeName, "rankSize is invalid, only support (0, %ld], but got rankSize=%ld.",
+            MAX_COMM_WORLD_SIZE, *numRanksPtr),
+        return ge::GRAPH_FAILED);
     OPS_ERR_IF((*numExpertsPtr <= 0) || (*numExpertsPtr > MAX_MOE_EXPERTS_NUM),
-               OPS_LOG_E(nodeName, "numExperts is invalid, only support (0, %ld], but got numExperts=%ld.",
-                         MAX_MOE_EXPERTS_NUM, *numExpertsPtr),
-               return ge::GRAPH_FAILED);
+        OPS_LOG_E(nodeName, "numExperts is invalid, only support (0, %ld], but got numExperts=%ld.",
+            MAX_MOE_EXPERTS_NUM, *numExpertsPtr),
+        return ge::GRAPH_FAILED);
     OPS_ERR_IF((*numExpertsPtr % *numRanksPtr) != 0,
-               OPS_LOG_E(nodeName, "numExperts (%ld) not divisible by numRanks (%ld).",
-                         *numExpertsPtr, *numRanksPtr),
-               return ge::GRAPH_FAILED);
+        OPS_LOG_E(nodeName, "numExperts (%ld) not divisible by numRanks (%ld).",
+            *numExpertsPtr, *numRanksPtr),
+        return ge::GRAPH_FAILED);
     OPS_ERR_IF(
         (*numTopkPtr <= 0) || (*numTopkPtr > K_MAX),
         OPS_LOG_E(nodeName, "numTopkPtr is invalid, only support (0, %u], but got numTopk=%ld.", K_MAX, *numTopkPtr),
@@ -118,9 +119,9 @@ static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &contex
     tilingData.dispatchLayoutInfo.localRankSize = static_cast<uint32_t>(*localRankSizePtr);
 
     OPS_ERR_IF((*numTokensPtr <= 0) || (*numTokensPtr > A3_MAX_BATCH_SIZE),
-               OPS_LOG_E(nodeName, "tokenNum is invalid, only support (0, %ld], but got tokenNum=%ld.",
-                         A3_MAX_BATCH_SIZE, *numTokensPtr),
-               return ge::GRAPH_FAILED);
+        OPS_LOG_E(nodeName, "tokenNum is invalid, only support (0, %ld], but got tokenNum=%ld.",
+            A3_MAX_BATCH_SIZE, *numTokensPtr),
+        return ge::GRAPH_FAILED);
     tilingData.dispatchLayoutInfo.numTokens = static_cast<uint32_t>(*numTokensPtr);
 
     return ge::GRAPH_SUCCESS;
@@ -136,40 +137,21 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *no
 
 static bool CheckTensorDataType(const gert::TilingContext &context, const char *nodeName)
 {
-    auto topkIdx = context.GetInputDesc(INPUT_TOPK_IDX_INDEX);
-    auto numTokensPerRank = context.GetOutputDesc(OUTPUT_NUM_TOKEN_PER_RANK_INDEX);
-    auto numTokensPerExpert = context.GetOutputDesc(OUTPUT_NUM_TOKEN_PER_EXPERT_INDEX);
-    auto isTokenInRank = context.GetOutputDesc(OUTPUT_IS_TOKEN_IN_RANK_INDEX);
-    auto notifySendData = context.GetOutputDesc(OUTPUT_NOTIFY_SEND_DATA_INDEX);
-
-    OPS_ERR_IF(topkIdx == nullptr, OPS_LOG_E(nodeName, "topkIdx is null."), return false);
-    OPS_ERR_IF(numTokensPerRank == nullptr, OPS_LOG_E(nodeName, "numTokensPerRank is null."), return false);
-    OPS_ERR_IF(numTokensPerExpert == nullptr, OPS_LOG_E(nodeName, "numTokensPerExpert is null."), return false);
-    OPS_ERR_IF(isTokenInRank == nullptr, OPS_LOG_E(nodeName, "isTokenInRank is null."), return false);
-    OPS_ERR_IF(notifySendData == nullptr, OPS_LOG_E(nodeName, "notifySendData is null."), return false);
-
-    OPS_ERR_IF((topkIdx->GetDataType() != ge::DT_INT64),
-               OPS_LOG_E(nodeName, "topkIdx datatype is invalid, datatype should be int, but is %d.",
-                         static_cast<ge::DataType>(topkIdx->GetDataType())),
-               return false);
-    OPS_ERR_IF((numTokensPerRank->GetDataType() != ge::DT_INT32),
-               OPS_LOG_E(nodeName, "numTokensPerRank datatype is invalid, datatype should be int, but is %d.",
-                         static_cast<ge::DataType>(numTokensPerRank->GetDataType())),
-               return false);
-    OPS_ERR_IF((numTokensPerExpert->GetDataType() != ge::DT_INT32),
-               OPS_LOG_E(nodeName, "numTokensPerExpert datatype is invalid, datatype should be int, but is %d.",
-                         static_cast<ge::DataType>(numTokensPerExpert->GetDataType())),
-               return false);
-    OPS_ERR_IF((isTokenInRank->GetDataType() != ge::DT_INT32),
-               OPS_LOG_E(nodeName, "isTokenInRank datatype is invalid, datatype should be int, but is %d.",
-                         static_cast<ge::DataType>(isTokenInRank->GetDataType())),
-               return false);
-    OPS_ERR_IF((notifySendData->GetDataType() != ge::DT_INT32),
-               OPS_LOG_E(nodeName, "notifySendData datatype is invalid, datatype should be int, but is %d.",
-                         static_cast<ge::DataType>(notifySendData->GetDataType())),
-               return false);
-
-    return true;
+    const auto *topkIdx = context.GetInputDesc(INPUT_TOPK_IDX_INDEX);
+    auto checkType = [nodeName](decltype(topkIdx) desc, ge::DataType expected, const char *name) {
+        OPS_ERR_IF(desc == nullptr, OPS_LOG_E(nodeName, "%s is null.", name), return false);
+        const auto dtype = desc->GetDataType();
+        OPS_ERR_IF(dtype != expected,
+            OPS_LOG_E(nodeName, "%s expected dtype %d, got %d.", name, static_cast<int>(expected),
+                static_cast<int>(dtype)),
+            return false);
+        return true;
+    };
+    return checkType(topkIdx, ge::DT_INT64, "topkIdx") &&
+           checkType(context.GetOutputDesc(OUTPUT_NUM_TOKEN_PER_RANK_INDEX), ge::DT_INT32, "numTokensPerRank") &&
+           checkType(context.GetOutputDesc(OUTPUT_NUM_TOKEN_PER_EXPERT_INDEX), ge::DT_INT32, "numTokensPerExpert") &&
+           checkType(context.GetOutputDesc(OUTPUT_IS_TOKEN_IN_RANK_INDEX), ge::DT_INT32, "isTokenInRank") &&
+           checkType(context.GetOutputDesc(OUTPUT_NOTIFY_SEND_DATA_INDEX), ge::DT_INT32, "notifySendData");
 }
 
 static bool CheckTensorShape(const gert::TilingContext &context, const char *nodeName)
@@ -178,21 +160,34 @@ static bool CheckTensorShape(const gert::TilingContext &context, const char *nod
     OPS_ERR_IF(topkIdxStorageShape == nullptr, OPS_LOG_E(nodeName, "topkIdxStorageShape is null."), return false);
 
     OPS_ERR_IF((topkIdxStorageShape->GetStorageShape().GetDimNum() != TWO_DIMS),
-               OPS_LOG_E(nodeName, "topkIdx must be 2-dimension, but get %lu dim.",
-                         topkIdxStorageShape->GetStorageShape().GetDimNum()),
-               return false);
+        OPS_LOG_E(nodeName, "topkIdx must be 2-dimension, but get %lu dim.",
+            topkIdxStorageShape->GetStorageShape().GetDimNum()),
+        return false);
 
     return true;
 }
 
-static ge::graphStatus TilingCheckTensor(const gert::TilingContext &context, const char *nodeName)
+// Every core allocates the same tables for its own token slice, so the busiest core decides
+// whether the launch fits. The send index buffer is allocated at the topk length.
+static ge::graphStatus CheckUbCapacity(const char *nodeName, const DispatchLayoutTilingData &tilingData,
+                                       uint32_t aivNum, uint64_t ubSize)
 {
-    OPS_ERR_IF(!CheckTensorDataType(context, nodeName), OPS_LOG_E(nodeName, "params dataType is invalid."),
-               return ge::GRAPH_FAILED);
-
-    OPS_ERR_IF(!CheckTensorShape(context, nodeName), OPS_LOG_E(nodeName, "params dataType is invalid."),
-               return ge::GRAPH_FAILED);
-
+    const uint64_t numTokens = tilingData.dispatchLayoutInfo.numTokens;
+    const uint64_t numRanks = tilingData.dispatchLayoutInfo.numRanks;
+    const uint64_t numExperts = tilingData.dispatchLayoutInfo.numExperts;
+    const uint64_t numTopk = tilingData.dispatchLayoutInfo.numTopk;
+    OPS_ERR_IF(aivNum == 0, OPS_LOG_E(nodeName, "Dispatch layout requires at least one AIV."), return ge::GRAPH_FAILED);
+    const uint64_t maxTempTokens = (numTokens + aivNum - 1) / aivNum;
+    const uint64_t topkBytes = Moe::AlignUbBytes(maxTempTokens * numTopk * sizeof(int64_t));
+    // Two buffers follow the topk length, two more follow the rank count.
+    const uint64_t ubNeed = topkBytes * 2 + Moe::AlignUbBytes(numRanks * sizeof(int32_t)) * 2 +
+        Moe::AlignUbBytes(numExperts * sizeof(int32_t)) + Moe::AlignUbBytes(maxTempTokens * numRanks * sizeof(int32_t));
+    OPS_ERR_IF(ubNeed > ubSize,
+        OPS_LOG_E(nodeName,
+            "UB size is too small for dispatch layout, need=%lu, ubSize=%lu, numTokens=%lu, "
+            "numRanks=%lu, numExperts=%lu, numTopk=%lu, maxTempTokens=%lu.",
+            ubNeed, ubSize, numTokens, numRanks, numExperts, numTopk, maxTempTokens),
+        return ge::GRAPH_FAILED);
     return ge::GRAPH_SUCCESS;
 }
 
@@ -205,13 +200,14 @@ static ge::graphStatus DispatchLayoutTilingFuncImpl(gert::TilingContext &context
     OPS_LOG_I(nodeName, "Enter NotifyDispatch tiling check func.");
 
     OPS_ERR_IF(GetAttrAndSetTilingData(context, nodeName, *tilingData) != ge::GRAPH_SUCCESS,
-               OPS_LOG_E(nodeName, "Get attr and set tiling data failed."), return ge::GRAPH_FAILED);
+        OPS_LOG_E(nodeName, "Get attr and set tiling data failed."), return ge::GRAPH_FAILED);
 
-    OPS_ERR_IF(TilingCheckTensor(context, nodeName) != ge::GRAPH_SUCCESS,
-               OPS_LOG_E(nodeName, "Tiling check param failed."), return ge::GRAPH_FAILED);
+    if (!CheckTensorDataType(context, nodeName) || !CheckTensorShape(context, nodeName)) {
+        return ge::GRAPH_FAILED;
+    }
 
     OPS_ERR_IF(SetWorkSpace(context, nodeName) != ge::GRAPH_SUCCESS,
-               OPS_LOG_E(nodeName, "Tiling set workspace failed."), return ge::GRAPH_FAILED);
+        OPS_LOG_E(nodeName, "Tiling set workspace failed."), return ge::GRAPH_FAILED);
 
     context.SetTilingKey(TILING_KEY_INT);
 
@@ -220,6 +216,10 @@ static ge::graphStatus DispatchLayoutTilingFuncImpl(gert::TilingContext &context
     uint32_t aivNum = ascendcPlatform.GetCoreNumAiv();
     uint64_t ubSize = 0UL;
     ascendcPlatform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubSize);
+
+    if (CheckUbCapacity(nodeName, *tilingData, aivNum, ubSize) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
 
     blockDim = aivNum;
     context.SetBlockDim(blockDim);

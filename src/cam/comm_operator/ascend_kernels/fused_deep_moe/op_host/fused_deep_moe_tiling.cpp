@@ -481,7 +481,15 @@ ge::graphStatus CheckXActiveMaskShape(const gert::TilingContext &context, const 
 {
     uint32_t batchSize = tilingData.fusedDeepMoeInfo.bs;
     const gert::StorageShape* xActiveMaskStorageShape = context.GetOptionalInputShape(
-    INPUT_SHARE_X_ACTIVE_MASK_INDEX);
+        INPUT_SHARE_X_ACTIVE_MASK_INDEX);
+    auto xActiveMaskTensor = context.GetOptionalInputTensor(INPUT_SHARE_X_ACTIVE_MASK_INDEX);
+    OPS_ERR_IF(xActiveMaskTensor == nullptr, OPS_LOG_E(nodeName, "xActiveMask tensor is null."),
+        return ge::GRAPH_FAILED);
+    // Kernel binds this as __gm__ bool* and copies batchSize bytes; a wider dtype under-reads
+    // and scrambles activeMaskBsCnt the same way the zb path documents.
+    OPS_ERR_IF((xActiveMaskTensor->GetDataType() != ge::DT_BOOL),
+        OPS_LOG_E(nodeName, "xActiveMask datatype is invalid, datatype should be bool, but is %d.",
+            static_cast<ge::DataType>(xActiveMaskTensor->GetDataType())), return ge::GRAPH_FAILED);
     OPS_ERR_IF(xActiveMaskStorageShape->GetStorageShape().GetDimNum() != ONE_DIMS,
         OPS_LOG_E(nodeName, " xActiveMask scale shape dims must be 1, but current dim num is %lu.",
             xActiveMaskStorageShape->GetStorageShape().GetDimNum()),
