@@ -1975,19 +1975,20 @@ public:
         return (epRankSize + INT32_COUNT_PER_BLOCK - 1) / INT32_COUNT_PER_BLOCK * INT32_COUNT_PER_BLOCK;
     }
 
-    __aicore__ inline uint32_t PrefixIndex(uint32_t index) const
-    {
-        return (index / epRankSize) * PrefixGroupStride() + index % epRankSize;
-    }
-
     CATLASS_DEVICE
     void GetCumSumLegacy(AscendC::LocalTensor<int32_t> &tokenPrefix, int64_t ubOffset)
     {
         auto statusTensor = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
+        const uint32_t prefixStride = PrefixGroupStride();
         int32_t tokenCount = 0;
-        for (uint32_t index = 0; index < expertCntUp; ++index) {
-            tokenCount += statusTensor.GetValue(index * INT32_COUNT_PER_BLOCK + 1);
-            tokenPrefix.SetValue(PrefixIndex(index), tokenCount);
+        uint32_t statusIndex = 1;
+        for (uint32_t group = 0; group < localExpertNum; ++group) {
+            const uint32_t groupBase = group * prefixStride;
+            for (uint32_t rank = 0; rank < epRankSize; ++rank) {
+                tokenCount += statusTensor.GetValue(statusIndex);
+                statusIndex += INT32_COUNT_PER_BLOCK;
+                tokenPrefix.SetValue(groupBase + rank, tokenCount);
+            }
         }
     }
 
@@ -2247,7 +2248,7 @@ public:
     // start that expert's recvToken without waiting for any later expert. base is the running sum of the
     // experts before this one; the return value is this expert's total.
     CATLASS_DEVICE
-    int32_t LoadGroupPrefix(uint32_t group, AscendC::LocalTensor<int32_t> &tokenPrefix,
+    int32_t LoadGroupPrefix(uint32_t group, AscendC::LocalTensor<int32_t> &groupPrefix,
                             int64_t ubOffset, int32_t base)
     {
         // Fast path for the core that published this expert. It already computed the prefix run and is
@@ -2256,7 +2257,7 @@ public:
         // what made the first prefix-wait expensive even on the publisher.
         if (ownPublishGroup >= 0 && static_cast<uint32_t>(ownPublishGroup) == group) {
             auto prefixDense = resource.ubBuf.template GetBufferByByte<int32_t>(RECV_PREFIX_DENSE_OFFSET);
-            AscendC::Adds(tokenPrefix[group * PrefixGroupStride()], prefixDense, base, epRankSize);
+            AscendC::Adds(groupPrefix, prefixDense, base, epRankSize);
             AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
             AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
             int32_t selfTotal = ownPrefixTotal;
@@ -2302,7 +2303,7 @@ public:
         AscendC::DataCopy(line, publishTensor, PrefixCopyInts());
         AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(0);
-        AscendC::Adds(tokenPrefix[group * PrefixGroupStride()], line[RECV_PREFIX_DATA_INDEX], base, epRankSize);
+        AscendC::Adds(groupPrefix, line[RECV_PREFIX_DATA_INDEX], base, epRankSize);
         AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
         int32_t expertTotal = line.GetValue(RECV_PREFIX_TOTAL_INDEX);
@@ -2314,16 +2315,16 @@ public:
 
     CATLASS_DEVICE
     void InitRecvRankCursor(AscendC::LocalTensor<int32_t> &rankCursor,
-                            AscendC::LocalTensor<int32_t> &tokenPrefix, uint32_t startRankId,
+                            AscendC::LocalTensor<int32_t> &groupPrefix, uint32_t expertStart,
                             uint32_t startTokenIdx, uint32_t endTokenIdx)
     {
+        uint32_t bucketBegin = expertStart;
         for (uint32_t rank = 0; rank < epRankSize; ++rank) {
-            uint32_t index = startRankId + rank;
-            uint32_t bucketBegin = index == 0 ? 0 : tokenPrefix.GetValue(PrefixIndex(index - 1));
-            uint32_t bucketEnd = tokenPrefix.GetValue(PrefixIndex(index));
+            const uint32_t bucketEnd = static_cast<uint32_t>(groupPrefix.GetValue(rank));
             uint32_t begin = startTokenIdx > bucketBegin ? startTokenIdx : bucketBegin;
             uint32_t end = endTokenIdx < bucketEnd ? endTokenIdx : bucketEnd;
             rankCursor.SetValue(rank, begin < end ? begin - bucketBegin : bucketEnd - bucketBegin);
+            bucketBegin = bucketEnd;
         }
     }
 
@@ -2399,9 +2400,9 @@ public:
     // move to the next rank instead of spinning: the ranks fill independently, so the token holding
     // us up is rarely the one that arrives next.
     CATLASS_DEVICE
-    bool RecvReadyRanks(GM_ADDR gmX1, uint32_t groupId, uint32_t startRankId, uint32_t endTokenIdx,
+    bool RecvReadyRanks(GM_ADDR gmX1, uint32_t groupId, uint32_t expertStart, uint32_t endTokenIdx,
                         uint32_t &curRecvTokenCount, AscendC::LocalTensor<int32_t> &rankCursor,
-                        AscendC::LocalTensor<int32_t> &tokenPrefix,
+                        AscendC::LocalTensor<int32_t> &groupPrefix,
                         AscendC::LocalTensor<int8_t> (&dataBuf)[BUFFER_NUM],
                         AscendC::LocalTensor<float> &flagBuf, AscendC::LocalTensor<float> &gatherBuf,
                         AscendC::LocalTensor<uint32_t> &flagPattern, AscendC::LocalTensor<float> &reduceWork,
@@ -2411,10 +2412,10 @@ public:
                         AscendC::DataCopyParams &payloadParams)
     {
         bool progressed = false;
+        // Restart at the expert boundary on every poll, including when the first ranks are empty.
+        uint32_t bucketBegin = expertStart;
         for (uint32_t rank = 0; rank < epRankSize; ++rank) {
-            uint32_t index = startRankId + rank;
-            uint32_t bucketBegin = index == 0 ? 0 : tokenPrefix.GetValue(PrefixIndex(index - 1));
-            uint32_t bucketEnd = tokenPrefix.GetValue(PrefixIndex(index));
+            const uint32_t bucketEnd = static_cast<uint32_t>(groupPrefix.GetValue(rank));
             uint32_t end = endTokenIdx < bucketEnd ? endTokenIdx : bucketEnd;
             uint32_t ordinalEnd = end > bucketBegin ? end - bucketBegin : 0;
             uint32_t winOffset = rank * moeExpertNumPerRank + groupId;
@@ -2443,6 +2444,7 @@ public:
                 ++curRecvTokenCount;
                 progressed = true;
             }
+            bucketBegin = bucketEnd;
         }
         return progressed;
     }
@@ -2516,8 +2518,9 @@ public:
     }
 
     CATLASS_DEVICE
-    void RecvToken(GM_ADDR gmX1, GM_ADDR gmX1Scale, uint32_t groupId, uint32_t startTokenIdx,
-                   uint32_t coreTokenCount, AscendC::LocalTensor<int32_t> &tokenPrefix, int64_t ubOffset)
+    void RecvToken(GM_ADDR gmX1, GM_ADDR gmX1Scale, uint32_t groupId, uint32_t expertStart,
+                   uint32_t startTokenIdx, uint32_t coreTokenCount,
+                   AscendC::LocalTensor<int32_t> &groupPrefix, int64_t ubOffset)
     {
         AscendC::LocalTensor<int32_t> rankCursor;
         AscendC::LocalTensor<int8_t> dataBuf[BUFFER_NUM];
@@ -2529,8 +2532,7 @@ public:
         LayoutRecvTokenScratch(ubOffset, rankCursor, dataBuf, flagBuf, gatherBuf, flagPattern, reduceWork, sumOut);
 
         uint32_t endTokenIdx = startTokenIdx + coreTokenCount;
-        uint32_t startRankId = groupId * epRankSize;
-        InitRecvRankCursor(rankCursor, tokenPrefix, startRankId, startTokenIdx, endTokenIdx);
+        InitRecvRankCursor(rankCursor, groupPrefix, expertStart, startTokenIdx, endTokenIdx);
 
         AscendC::DataCopyExtParams scaleParams = {1U, sizeof(float), 0U, 0U, 0U};
         // One strided read takes the 480B payload of every block: blockLen 15 blocks (480B), stride
@@ -2551,7 +2553,7 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(1);
         uint32_t curRecvTokenCount = 0;
         while (curRecvTokenCount < coreTokenCount) {
-            if (!RecvReadyRanks(gmX1, groupId, startRankId, endTokenIdx, curRecvTokenCount, rankCursor, tokenPrefix,
+            if (!RecvReadyRanks(gmX1, groupId, expertStart, endTokenIdx, curRecvTokenCount, rankCursor, groupPrefix,
                                 dataBuf, flagBuf, gatherBuf, flagPattern, reduceWork, sumOut, tokGlobal,
                                 expandXOutGlobal, scaleOut, scaleParams, payloadParams)) {
                 SPIN_WAIT_CYCLES();
@@ -2619,14 +2621,16 @@ public:
     {
         AscendC::GlobalTensor<int32_t> sendCountsGlobal;
         sendCountsGlobal.SetGlobalBuffer(reinterpret_cast<__gm__ int32_t *>(gmEpSendCount));
+        // DataCopyPad rounds each UB row up to 32 bytes and writes only its valid bytes to GM.
+        // With no row padding the entire table is one contiguous block.
+        const bool packed = epRankSize == PrefixGroupStride();
+        const uint32_t blockElems = packed ? expertCntUp : epRankSize;
         AscendC::DataCopyExtParams copyParams = {
-            1U, static_cast<uint32_t>(epRankSize * sizeof(int32_t)), 0U, 0U, 0U};
+            static_cast<uint16_t>(packed ? 1U : localExpertNum),
+            static_cast<uint32_t>(blockElems * sizeof(int32_t)), 0U, 0U, 0U};
         AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(0);
         AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(0);
-        for (uint32_t group = 0; group < localExpertNum; ++group) {
-            AscendC::DataCopyPad(sendCountsGlobal[group * epRankSize],
-                                 tokenPrefix[group * PrefixGroupStride()], copyParams);
-        }
+        AscendC::DataCopyPad(sendCountsGlobal, tokenPrefix, copyParams);
         AscendC::PipeBarrier<PIPE_ALL>();
     }
 
@@ -2668,7 +2672,8 @@ public:
                               CEIL_UP(static_cast<int64_t>(PrefixReplicateBytes())) +
                               PrefixExtraRecordBytes() + CEIL_UP(RECV_FLAG_STAGE_BYTES);
         auto tokenPrefix = resource.ubBuf.template GetBufferByByte<int32_t>(subUbOffset);
-        subUbOffset += static_cast<int64_t>(localExpertNum) * PrefixGroupStride() * sizeof(int32_t);
+        const uint32_t prefixStride = PrefixGroupStride();
+        subUbOffset += static_cast<int64_t>(localExpertNum) * prefixStride * sizeof(int32_t);
         // Scratch for one published record line, loaded per expert below.
         int64_t recordUbOffset = subUbOffset;
         subUbOffset += CEIL_UP(RECV_PREFIX_GROUP_STRIDE);
@@ -2697,6 +2702,8 @@ public:
         uint32_t maxCoreTokenCount = 0;
         int32_t prefixBase = 0;
         for (uint32_t groupId = 0; groupId < localExpertNum; ++groupId) {
+            // Both Adds paths and all scalar readers share this 32-byte-aligned UB row.
+            auto groupPrefix = tokenPrefix[groupId * prefixStride];
             uint32_t expertEnd;
             if (splitRecv) {
                 // Only this expert's own record is needed, so an early expert starts moving tokens while
@@ -2704,10 +2711,10 @@ public:
                 // the running prefix is exactly the last bucket boundary, so the caller does not need to
                 // read that word back: a scalar read right after the vector add stalls the scalar unit
                 // behind the vector pipe, and that stall showed up as a gap before recv-token.
-                prefixBase += LoadGroupPrefix(groupId, tokenPrefix, recordUbOffset, prefixBase);
+                prefixBase += LoadGroupPrefix(groupId, groupPrefix, recordUbOffset, prefixBase);
                 expertEnd = static_cast<uint32_t>(prefixBase);
             } else {
-                expertEnd = tokenPrefix.GetValue(PrefixIndex((groupId + 1) * epRankSize - 1));
+                expertEnd = static_cast<uint32_t>(groupPrefix.GetValue(epRankSize - 1));
             }
             uint32_t currentM = expertEnd - expertStart;
             uint32_t startTokenIdx;
@@ -2715,7 +2722,8 @@ public:
             GetRecvAssignment(expertStart, expertEnd, startCoreIdx, startTokenIdx, coreTokenCount);
             if (coreTokenCount > 0) {
                 maxCoreTokenCount = coreTokenCount > maxCoreTokenCount ? coreTokenCount : maxCoreTokenCount;
-                RecvToken(gmX1, gmX1Scale, groupId, startTokenIdx, coreTokenCount, tokenPrefix, subUbOffset);
+                RecvToken(gmX1, gmX1Scale, groupId, expertStart, startTokenIdx, coreTokenCount,
+                          groupPrefix, subUbOffset);
             }
 
             // Every receive core notifies every expert, including empty assignments.
