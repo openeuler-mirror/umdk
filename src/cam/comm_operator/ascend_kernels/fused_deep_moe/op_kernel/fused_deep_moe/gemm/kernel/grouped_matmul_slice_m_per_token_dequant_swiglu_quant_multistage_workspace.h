@@ -2463,45 +2463,54 @@ public:
 
     // Each core clears only the tokens it received, after its receive loop for all experts has ended.
     CATLASS_DEVICE
-    void ClearRecvTokenFlags(AscendC::LocalTensor<int32_t> &tokenPrefix, int64_t ubOffset)
+    void ClearRecvTokenFlags(AscendC::LocalTensor<int32_t> &tokenPrefix, int64_t ubOffset,
+                             uint32_t maxCoreTokenCount)
     {
-        int64_t flagOffset = ubOffset + CEIL_UP(epRankSize * sizeof(int32_t)) +
-                             BUFFER_NUM * CEIL_UP(blockCntPerToken * SPLIT_BLOCK_DATA_SIZE);
-        auto zeros = resource.ubBuf.template GetBufferByByte<float>(flagOffset);
-        AscendC::Duplicate<float>(zeros, 0.0f, blockCntPerToken * UB_BLOCK_SIZE / sizeof(float));
+        // RecvToken has drained both payload buffers. Reuse dataBuf[0] after rankCursor:
+        // 480 bytes per block can stage 15 tokens' worth of 32-byte flag tails.
+        static_assert(SPLIT_BLOCK_FLAG_BYTES == UB_BLOCK_SIZE);
+        constexpr uint32_t maxBatch = SPLIT_BLOCK_DATA_SIZE / UB_BLOCK_SIZE;
+        const uint32_t batchTokens = maxCoreTokenCount < maxBatch ? maxCoreTokenCount : maxBatch;
+        const int64_t dataOffset = ubOffset + CEIL_UP(epRankSize * sizeof(int32_t));
+        auto zeros = resource.ubBuf.template GetBufferByByte<float>(dataOffset);
+        AscendC::Duplicate<float>(zeros, 0.0f, batchTokens * blockCntPerToken * UB_BLOCK_SIZE / sizeof(float));
         AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(0);
-        AscendC::DataCopyParams clearParams{static_cast<uint16_t>(blockCntPerToken), 1U, 0U,
-                                             static_cast<uint16_t>(SPLIT_BLOCK_DATA_SIZE / UB_BLOCK_SIZE)};
+        AscendC::DataCopyParams clearParams{1U, 1U, 0U, static_cast<uint16_t>(SPLIT_BLOCK_DATA_SIZE / UB_BLOCK_SIZE)};
         AscendC::GlobalTensor<float> flags;
+        GM_ADDR window = GetWindAddrByRankId(epRankId);
+        const uint32_t prefixStride = PrefixGroupStride();
         uint32_t expertStart = 0;
         uint32_t startCoreIdx = 0;
         for (uint32_t groupId = 0; groupId < localExpertNum; ++groupId) {
-            uint32_t expertEnd = static_cast<uint32_t>(
-                tokenPrefix.GetValue(PrefixIndex((groupId + 1) * epRankSize - 1)));
+            const uint32_t groupBase = groupId * prefixStride;
+            const uint32_t expertEnd = static_cast<uint32_t>(tokenPrefix.GetValue(groupBase + epRankSize - 1));
             uint32_t startTokenIdx;
             uint32_t coreTokenCount;
             GetRecvAssignment(expertStart, expertEnd, startCoreIdx, startTokenIdx, coreTokenCount);
-            uint32_t endTokenIdx = startTokenIdx + coreTokenCount;
-            for (uint32_t rank = 0; rank < epRankSize; ++rank) {
-                uint32_t index = groupId * epRankSize + rank;
-                uint32_t bucketBegin = index == 0 ? 0
-                    : static_cast<uint32_t>(tokenPrefix.GetValue(PrefixIndex(index - 1)));
-                uint32_t bucketEnd = static_cast<uint32_t>(tokenPrefix.GetValue(PrefixIndex(index)));
-                uint32_t begin = startTokenIdx > bucketBegin ? startTokenIdx : bucketBegin;
-                uint32_t end = endTokenIdx < bucketEnd ? endTokenIdx : bucketEnd;
-                if (begin >= end) {
-                    continue;
-                }
-                uint32_t winOffset = rank * moeExpertNumPerRank + groupId;
-                GM_ADDR wAddr = GetWindAddrByRankId(epRankId) + winOffset * expertPerSizeOnWin;
-                for (uint32_t j = begin - bucketBegin; j < end - bucketBegin; ++j) {
-                    flags.SetGlobalBuffer((__gm__ float *)(wAddr + j * hCommuSize + SPLIT_BLOCK_DATA_SIZE));
-                    AscendC::DataCopy(flags, zeros, clearParams);
-                }
-            }
+            // Advance the same rotation as RecvCoreFunc even when this core owns no tokens.
+            uint32_t bucketBegin = expertStart;
             startCoreIdx = (startCoreIdx + expertEnd - expertStart) % recvCoreNum;
             expertStart = expertEnd;
+            if (coreTokenCount == 0) {
+                continue;
+            }
+            const uint32_t endTokenIdx = startTokenIdx + coreTokenCount;
+            for (uint32_t rank = 0; rank < epRankSize && bucketBegin < endTokenIdx; ++rank) {
+                const uint32_t bucketEnd = static_cast<uint32_t>(tokenPrefix.GetValue(groupBase + rank));
+                const uint32_t begin = startTokenIdx > bucketBegin ? startTokenIdx : bucketBegin;
+                const uint32_t end = endTokenIdx < bucketEnd ? endTokenIdx : bucketEnd;
+                // Flag tails stay 512 bytes apart across tokens only within this rank/expert bucket.
+                for (uint32_t j = begin; j < end; j += batchTokens) {
+                    const uint32_t count = end - j < batchTokens ? end - j : batchTokens;
+                    const uint32_t winOffset = rank * moeExpertNumPerRank + groupId;
+                    GM_ADDR wAddr = window + winOffset * expertPerSizeOnWin + (j - bucketBegin) * hCommuSize;
+                    flags.SetGlobalBuffer((__gm__ float *)(wAddr + SPLIT_BLOCK_DATA_SIZE));
+                    clearParams.blockCount = static_cast<uint16_t>(count * blockCntPerToken);
+                    AscendC::DataCopy(flags, zeros, clearParams);
+                }
+                bucketBegin = bucketEnd;
+            }
         }
         AscendC::PipeBarrier<PIPE_MTE3>();
     }
@@ -2685,6 +2694,7 @@ public:
         auto notifyTensor = resource.ubBuf.template GetBufferByByte<int32_t>(notifyUbOffset);
         uint32_t startCoreIdx = 0;
         uint32_t expertStart = 0;
+        uint32_t maxCoreTokenCount = 0;
         int32_t prefixBase = 0;
         for (uint32_t groupId = 0; groupId < localExpertNum; ++groupId) {
             uint32_t expertEnd;
@@ -2704,6 +2714,7 @@ public:
             uint32_t coreTokenCount;
             GetRecvAssignment(expertStart, expertEnd, startCoreIdx, startTokenIdx, coreTokenCount);
             if (coreTokenCount > 0) {
+                maxCoreTokenCount = coreTokenCount > maxCoreTokenCount ? coreTokenCount : maxCoreTokenCount;
                 RecvToken(gmX1, gmX1Scale, groupId, startTokenIdx, coreTokenCount, tokenPrefix, subUbOffset);
             }
 
@@ -2712,7 +2723,9 @@ public:
             startCoreIdx = (startCoreIdx + currentM) % recvCoreNum;
             expertStart = expertEnd;
         }
-        ClearRecvTokenFlags(tokenPrefix, subUbOffset);
+        if (maxCoreTokenCount > 0) {
+            ClearRecvTokenFlags(tokenPrefix, subUbOffset, maxCoreTokenCount);
+        }
         if (recvCoreIdx == 0) {
             PublishEpSendCount(gmEpSendCount, tokenPrefix);
         }
