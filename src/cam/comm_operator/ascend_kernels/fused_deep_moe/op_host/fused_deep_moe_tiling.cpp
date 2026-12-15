@@ -641,14 +641,19 @@ static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &contex
     auto quantModePtr = attrs->GetAttrPointer<int64_t>(ATTR_QUANT_MODE_INDEX);
     auto globalBsPtr = attrs->GetAttrPointer<int64_t>(ATTR_GLOBAL_BS_INDEX);
 
+    OPS_ERR_IF(*epRankSizePtr <= 0 || *epRankSizePtr > UINT32_MAX,
+        OPS_LOG_E(nodeName, "epRankSize is out of valid range."),
+        return ge::GRAPH_FAILED);
+
+    OPS_ERR_IF(*epRankIdPtr < 0 || *epRankIdPtr >= *epRankSizePtr,
+        OPS_LOG_E(nodeName, "epRankId must be in [0, epRankSize)."),
+        return ge::GRAPH_FAILED);
+
     uint32_t epRankSize = static_cast<uint32_t>(*epRankSizePtr);
     uint32_t epRankId = static_cast<uint32_t>(*epRankIdPtr);
     uint32_t moeExpertNum = static_cast<uint32_t>(*moeExpertNumPtr);
     uint32_t moeExpertNumPerRank = moeExpertNum / epRankSize;
 
-    OPS_ERR_IF(epRankSize <= 0, OPS_LOG_E(nodeName, "epRankSize must > 0."), return ge::GRAPH_FAILED);
-    OPS_ERR_IF(epRankId < 0, OPS_LOG_E(nodeName, "epRankId must >= 0."), return ge::GRAPH_FAILED);
-    OPS_ERR_IF(epRankId >= epRankSize, OPS_LOG_E(nodeName, "epRankId must < epRankSize."), return ge::GRAPH_FAILED);
     OPS_ERR_IF(moeExpertNum > MAX_MOE_EXERT_NUM, OPS_LOG_E(nodeName, "moeExpertNum must <= %u.", MAX_MOE_EXERT_NUM),
         return ge::GRAPH_FAILED);
     OPS_ERR_IF(moeExpertNumPerRank * epRankSize > MAX_MOE_EXERT_NUM,

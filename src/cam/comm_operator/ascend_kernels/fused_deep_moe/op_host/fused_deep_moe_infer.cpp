@@ -70,6 +70,7 @@ static ge::graphStatus InferShape(gert::InferShapeContext *context)
         return ge::GRAPH_FAILED);
     OPS_ERR_IF(epRankSizePtr == nullptr, OPS_LOG_E(nodeName, "epRankSizePtr is nullptr."), return ge::GRAPH_FAILED);
     uint32_t epRankSize = static_cast<uint32_t>(*epRankSizePtr);
+    OPS_ERR_IF(epRankSize == 0, OPS_LOG_E(nodeName, "epRankSize must > 0."), return ge::GRAPH_FAILED);
     uint32_t moeExpertNum = static_cast<uint32_t>(*moeExpertNumPtr);
 
     expertTokenNumsShape->SetDim(0, moeExpertNum / epRankSize);
