@@ -445,7 +445,8 @@ public:
     };
 
     CATLASS_DEVICE
-    BlockQuantW8A8(Arch::Resource<ArchTag> const &resource, Params const &params_) : params(params_)
+    BlockQuantW8A8(Arch::Resource<ArchTag> const &resource, Params const &params_, bool isSharedExpert = false)
+        : params(params_)
     {
         int64_t ubOffset = 0;
         tileRow = params_.tileRow;
@@ -473,7 +474,8 @@ public:
         ubInputRightHalf = ubAbs;
         ubQuantF32 = ubAbs;
         ubQuantS32 = ubAbs.ReinterpretCast<int32_t>();
-        ubQuantF16 = ubAbs.ReinterpretCast<half>();
+        // Shared W8A8 reuses ubInput after ReduceMax to keep the FP16 cast separate from its INT32 source.
+        ubQuantF16 = isSharedExpert ? ubInput.ReinterpretCast<half>() : ubAbs.ReinterpretCast<half>();
 
         AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(0);
         AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(0);
@@ -510,6 +512,12 @@ public:
         for (uint32_t loopIdx = subblockIdx; loopIdx < tileLoops; loopIdx += subblockNum) {
             auto tileCoord = epilogueTileSwizzle.GetTileCoord(loopIdx);
             auto actualTileShape = epilogueTileSwizzle.GetActualTileShape(tileCoord);
+            // Only the valid rows of a tail tile are loaded from GM.
+            const uint32_t validRows = actualTileShape.row();
+            if (validRows == 0) {
+                continue;
+            }
+            const uint32_t validCount = validRows * tileColumn;
             auto tileOffsetInBlock = tileCoord * tileShape;
             auto tileOffset = blockOffset + tileOffsetInBlock;
 
@@ -526,40 +534,40 @@ public:
             AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
 
             AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
-            AscendC::Mul(ubInput, ubInput, ubInputRightHalf, tileCount);
+            AscendC::Mul(ubInput, ubInput, ubInputRightHalf, validCount);
             AscendC::PipeBarrier<PIPE_V>();
-            AscendC::Abs(ubAbs, ubInput, tileCount);
+            AscendC::Abs(ubAbs, ubInput, validCount);
             AscendC::PipeBarrier<PIPE_V>();
 
-            for (uint32_t rowIdx = 0; rowIdx < tileRow; ++rowIdx) {
+            for (uint32_t rowIdx = 0; rowIdx < validRows; ++rowIdx) {
                 AscendC::Max(ubMax[rowIdx * halfTileColumn], ubAbs[rowIdx * tileColumn],
                     ubAbs[rowIdx * tileColumn + halfTileColumn], halfTileColumn);
             }
 
             AscendC::PipeBarrier<PIPE_V>();
             // ubInput is dead after this and is reused as ReduceMax's work buffer below.
-            AscendC::Muls(ubInputTmp, ubInput, 127.f, tileCount);
+            AscendC::Muls(ubInputTmp, ubInput, 127.f, validCount);
             AscendC::PipeBarrier<PIPE_V>();
 
             // Rows of ubMax are halfTileColumn floats apart. The host guarantees that stride is
             // a whole number of 64-float vector repeats, which both keeps every ReduceMax source
             // address aligned and keeps the reduction free of a trailing partial repeat. Each row
             // also gets its own slice of the work buffer so the calls carry no mutual dependency.
-            for (uint32_t rowIdx = 0; rowIdx < tileRow; ++rowIdx) {
+            for (uint32_t rowIdx = 0; rowIdx < validRows; ++rowIdx) {
                 AscendC::ReduceMax<float>(ubReduceMax[rowIdx * REDUCE_MAX_DST_STRIDE],
                     ubMax[rowIdx * halfTileColumn], ubInput[rowIdx * halfTileColumn], halfTileColumn, false);
             }
             AscendC::PipeBarrier<PIPE_V>();
 
-            // Gather the per-row maxima back into tileRow contiguous floats: one element per
+            // Gather the per-row maxima back into validRows contiguous floats: one element per
             // repeat, with the source advancing one 32B block (REDUCE_MAX_DST_STRIDE floats).
-            AscendC::WholeReduceMax(ubQuantScale, ubReduceMax, 1, tileRow, 1, 1, 1,
+            AscendC::WholeReduceMax(ubQuantScale, ubReduceMax, 1, validRows, 1, 1, 1,
                 AscendC::ReduceOrder::ORDER_ONLY_VALUE);
             AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
             AscendC::PipeBarrier<PIPE_V>();
 
             AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(0);
-            AscendC::Muls(ubDequantScale, ubQuantScale, 1.0f / 127.0f, tileRow);
+            AscendC::Muls(ubDequantScale, ubQuantScale, 1.0f / 127.0f, validRows);
             AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(0);
 
             auto dequantScaleTileOffset = tileOffset.template GetCoordByAxis<0>();
@@ -576,20 +584,20 @@ public:
             AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(0);
 
             AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
-            for (uint32_t rowIdx = 0; rowIdx < tileRow; ++rowIdx) {
+            for (uint32_t rowIdx = 0; rowIdx < validRows; ++rowIdx) {
                 AscendC::Muls(ubQuantF32[rowIdx * tileColumn], ubInputTmp[rowIdx * tileColumn],
                     1.f / ubReduceMax.GetValue(rowIdx * REDUCE_MAX_DST_STRIDE), tileColumn);
             }
 
             AscendC::PipeBarrier<PIPE_V>();
-            AscendC::Cast(ubQuantS32, ubQuantF32, AscendC::RoundMode::CAST_RINT, tileCount);
+            AscendC::Cast(ubQuantS32, ubQuantF32, AscendC::RoundMode::CAST_RINT, validCount);
             AscendC::PipeBarrier<PIPE_V>();
             AscendC::SetDeqScale(static_cast<half>(1.0));
-            AscendC::Cast(ubQuantF16, ubQuantS32, AscendC::RoundMode::CAST_RINT, tileCount);
+            AscendC::Cast(ubQuantF16, ubQuantS32, AscendC::RoundMode::CAST_RINT, validCount);
             AscendC::PipeBarrier<PIPE_V>();
 
             AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(1);
-            AscendC::Cast(ubOutput, ubQuantF16, AscendC::RoundMode::CAST_RINT, tileCount);
+            AscendC::Cast(ubOutput, ubQuantF16, AscendC::RoundMode::CAST_RINT, validCount);
             AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(1);
             AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(0);
             auto gmTileOutput = gmOutput[params.layoutOutput.GetOffset(tileOffset)];
@@ -2961,7 +2969,6 @@ public:
         auto gmShareSwigluOutput = reinterpret_cast<__gm__ float *>(params.gmShareSwigluOut);
 
         BlockScheduler blockScheduler;
-        BlockEpilogue blockEpilogue(resource);
         uint32_t stageId = 0;
         uint32_t target = 1;
         uint32_t startCoreIdx = 0;
@@ -2983,21 +2990,25 @@ public:
             gmShareSwigluOutput, layoutD
         };
         blockScheduler.Update(inGroupProblemShape, L1TileShape::ToCoordMN());
-        blockEpilogue.UpdateParams(epilogueParams);
         uint32_t coreLoops = blockScheduler.GetCoreLoops();
         GemmCoord blockShapeMNK = L1TileShape::ToCoord();
         uint32_t startLoopIdx = ((compCoreIdx < startCoreIdx) ? (compCoreIdx + aiCoreGroupNum) : compCoreIdx)
                                     - startCoreIdx;
-        for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += aiCoreGroupNum) {
-            GemmCoord blockCoordMNK = blockScheduler.GetBlockCoord(loopIdx);
-            GemmCoord actualBlockShapeMNK = blockScheduler.GetActualBlockShape(blockCoordMNK);
-            CheckSyncFlag(statusDataSpaceGm + SOFT_SYNC_OFFSET, static_cast<uint8_t>(compCoreIdx), target);
-            target += 1;
-            blockEpilogue(blockShapeMNK, blockCoordMNK, actualBlockShapeMNK);
+        // Consume the epilogue's event flags before the quantizer reuses their IDs.
+        {
+            BlockEpilogue blockEpilogue(resource);
+            blockEpilogue.UpdateParams(epilogueParams);
+            for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += aiCoreGroupNum) {
+                GemmCoord blockCoordMNK = blockScheduler.GetBlockCoord(loopIdx);
+                GemmCoord actualBlockShapeMNK = blockScheduler.GetActualBlockShape(blockCoordMNK);
+                CheckSyncFlag(statusDataSpaceGm + SOFT_SYNC_OFFSET, static_cast<uint8_t>(compCoreIdx), target);
+                target += 1;
+                blockEpilogue(blockShapeMNK, blockCoordMNK, actualBlockShapeMNK);
+            }
+            AscendC::PipeBarrier<PIPE_ALL>();
+            AscendC::SyncAll<false>();
+            AscendC::PipeBarrier<PIPE_ALL>();
         }
-        AscendC::PipeBarrier<PIPE_ALL>();
-        AscendC::SyncAll<false>();
-        AscendC::PipeBarrier<PIPE_ALL>();
 
         totalTokenCount = axisBS;
         uint32_t n = params.shareN;
@@ -3019,7 +3030,7 @@ public:
             BlockQuantW4A8<ArchTag> blockQuant(resource, quantParams);
             coreLoops = RunQuantTiles(blockQuant, quantShape, quantBlockShape, startLoopIdx, aiCoreGroupNum);
         } else {
-            BlockQuantW8A8<ArchTag> blockQuant(resource, quantParams);
+            BlockQuantW8A8<ArchTag> blockQuant(resource, quantParams, /*isSharedExpert=*/true);
             coreLoops = RunQuantTiles(blockQuant, quantShape, quantBlockShape, startLoopIdx, aiCoreGroupNum);
         }
         startCoreIdx = (startCoreIdx + coreLoops) % aiCoreGroupNum;

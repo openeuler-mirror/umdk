@@ -391,8 +391,8 @@ Fused computation-communication operator on the Zero-Buffer (SHMEM) path, mergin
 |x_active_mask|Tensor?|Optional|Shape: `(batch_size)`, dtype bool, values in `[true, false]`, true values must come before false values|Mask for dispatch; true means the token is dispatched, false means not|
 |gmm1_bias|Tensor[]|Required for W4A8|Coupling mode: 1 Tensor of shape `(local_expert_num, gmm1_hidden_size)`; separated mode: `local_expert_num` Tensors each of shape `(gmm1_hidden_size)`; dtype `torch.float32`|W4A8 dequant compensation matrix, `8.0 × Σ(INT4 weight) × weight_scale`; pass an empty TensorList for W8A8|
 |gmm2_bias|Tensor[]|Required for W4A8|Coupling mode: 1 Tensor of shape `(local_expert_num, token_length)`; separated mode: `local_expert_num` Tensors each of shape `(token_length)`; dtype `torch.float32`|W4A8 dequant compensation matrix, `8.0 × Σ(INT4 weight) × weight_scale`; pass an empty TensorList for W8A8|
-|share_gmm1_bias|Tensor?|Optional|Shape: `(share_mm1_hidden_size)`, dtype `torch.float32`|W4A8 dequant compensation matrix for shared expert MM1|
-|share_gmm2_bias|Tensor?|Optional|Shape: `(token_length)`, dtype `torch.float32`|W4A8 dequant compensation matrix for shared expert MM2|
+|share_gmm1_bias|Tensor?|Required when W4A8 + shared expert|Shape: `(share_mm1_hidden_size)`, dtype `torch.float32`|W4A8 dequant compensation matrix for shared expert MM1|
+|share_gmm2_bias|Tensor?|Required when W4A8 + shared expert|Shape: `(token_length)`, dtype `torch.float32`|W4A8 dequant compensation matrix for shared expert MM2|
 |group_ep|str|Required|Pass empty string `""` on the Zero-Buffer path|HCCL communication group name (reserved; the data plane uses SHMEM direct writes, no real communication domain needed)|
 |ep_rank_size|int|Required|> 0, and `moe_expert_num_per_rank * ep_rank_size <= 512`|EP group size|
 |ep_rank_id|int|Required|Range: `[0, ep_rank_size)`|Rank id in the communication group|
@@ -423,7 +423,7 @@ Returns a Tuple of 3 Tensors: `output`, `share_output`, `expert_token_nums`.
  - Required: `moe_expert_num_per_rank * ep_rank_size <= 512`
  - Required: `global_bs >= 0` and `global_bs % ep_rank_size == 0` (when 0 is passed, it is computed as `batch_size * ep_rank_size`)
  - Required: gmm1_weight, gmm1_weight_scale, gmm2_weight, gmm2_weight_scale must be in the same mode (coupling or separated)
-8. W4A8 mode: gmm1_bias and gmm2_bias must be provided, and W4A8 is auto-detected by their presence (`EXEC_FLAG_W4A8`); pass an empty TensorList in W8A8 mode.
+8. W4A8 mode: gmm1_bias and gmm2_bias must be provided, and W4A8 is auto-detected by their presence (`EXEC_FLAG_W4A8`); pass an empty TensorList in W8A8 mode. When the shared expert is also enabled, share_gmm1_bias (shape `(share_mm1_hidden_size)`, float32) and share_gmm2_bias (shape `(token_length)`, float32) are required. Tiling validation fails if either shared expert bias is missing or has the wrong shape.
 9. Shared expert: if share_gmm1_weight is provided, share_gmm1_weight_scale, share_gmm2_weight, share_gmm2_weight_scale must exist at the same time; the shared scale dtypes must match the routed expert side.
 10. Smooth quant: if expert_smooth_scales (shape `(moe_expert_num, token_length)`, float32) is provided, share_smooth_scales (shape `(token_length)`, float32) must also exist when the shared expert is enabled.
 11. x_active_mask: if provided, shape must be `(batch_size)` and true values must come before false values.
