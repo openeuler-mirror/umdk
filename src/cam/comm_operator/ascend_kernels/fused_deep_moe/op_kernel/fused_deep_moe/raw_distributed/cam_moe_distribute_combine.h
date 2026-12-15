@@ -635,7 +635,8 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
         SumParams params{1, inner, axisBS_};
         Sum(sumOutTensor, tempTensor, params);
         SyncFunc<AscendC::HardEvent::V_S>();
-        activeMaskBsCnt_ = static_cast<int32_t>(sumOutTensor.GetValue(0));
+        uint32_t cnt = static_cast<uint32_t>(static_cast<int32_t>(sumOutTensor.GetValue(0)));
+        activeMaskBsCnt_ = (cnt > axisBS_) ? axisBS_ : cnt;
     }
 }
 
@@ -991,7 +992,8 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::LocalWindow
         const uint32_t tokenBase = index;
         uint32_t pending = 0;
         for (uint32_t i = 0; i < axisK_; i++) {
-            pending |= static_cast<uint32_t>(expertIdsLocal.GetValue(tokenBase + i) >= 0) << i;
+            const int32_t expertId = expertIdsLocal.GetValue(tokenBase + i);
+            pending |= static_cast<uint32_t>(expertId >= 0 && expertId < static_cast<int32_t>(moeSendNum_)) << i;
         }
         // Fold a slot the moment it lands instead of waiting for the whole topk first.
         //

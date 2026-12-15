@@ -23,6 +23,7 @@
 #include "graph/utils/type_utils.h"
 #include "register/op_def_registry.h"
 #include "tiling/platform/platform_ascendc.h"
+#include "tiling_args.h"
 #include "../op_kernel/notify_dispatch_zb_tiling.h"
 
 #include "platform/platform_infos_def.h"
@@ -52,6 +53,8 @@ constexpr uint32_t KERNEL_USE_WORKSPACE = 1 * 1024 * 1024;
 constexpr uint32_t KERNEL_A2_ARG_SIZE = 1 * 1024 * 1024;
 constexpr int32_t HCCL_BUFFER_SIZE_DEFAULT = 200 * 1024 * 1024;  // Bytes
 constexpr uint64_t MB_SIZE = 1024UL * 1024UL;
+constexpr uint64_t RECV_TOKENS_TABLE_NUM = 4;
+constexpr uint64_t RECV_TOKENS_SUM_BYTES = 32;
 
 constexpr static int TILING_KEY_INT_ZB = 223;
 constexpr static int TILING_KEY_A2_TYPE = 100;
@@ -123,44 +126,25 @@ static ge::graphStatus SetWorkSpace(gert::TilingContext *context, const char *no
     workSpaces[0] = SYSTEM_NEED_WORKSPACE + KERNEL_USE_WORKSPACE + KERNEL_A2_ARG_SIZE;
     return ge::GRAPH_SUCCESS;
 }
+
 static bool CheckTensorDataType(gert::TilingContext *context, const char *nodeName)
 {
-    auto numTokensPerExpert = context->GetInputDesc(INPUT_NUM_TOKENS_PER_EXPERT_INDEX);
-    OP_TILING_CHECK(numTokensPerExpert == nullptr, OP_LOGE(nodeName, "numTokensPerExpert is null."), return false);
-    OP_TILING_CHECK(
-        (numTokensPerExpert->GetDataType() != ge::DT_BF16) && (numTokensPerExpert->GetDataType() != ge::DT_FLOAT16) &&
-        (numTokensPerExpert->GetDataType() != ge::DT_FLOAT) && (numTokensPerExpert->GetDataType() != ge::DT_INT32),
-        OP_LOGE(
-            nodeName,
-            "numTokensPerExpert datatype is invalid, datatype should be bf16 or float16 or float or int, but is %d.",
-            static_cast<ge::DataType>(numTokensPerExpert->GetDataType())),
-        return false);
-    auto recvData = context->GetOutputDesc(OUTPUT_RECV_DATA_INDEX);
-    OP_TILING_CHECK(recvData == nullptr, OP_LOGE(nodeName, "recvData is null."), return false);
-    OP_TILING_CHECK(
-        (recvData->GetDataType() != ge::DT_BF16) && (recvData->GetDataType() != ge::DT_FLOAT16) &&
-        (recvData->GetDataType() != ge::DT_FLOAT) && (recvData->GetDataType() != ge::DT_INT32),
-        OP_LOGE(nodeName,
-            "recvData datatype is invalid, datatype should be bf16 or float16 or float or int, but is %d.",
-            static_cast<ge::DataType>(recvData->GetDataType())),
-        return false);
-    auto totalRecvToken = context->GetOutputDesc(OUTPUT_TOTAL_RECV_TOKEN_INDEX);
-    OP_TILING_CHECK(totalRecvToken == nullptr, OP_LOGE(nodeName, "totalRecvToken is null."), return false);
-    OP_TILING_CHECK(
-        (totalRecvToken->GetDataType() != ge::DT_BF16) && (totalRecvToken->GetDataType() != ge::DT_FLOAT16) &&
-        (totalRecvToken->GetDataType() != ge::DT_FLOAT) && (totalRecvToken->GetDataType() != ge::DT_INT32),
-        OP_LOGE(nodeName,
-            "totalRecvToken datatype is invalid, datatype should be bf16 or float16 or float or int, but is %d.",
-            static_cast<ge::DataType>(totalRecvToken->GetDataType())),
-        return false);
-    auto maxBS = context->GetOutputDesc(OUTPUT_MAX_BS_INDEX);
-    OP_TILING_CHECK(maxBS == nullptr, OP_LOGE(nodeName, "maxBS is null."), return false);
-    OP_TILING_CHECK(
-        (maxBS->GetDataType() != ge::DT_BF16) && (maxBS->GetDataType() != ge::DT_FLOAT16) &&
-        (maxBS->GetDataType() != ge::DT_FLOAT) && (maxBS->GetDataType() != ge::DT_INT32),
-        OP_LOGE(nodeName, "maxBS datatype is invalid, datatype should be bf16 or float16 or float or int, but is %d.",
-            static_cast<ge::DataType>(maxBS->GetDataType())),
-        return false);
+    const auto *numTokensPerExpert = context->GetInputDesc(INPUT_NUM_TOKENS_PER_EXPERT_INDEX);
+    auto checkType = [=](decltype(numTokensPerExpert) desc, const char *name) {
+        OP_TILING_CHECK(desc == nullptr, OP_LOGE(nodeName, "%s is null.", name), return false);
+        const auto dtype = desc->GetDataType();
+        OP_TILING_CHECK(
+            dtype != ge::DT_BF16 && dtype != ge::DT_FLOAT16 && dtype != ge::DT_FLOAT && dtype != ge::DT_INT32,
+            OP_LOGE(nodeName, "%s must be bf16, float16, float or int32, got %d.", name, static_cast<int>(dtype)),
+            return false);
+        return true;
+    };
+    if (!checkType(numTokensPerExpert, "numTokensPerExpert") ||
+        !checkType(context->GetOutputDesc(OUTPUT_RECV_DATA_INDEX), "recvData") ||
+        !checkType(context->GetOutputDesc(OUTPUT_TOTAL_RECV_TOKEN_INDEX), "totalRecvToken") ||
+        !checkType(context->GetOutputDesc(OUTPUT_MAX_BS_INDEX), "maxBS")) {
+        return false;
+    }
     auto recvTokensPerExpert = context->GetOutputDesc(OUTPUT_RECV_TOKENS_PER_EXPERT_INDEX);
     OP_TILING_CHECK(recvTokensPerExpert == nullptr, OP_LOGE(nodeName, "recvTokensPerExpert is null."), return false);
     OP_TILING_CHECK((recvTokensPerExpert->GetDataType() != ge::DT_INT64),
@@ -176,9 +160,20 @@ static bool CheckTensorDataType(gert::TilingContext *context, const char *nodeNa
     return true;
 }
 
-static ge::graphStatus TilingCheckTensor(gert::TilingContext *context, const char *nodeName)
+// ReloadRecvData keeps the whole experts-by-ranks table in UB for the rest of the kernel, and the
+// block that runs BuildTotalRecvTokens adds four expert tables on top of it. That block is the peak.
+static ge::graphStatus CheckUbCapacity(const char *nodeName, const NotifyDispatchZbTilingData &tilingData,
+    uint64_t ubSize)
 {
-    OP_TILING_CHECK(!CheckTensorDataType(context, nodeName), OP_LOGE(nodeName, "params dataType is invalid."),
+    const uint64_t numExperts = tilingData.notifyDispatchInfo.sendCount;
+    const uint64_t rankSize = tilingData.notifyDispatchInfo.rankSize;
+    const uint64_t recvDataBytes = Moe::AlignUbBytes(numExperts * rankSize * sizeof(int32_t));
+    const uint64_t expertBytes = Moe::AlignUbBytes(numExperts * sizeof(int32_t));
+    const uint64_t ubNeed = recvDataBytes + expertBytes * RECV_TOKENS_TABLE_NUM + RECV_TOKENS_SUM_BYTES;
+    OP_TILING_CHECK(ubNeed > ubSize,
+        OP_LOGE(nodeName,
+            "UB size is too small for notify dispatch zb, need=%lu, ubSize=%lu, sendCount=%lu, rankSize=%lu.",
+            ubNeed, ubSize, numExperts, rankSize),
         return ge::GRAPH_FAILED);
     return ge::GRAPH_SUCCESS;
 }
@@ -191,8 +186,9 @@ static ge::graphStatus NotifyDispatchZbTilingFuncImpl(gert::TilingContext *conte
     OP_LOGI(nodeName, "Enter NotifyDispatchZb tiling check func.");
     OP_TILING_CHECK(GetAttrAndSetTilingData(context, nodeName, *tilingData) != ge::GRAPH_SUCCESS,
         OP_LOGE(nodeName, "Get attr and set tiling data failed."), return ge::GRAPH_FAILED);
-    OP_TILING_CHECK(TilingCheckTensor(context, nodeName) != ge::GRAPH_SUCCESS,
-        OP_LOGE(nodeName, "Tiling check param failed."), return ge::GRAPH_FAILED);
+    if (!CheckTensorDataType(context, nodeName)) {
+        return ge::GRAPH_FAILED;
+    }
     OP_TILING_CHECK(SetWorkSpace(context, nodeName) != ge::GRAPH_SUCCESS,
         OP_LOGE(nodeName, "Tiling set workspace failed."), return ge::GRAPH_FAILED);
     int tilingKey = TILING_KEY_INT_ZB;
@@ -211,6 +207,9 @@ static ge::graphStatus NotifyDispatchZbTilingFuncImpl(gert::TilingContext *conte
     uint32_t aivNum = ascendcPlatform.GetCoreNumAiv();
     uint64_t ubSize = 0UL;
     ascendcPlatform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubSize);
+    if (CheckUbCapacity(nodeName, *tilingData, ubSize) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
 
     blockDim = aivNum;
     context->SetBlockDim(blockDim);
