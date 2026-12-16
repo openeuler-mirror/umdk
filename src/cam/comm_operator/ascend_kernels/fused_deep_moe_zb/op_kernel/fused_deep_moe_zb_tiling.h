@@ -26,6 +26,7 @@ struct FusedDeepMoeZbInfo {
     uint32_t h;                    // h
     uint32_t aicNum;               // aicNum
     uint32_t aivNum;               // aivNum
+    uint32_t combineTokenChunk;     // largest token chunk that fits combine UB
     int32_t roundRecvTokenNum;
     uint64_t totalUbSize;
     uint64_t totalWinSize;
@@ -43,6 +44,12 @@ struct FusedDeepMoeZbTilingData {
 };
 
 constexpr uint32_t GM_ALIGN_BYTE = 512;
+constexpr uint32_t ROUTE_SEND_CORES = 36;
+constexpr uint32_t ROUTE_FULL_COPY_BS = 512;
+constexpr uint32_t COMBINE_MASK_CHUNK = 512;
+constexpr uint32_t ROUTE_TOKEN_PADDING = 512;
+constexpr uint32_t ROUTE_UB_BYTES = 192 * 1024;
+constexpr uint32_t ROUTE_QUANT_ALIGN = 64;
 constexpr uint32_t CUSTOM_PRELOAD_STAGES = 1;
 constexpr uint32_t CUSTOM_L1_STAGES = 2;
 constexpr uint32_t CUSTOM_L0A_STAGES = 2;
