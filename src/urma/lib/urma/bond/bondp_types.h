@@ -157,6 +157,11 @@ typedef struct bondp_context {
     uint32_t enabled_count;
     bool port_cfg_enable;
     bondp_port_cfg_t port_cfg;
+    /* Innermost lock: only update health state here; never block or call providers. */
+    pthread_spinlock_t hc_state_lock;
+    /* Order probes and faults without invalidating unrelated ports or jettys. */
+    uint64_t hc_seq;
+    uint64_t port_fault_seq[URMA_UBAGG_DEV_MAX_NUM];
     /* Per-send_idx port health: true=BAD, false=GOOD. Atomic for poll_jfc / hc concurrency. */
 #ifndef __cplusplus
     atomic_bool port_status_bad[URMA_UBAGG_DEV_MAX_NUM];
@@ -348,6 +353,9 @@ typedef struct bondp_comp {
     uint32_t max_send_rsge;
     wr_buf_t send_wr_buf;
     bondp_rnr_retry_task_t rnr_retry_tasks[URMA_UBAGG_DEV_MAX_NUM]; /* protected by send_lock */
+    /* Protected by hc_state_lock. */
+    uint64_t fault_seq[URMA_UBAGG_DEV_MAX_NUM];
+    uint64_t recovery_seq[URMA_UBAGG_DEV_MAX_NUM];
 #ifndef __cplusplus
     atomic_bool valid[URMA_UBAGG_DEV_MAX_NUM];
     atomic_bool rebuild_done[URMA_UBAGG_DEV_MAX_NUM];
@@ -477,6 +485,14 @@ static inline bool bondp_jetty_port_usable(const bondp_comp_t *bdp_comp, uint32_
         return false;
     }
     return true;
+}
+
+/* Caller holds hc_state_lock through the decision and publication. */
+static inline bool bondp_recovery_current(const bondp_comp_t *comp, uint32_t idx)
+{
+    return !atomic_load(&comp->bondp_ctx->port_status_bad[idx]) &&
+           comp->recovery_seq[idx] >= comp->bondp_ctx->port_fault_seq[idx] &&
+           comp->recovery_seq[idx] >= comp->fault_seq[idx];
 }
 
 /* Effective number of HOT pjettys: 0 (default) or enabled_count means every

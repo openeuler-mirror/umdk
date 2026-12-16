@@ -991,12 +991,18 @@ TEST(UrmaBondTest, PublicCreateAndDeleteJettyCoverVirtualPhysicalIdMapping)
     fakeEnv.enable_health_check = false;
     g_bondp_env = fakeEnv;
     urma_test::SetHwMockIoctl(true, 0xb50, 0xb500);
+    // Port 0 recovered before this vjetty joined the health-check list.
+    fixture.ctx.port_fault_seq[0] = 10;
+    fixture.ctx.hc_seq = 11;
+    fixture.ctx.port_status_bad[0].store(false);
     urma_jetty_t *createdJetty = bondp_create_jetty(&fixture.ctx.v_ctx, &jettyCfg);
     ASSERT_NE(nullptr, createdJetty);
+    auto *comp = CONTAINER_OF_FIELD(createdJetty, bondp_comp_t, v_jetty);
+    EXPECT_GE(comp->recovery_seq[0], fixture.ctx.port_fault_seq[0]);
     EXPECT_EQ(0U, fixture.ctx.creating_jetty_cnt.load());
     EXPECT_EQ(0xb50U, createdJetty->jetty_id.id);
     createdJetty->async_events_acked = 0;
-    SetRefCount(&CONTAINER_OF_FIELD(createdJetty, bondp_comp_t, v_jetty)->use_cnt, 0);
+    SetRefCount(&comp->use_cnt, 0);
     EXPECT_EQ(URMA_SUCCESS, bondp_delete_jetty(createdJetty));
 
     g_bondp_env = {};

@@ -14,6 +14,8 @@ extern "C" {
 #endif
 
 bool bondp_fb_need_switch_path(const bondp_comp_t *bdp_comp);
+/* Publish a recovered path or leave it pending a fresh health probe. */
+bool bondp_fb_restore_path(bondp_comp_t *comp, uint32_t idx);
 uint32_t bondp_fb_switch_path(bondp_comp_t *bdp_comp);
 
 /* Delay (ms) before rebuilding a failed-back pjetty on the bond worker. */

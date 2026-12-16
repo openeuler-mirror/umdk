@@ -616,6 +616,43 @@ TEST(UrmaBondTest, PublicProviderInitAcceptsValidEnvValues)
     EXPECT_EQ(URMA_SUCCESS, bondp_uninit());
 }
 
+TEST(UrmaBondTest, FailbackBackupRestoreWaitsForCurrentRecovery)
+{
+    BondPublicApiFixture fixture;
+    auto &comp = fixture.jetty;
+    comp.bondp_ctx = &fixture.ctx;
+    comp.valid[0].store(false);
+    comp.recovery_seq[0] = 1;
+
+    // A port fault overtook the backup rebuild, even if another path cleared BAD.
+    fixture.ctx.port_fault_seq[0] = 2;
+    EXPECT_FALSE(bondp_fb_restore_path(&comp, 0));
+    EXPECT_FALSE(comp.valid[0].load());
+    EXPECT_TRUE(comp.rebuild_done[0].exchange(false));
+
+    // A jetty fault can also overtake an already armed failback.
+    comp.recovery_seq[0] = 3;
+    comp.hc_valid[0].store(true);
+    comp.fault_seq[0] = 4;
+    EXPECT_EQ(0U, bondp_fb_switch_path(&comp));
+    EXPECT_FALSE(comp.valid[0].load());
+    EXPECT_FALSE(comp.hc_valid[0].load());
+    EXPECT_TRUE(comp.rebuild_done[0].exchange(false));
+
+    comp.recovery_seq[0] = 5;
+    comp.hc_valid[0].store(true);
+    EXPECT_EQ(1U, bondp_fb_switch_path(&comp));
+    EXPECT_TRUE(comp.valid[0].load());
+    EXPECT_FALSE(comp.hc_valid[0].load());
+
+    // A healthy backup still returns immediately without an HC round trip.
+    comp.valid[0].store(false);
+    fixture.ctx.port_fault_seq[1] = 6;
+    EXPECT_TRUE(bondp_fb_restore_path(&comp, 0));
+    EXPECT_TRUE(comp.valid[0].load());
+    EXPECT_FALSE(comp.rebuild_done[0].load());
+}
+
 TEST(UrmaBondTest, FailbackTaskTableCoversScheduleFailureDuplicateAndLookup)
 {
     BondPathFixture fixture;

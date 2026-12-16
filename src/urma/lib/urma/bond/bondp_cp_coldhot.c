@@ -324,7 +324,7 @@ static int build_pjetty_cfg(bondp_comp_t *comp, uint32_t idx, urma_jetty_cfg_t *
     return 0;
 }
 
-static int add_pjetty_mapping(bondp_comp_t *comp, urma_jetty_id_t id)
+static int add_pjetty_mapping(bondp_comp_t *comp, urma_jetty_id_t id, bool *inserted)
 {
     bondp_context_t *bdp_ctx = comp->bondp_ctx;
 
@@ -332,6 +332,7 @@ static int add_pjetty_mapping(bondp_comp_t *comp, urma_jetty_id_t id)
     int ret = bdp_p_vjetty_id_table_add_without_lock(&bdp_ctx->p_vjetty_id_table, id, JETTY,
                                                      comp->v_jetty.jetty_id.id, comp);
     pthread_rwlock_unlock(&bdp_ctx->p_vjetty_id_table.lock);
+    *inserted = ret == 0; /* A tolerated well-known ID collision owns no new mapping. */
     if (ret == BONDP_HASH_MAP_COLLIDE_ERROR &&
         comp->v_jetty.jetty_id.id > 0 && comp->v_jetty.jetty_id.id < BONDP_MAX_WELL_KNOWN_JETTY_ID) {
         return 0;
@@ -362,6 +363,34 @@ static void mark_pjetty_cleanup_failed(bondp_comp_t *comp, uint32_t idx, urma_je
 
     URMA_LOG_ERR("Cold/hot pjetty cleanup failed permanently, vjetty_id=%u, idx=%u.\n",
                  comp->v_jetty.jetty_id.id, idx);
+}
+
+/* A fault can arrive during demotion or creation. Commit HOT under the same
+ * lock as fault publication, without holding it across provider calls. */
+static int publish_hot(bondp_comp_t *comp, uint32_t idx, urma_jetty_t *new_jetty)
+{
+    pthread_spin_lock(&comp->send_lock);
+    pthread_spin_lock(&comp->bondp_ctx->hc_state_lock);
+    if (!bondp_recovery_current(comp, idx)) {
+        /* HC only queues another failback for FAULTY slots. */
+        pjetty_set_state(comp, idx, BONDP_PJETTY_FAULTY);
+    }
+    if (pjetty_state(comp, idx) != BONDP_PJETTY_COLD || pjetty_fault_retire_pending(comp, idx)) {
+        pthread_spin_unlock(&comp->bondp_ctx->hc_state_lock);
+        pthread_spin_unlock(&comp->send_lock);
+        return -1;
+    }
+    if (new_jetty != NULL) {
+        comp->p_jetty[idx] = new_jetty;
+        comp->create_in_progress[idx] = false;
+        atomic_store(&comp->pjettys_error_done[idx], 0);
+        (void)atomic_fetch_and(&comp->fault_retire_unsafe_mask, ~pjetty_fault_retire_bit(idx));
+    }
+    atomic_store(&comp->valid[idx], true);
+    pjetty_set_state(comp, idx, BONDP_PJETTY_HOT);
+    pthread_spin_unlock(&comp->bondp_ctx->hc_state_lock);
+    pthread_spin_unlock(&comp->send_lock);
+    return 0;
 }
 
 /* Create the physical pjetty at idx and publish it as HOT. Caller must not hold
@@ -395,7 +424,11 @@ static int create_pjetty(bondp_comp_t *comp, uint32_t idx)
     }
     jetty->jetty_cfg.user_ctx = (uint64_t)comp;
 
-    if (add_pjetty_mapping(comp, jetty->jetty_id) != 0) {
+    bool inserted;
+    if (add_pjetty_mapping(comp, jetty->jetty_id, &inserted) != 0 || publish_hot(comp, idx, jetty) != 0) {
+        if (inserted) {
+            del_pjetty_mapping(comp, jetty->jetty_id);
+        }
         if (urma_delete_jetty(jetty) != URMA_SUCCESS) {
             mark_pjetty_cleanup_failed(comp, idx, jetty);
         } else {
@@ -403,15 +436,6 @@ static int create_pjetty(bondp_comp_t *comp, uint32_t idx)
         }
         return -1;
     }
-
-    pthread_spin_lock(&comp->send_lock);
-    comp->p_jetty[idx] = jetty;
-    comp->create_in_progress[idx] = false;
-    atomic_store(&comp->pjettys_error_done[idx], 0);
-    (void)atomic_fetch_and(&comp->fault_retire_unsafe_mask, ~pjetty_fault_retire_bit(idx));
-    atomic_store(&comp->valid[idx], true);
-    pjetty_set_state(comp, idx, BONDP_PJETTY_HOT);
-    pthread_spin_unlock(&comp->send_lock);
 
     URMA_LOG_WARN("Cold/hot pjetty created, vjetty_id=%u, idx=%u, jetty_id=%u.\n",
                   comp->v_jetty.jetty_id.id, idx, jetty->jetty_id.id);
@@ -491,11 +515,7 @@ int bondp_coldhot_activate_cold(bondp_comp_t *bdp_comp, uint32_t pjetty_idx)
     if (bdp_comp->p_jetty[pjetty_idx] == NULL) {
         return create_pjetty(bdp_comp, pjetty_idx);
     }
-    pthread_spin_lock(&bdp_comp->send_lock);
-    atomic_store(&bdp_comp->valid[pjetty_idx], true);
-    pjetty_set_state(bdp_comp, pjetty_idx, BONDP_PJETTY_HOT);
-    pthread_spin_unlock(&bdp_comp->send_lock);
-    return 0;
+    return publish_hot(bdp_comp, pjetty_idx, NULL);
 }
 
 static bondp_pjetty_retire_result_t demote_hot(bondp_comp_t *comp, uint32_t idx)
@@ -534,7 +554,13 @@ static void replenish_hot(bondp_comp_t *comp)
 
     while (count_hot(comp) < target) {
         int cand = first_cold(comp);
-        if (cand < 0 || bondp_coldhot_activate_cold(comp, (uint32_t)cand) != 0) {
+        if (cand < 0) {
+            break;
+        }
+        /* A fault during activation removes this candidate from first_cold(). */
+        uint32_t idx = (uint32_t)cand;
+        if (bondp_coldhot_activate_cold(comp, idx) != 0 &&
+            (pjetty_state(comp, idx) != BONDP_PJETTY_FAULTY || pjetty_is_cleanup_failed(comp, idx))) {
             break;
         }
     }
@@ -620,9 +646,16 @@ static void process_failback(bondp_coldhot_event_t *ev)
     if (pjetty_state(comp, cand) == BONDP_PJETTY_HOT) {
         goto OUT;
     }
+    /* A new fault may have arrived while failback was queued. */
+    pthread_spin_lock(&ev->bdp_ctx->hc_state_lock);
+    if (!bondp_recovery_current(comp, cand)) {
+        pthread_spin_unlock(&ev->bdp_ctx->hc_state_lock);
+        goto OUT;
+    }
     if (pjetty_state(comp, cand) == BONDP_PJETTY_FAULTY) {
         pjetty_set_state(comp, cand, BONDP_PJETTY_COLD);
     }
+    pthread_spin_unlock(&ev->bdp_ctx->hc_state_lock);
     if (pjetty_state(comp, cand) != BONDP_PJETTY_COLD) {
         goto OUT;
     }
@@ -650,7 +683,10 @@ static void process_failback(bondp_coldhot_event_t *ev)
         bondp_coldhot_replay_pending(comp);
     }
     if (bondp_coldhot_activate_cold(comp, cand) != 0) {
-        goto OUT;
+        /* The physical limit forced us to retire the old HOT first. */
+        if (low < 0 || bondp_coldhot_activate_cold(comp, (uint32_t)low) != 0) {
+            goto OUT;
+        }
     }
     bondp_coldhot_replay_pending(comp);
 OUT:
@@ -682,16 +718,7 @@ static void process_reconcile(bondp_coldhot_event_t *ev)
     if (has_usable_hot(comp)) {
         bondp_coldhot_replay_pending(comp);
     }
-    while (hot < target) {
-        int cand = first_cold(comp);
-        if (cand < 0) {
-            break;
-        }
-        if (bondp_coldhot_activate_cold(comp, (uint32_t)cand) != 0) {
-            break;
-        }
-        hot++;
-    }
+    replenish_hot(comp);
     bondp_coldhot_replay_pending(comp);
 OUT:
     put_comp_ref(comp);
