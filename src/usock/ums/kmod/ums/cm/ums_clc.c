@@ -408,6 +408,16 @@ int ums_clc_wait_msg(struct ums_sock *ums, void *buf, size_t buflen, u8 expected
 		iov_iter_kvec(&msg_hdr.msg_iter, READ, &vec, 1, recvlen);
 #endif
 		len = sock_recvmsg(ums->clcsock, &msg_hdr, krflags);
+		if (len == 0) { /* peer has performed orderly shutdown */
+			ums->sk.sk_err = ECONNRESET;
+			rc = -ECONNRESET;
+			goto out;
+		}
+		if (len < 0) {
+			ums->sk.sk_err = -len;
+			rc = len;
+			goto out;
+		}
 		datlen -= len;
 	}
 
