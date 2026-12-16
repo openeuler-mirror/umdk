@@ -7,11 +7,9 @@
  *
  */
 
-#include <string.h>
 #include <stdio.h>
 #include <ummu_api.h>
 #include "urma_provider.h"
-#include "urma_private.h"
 #include "udma_u_buf.h"
 #include "udma_u_db.h"
 #include "udma_u_ctl.h"
