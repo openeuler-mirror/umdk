@@ -42,6 +42,33 @@ TEST(UrmaBondTest, ColdHotReplayWaitsForFaultRetirement)
     EXPECT_EQ(0, pthread_spin_destroy(&comp.send_lock));
 }
 
+TEST(UrmaBondTest, ColdHotRechecksRecoveryAtPublication)
+{
+    bondp_context_t ctx = {};
+    bondp_comp_t comp = {};
+    urma_jetty_t jetty = {};
+    ASSERT_EQ(0, pthread_spin_init(&ctx.hc_state_lock, PTHREAD_PROCESS_PRIVATE));
+    ASSERT_EQ(0, pthread_spin_init(&comp.send_lock, PTHREAD_PROCESS_PRIVATE));
+    comp.bondp_ctx = &ctx;
+    comp.p_jetty[0] = &jetty;
+    comp.pjetty_state[0].store(BONDP_PJETTY_COLD);
+    comp.recovery_seq[0] = 1;
+
+    // A new fault arrived after the manager accepted the failback event.
+    ctx.port_fault_seq[0] = 2;
+    EXPECT_NE(0, bondp_coldhot_activate_cold(&comp, 0));
+    EXPECT_FALSE(comp.valid[0].load());
+    EXPECT_EQ(BONDP_PJETTY_FAULTY, comp.pjetty_state[0].load());
+
+    comp.pjetty_state[0].store(BONDP_PJETTY_COLD);
+    comp.recovery_seq[0] = 3;
+    EXPECT_EQ(0, bondp_coldhot_activate_cold(&comp, 0));
+    EXPECT_TRUE(comp.valid[0].load());
+    EXPECT_EQ(BONDP_PJETTY_HOT, comp.pjetty_state[0].load());
+    EXPECT_EQ(0, pthread_spin_destroy(&comp.send_lock));
+    EXPECT_EQ(0, pthread_spin_destroy(&ctx.hc_state_lock));
+}
+
 TEST(UrmaBondTest, ColdHotFaultEventAllocationFailsBeforeBarrier)
 {
     bondp_context_t ctx = {};

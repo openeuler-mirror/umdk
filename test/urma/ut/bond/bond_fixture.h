@@ -327,6 +327,9 @@ struct BondPathFixture {
         g_mockPhysicalTokenAllocFailAt = -1;
         g_mockPhysicalTokenFreeCount = 0;
         g_mockPhysicalTokenFreeFailAt = -1;
+        /* a real bondp context always has the segment cache map initialized */
+        (void)bondp_seg_cache_init(&ctx);
+        (void)pthread_spin_init(&ctx.hc_state_lock, PTHREAD_PROCESS_PRIVATE);
         /* Build a two-path virtual topology without creating real URMA devices. */
         savedEnv = g_bondp_env;
         g_bondp_env = env;
@@ -422,6 +425,8 @@ struct BondPathFixture {
 
     ~BondPathFixture()
     {
+        pthread_spin_destroy(&ctx.hc_state_lock);
+        bondp_seg_cache_uninit(&ctx);
         g_bondp_env = savedEnv;
     }
 
@@ -540,6 +545,7 @@ struct BondPublicApiFixture {
         (void)pthread_mutex_init(&ctx.v_ctx.mutex, nullptr);
         ub_list_init(&ctx.vjetty_list);
         (void)pthread_rwlock_init(&ctx.vjetty_list_lock, nullptr);
+        (void)pthread_spin_init(&ctx.hc_state_lock, PTHREAD_PROCESS_PRIVATE);
         ctx.coldhot_enable.store(false);
         ctx.creating_jetty_cnt.store(0);
         ctx.hc_ctx.store(nullptr);
@@ -579,6 +585,7 @@ struct BondPublicApiFixture {
         bondp_topo_cache_invalidate();
         bondp_seg_cache_uninit(&ctx);
         pthread_rwlock_destroy(&ctx.p_vjetty_id_table.lock);
+        pthread_spin_destroy(&ctx.hc_state_lock);
         pthread_rwlock_destroy(&ctx.vjetty_list_lock);
         pthread_mutex_destroy(&ctx.v_ctx.mutex);
         (void)urma_unregister_provider_ops(&provider);

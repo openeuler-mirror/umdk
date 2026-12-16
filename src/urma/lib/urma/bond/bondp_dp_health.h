@@ -69,6 +69,7 @@ int bondp_hc_fill_seg_info(const struct bondp_context *bdp_ctx,
  * jettys.
  */
 void bondp_hc_tjetty_sync_valid(const struct bondp_target_jetty *bdp_tjetty);
+void bondp_hc_tjetty_fault(const struct bondp_target_jetty *bdp_tjetty, uint32_t local_idx, uint32_t target_idx);
 
 /**
  * Mark the local port (by active index) as bad in the context-wide status.

@@ -520,8 +520,8 @@ static void failback_move_pinned_wrs(bondp_comp_t *bdp_comp, uint32_t moved_mask
  * and overflow it. Invalidate the vacated backup and rebuild its pjetty on
  * the worker (delay 0: the device itself is healthy) to flush the stale
  * copies. The task is flagged backup_rebuild so the mark-done step silently
- * republishes valid=true (no rebuild_done / hc_valid round trip and no INFO
- * logs). Balance mode is unchanged. A pinned WR still in flight on a vacated
+ * republishes a still-healthy backup without another probe. Balance mode
+ * is unchanged. A pinned WR still in flight on a vacated
  * egress is moved out first (failback_move_pinned_wrs), so only an
  * unrescuable one sees the rebuild flush.
  */
@@ -542,14 +542,11 @@ static void failback_rebuild_vacated_pjetty(bondp_comp_t *bdp_comp, uint32_t mov
         }
         int ret = bondp_fb_add_task(bdp_comp->bondp_ctx, bdp_comp->v_jetty.jetty_id.id, idx, 0, true);
         if (ret != 0 && ret != -EEXIST) {
-            /* Keep the path valid on scheduling failure; the overflow risk
-             * then falls back to the pre-change behavior. -EEXIST means a
-             * rebuild task is already in flight and will republish the path
-             * when it completes. */
-            atomic_store(&bdp_comp->valid[idx], true);
-            URMA_LOG_WARN("Failed to add backup rebuild task after failback, vjetty_id=%u, "
-                          "pjetty_idx=%u, ret=%d\n",
-                          bdp_comp->v_jetty.jetty_id.id, idx, ret);
+            /* Restore only if still healthy. -EEXIST leaves this to the existing task. */
+            (void)bondp_fb_restore_path(bdp_comp, idx);
+            URMA_LOG_WARN_RL("Failed to add backup rebuild task after failback, vjetty_id=%u, "
+                             "pjetty_idx=%u, ret=%d\n",
+                             bdp_comp->v_jetty.jetty_id.id, idx, ret);
             continue;
         }
         URMA_LOG_DEBUG("Failback vacated backup path, schedule pjetty rebuild, vjetty_id=%u, "
@@ -2403,13 +2400,21 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
                 bdp_comp->bondp_ctx, bdp_comp->v_jetty.jetty_id.id, send_idx);
         }
         (void)pthread_spin_lock(&bdp_comp->send_lock);
-        atomic_store(&bdp_comp->valid[send_idx], false);
         if (cr->status == URMA_CR_LOC_ACCESS_ERR &&
             send_idx < URMA_UBAGG_DEV_MAX_NUM) {
             bondp_set_port_status_bad(bdp_comp->bondp_ctx, send_idx);
         }
+        pthread_spin_lock(&bdp_ctx->hc_state_lock);
+        bdp_comp->fault_seq[send_idx] = ++bdp_ctx->hc_seq;
+        atomic_store(&bdp_comp->hc_valid[send_idx], false);
+        atomic_store(&bdp_comp->valid[send_idx], false);
+        pthread_spin_unlock(&bdp_ctx->hc_state_lock);
         bondp_target_jetty_t *bdp_tjetty = wr_entry->target_vjetty;
-        bondp_hc_tjetty_sync_valid(bdp_tjetty);
+        if (cr->status == URMA_CR_LOC_ACCESS_ERR) {
+            bondp_hc_tjetty_sync_valid(bdp_tjetty);
+        } else {
+            bondp_hc_tjetty_fault(bdp_tjetty, send_idx, target_idx);
+        }
         bondp_p_target_jetty_t *skip_p_tjetty = bondp_find_p_tjetty(bdp_tjetty, send_idx, target_idx);
         if (skip_p_tjetty != NULL) {
             atomic_store(&skip_p_tjetty->valid, false);
