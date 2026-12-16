@@ -46,7 +46,7 @@ static urma_token_id_t *udma_u_alloc_tid_common(urma_context_t *ctx, enum ummu_m
 	}
 
 	if (tid > UDMA_MAX_TID) {
-		UDMA_LOG_ERR("UMMU allocate TID overflow.\n");
+		UDMA_LOG_ERR_RL("UMMU allocate TID overflow.\n");
 		ret = ENOSR;
 		goto err_cmd_alloc_key_id;
 	}

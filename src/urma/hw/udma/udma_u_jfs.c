@@ -8,7 +8,6 @@
  */
 
 #include <stdio.h>
-#include <string.h>
 #include <sys/types.h>
 #include "udma_u_abi.h"
 #include "udma_u_buf.h"
@@ -215,12 +214,7 @@ int udma_u_create_sq(struct udma_u_jetty_queue *sq, urma_jfs_cfg_t *cfg)
 
 	udma_u_init_sq_param(sq, cfg);
 
-	ret = urma_query_device(ctx->urma_ctx.dev, &dev_attr_copy);
-	if (ret) {
-		UDMA_LOG_ERR_RL("JFS cannot query urma device attr.\n");
-		goto err_get_tp_type;
-	}
-	sq->bind_tp_type = dev_attr_copy.dev_cap.priority_info[cfg->priority].tp_type;
+	sq->bind_tp_type = ctx->urma_ctx.dev->sysfs_dev->dev_attr.dev_cap.priority_info[cfg->priority].tp_type;
 
 	is_ucp_jetty = sq->db.id > 0 && ctx->ucp_jetty_max_cnt &&
 		       sq->db.id >= ctx->ucp_jetty_start_id &&
@@ -262,7 +256,6 @@ int udma_u_create_sq(struct udma_u_jetty_queue *sq, urma_jfs_cfg_t *cfg)
 	return 0;
 
 err_alloc_buf:
-err_get_tp_type:
 	if (!sq->lock_free)
 		(void)pthread_spin_destroy(&sq->lock);
 err_init_lock:

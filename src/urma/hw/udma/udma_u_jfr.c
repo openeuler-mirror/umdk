@@ -7,7 +7,6 @@
  *
  */
 
-#include "urma_private.h"
 #include "udma_u_buf.h"
 #include "udma_u_db.h"
 #include "udma_u_jfc.h"
