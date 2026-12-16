@@ -47,6 +47,10 @@ static bool ums_clc_msg_prop_valid(struct ums_clc_msg_proposal *pclc, size_t rec
 	struct ums_clc_msg_proposal_prefix *pclc_prfx;
 	struct ums_clc_msg_hdr *hdr = &pclc->hdr;
 
+	if (recvlen < sizeof(*pclc) + sizeof(*pclc_prfx)) {
+		return false;
+	}
+
 	if (ntohs(pclc->iparea_offset) > recvlen - sizeof(*pclc) - sizeof(*pclc_prfx)) {
 		UMS_LOGE("Invalid value of iparea_offset");
 		return false;
