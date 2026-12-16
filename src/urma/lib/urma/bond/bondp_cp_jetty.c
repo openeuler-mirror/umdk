@@ -1791,6 +1791,16 @@ urma_jetty_t *bondp_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cf
     /* Register in the context-level vjetty list so health/manager can reach
      * this vjetty even when it currently has zero pjettys. */
     pthread_rwlock_wrlock(&bdp_ctx->vjetty_list_lock);
+    /* Inherit completed port recoveries, including for never-created COLD slots.
+     * The list lock prevents missing a recovery between this snapshot and registration. */
+    pthread_spin_lock(&bdp_ctx->hc_state_lock);
+    for (uint32_t n = 0; n < bdp_jetty->enabled_count; ++n) {
+        uint32_t idx = bdp_jetty->enabled_indices[n];
+        if (!atomic_load(&bdp_ctx->port_status_bad[idx])) {
+            bdp_jetty->recovery_seq[idx] = bdp_ctx->port_fault_seq[idx];
+        }
+    }
+    pthread_spin_unlock(&bdp_ctx->hc_state_lock);
     ub_list_push_back(&bdp_ctx->vjetty_list, &bdp_jetty->vjetty_node);
     pthread_rwlock_unlock(&bdp_ctx->vjetty_list_lock);
 

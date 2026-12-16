@@ -73,6 +73,7 @@ typedef struct bondp_hc_path {
     uint8_t target_idx;
     uint8_t no_cqe_round;
     bool probe_checked;
+    uint64_t probe_seq; /* Low 32 bits identify the outstanding WR in user_ctx. */
 } bondp_hc_path_t;
 
 typedef struct bondp_hc_node {
@@ -107,22 +108,16 @@ struct bondp_hc_ctx {
     bondp_hc_node_t nodes[MAX_NODE_NUM];
 };
 
-/*
- * Health probe user_ctx layout:
- *   bits [63:32]: node_idx, used to find the remote node health context.
- *   bits [31:0] : target_idx, used with local_idx to find the checked path.
- */
-#define HC_USER_CTX_TARGET_BITS (32)
-
-static inline uint64_t hc_encode_user_ctx(uint32_t node_idx, uint32_t target_idx)
+/* [63:32] probe id, [31:16] node slot, [15:0] target index. */
+static inline uint64_t hc_encode_user_ctx(uint32_t node_idx, uint32_t target_idx, uint32_t probe_id)
 {
-    return ((uint64_t)node_idx << HC_USER_CTX_TARGET_BITS) | target_idx;
+    return ((uint64_t)probe_id << 32) | (node_idx << 16) | target_idx;
 }
 
 static inline void hc_decode_user_ctx(uint64_t user_ctx, uint32_t *node_idx, uint32_t *target_idx)
 {
-    *node_idx = (uint32_t)(user_ctx >> HC_USER_CTX_TARGET_BITS);
-    *target_idx = (uint32_t)user_ctx;
+    *node_idx = (uint16_t)(user_ctx >> 16);
+    *target_idx = (uint16_t)user_ctx;
 }
 
 static bondp_hc_path_t *hc_find_path(bondp_hc_node_t *node, uint32_t local_idx, uint32_t target_idx)
@@ -249,31 +244,35 @@ static void hc_rebuild_probe_jetty(bondp_hc_ctx_t *hc_ctx, bondp_probe_res_t *re
     }
 }
 
-static void hc_set_tjetty_list_target_valid(bondp_hc_node_t *node, uint32_t local_idx, uint32_t target_idx)
+/* Caller holds node->lock to keep targets alive during the scan. */
+static uint32_t hc_set_tjetty_list_target_valid(bondp_context_t *bdp_ctx, bondp_hc_node_t *node,
+                                                uint32_t local_idx, uint32_t target_idx, uint64_t probe_seq)
 {
     bondp_target_jetty_t *bdp_tjetty = NULL;
     uint32_t recovered_cnt = 0;
 
-    pthread_rwlock_rdlock(&node->lock);
     UB_LIST_FOR_EACH (bdp_tjetty, hc_entry, &node->tjetty_list) {
         bondp_p_target_jetty_t *p_tjetty = bondp_find_p_tjetty(bdp_tjetty, local_idx, target_idx);
-        if (p_tjetty != NULL) {
-            bool expected = false;
-            if (atomic_compare_exchange_strong(&p_tjetty->valid, &expected, true)) {
-                recovered_cnt++;
-            }
+        if (p_tjetty == NULL || atomic_load(&p_tjetty->valid)) {
+            continue;
         }
-    }
-    pthread_rwlock_unlock(&node->lock);
 
-    if (recovered_cnt != 0) {
-        URMA_LOG_WARN("Path restored: target jettys recovered, node_idx=%u, "
-                      "path=[%u, %u], cnt=%u\n",
-                      node->node_idx, local_idx, target_idx, recovered_cnt);
+        /* A port fault can invalidate the probe between two target updates. */
+        pthread_spin_lock(&bdp_ctx->hc_state_lock);
+        if (probe_seq < bdp_ctx->port_fault_seq[local_idx]) {
+            pthread_spin_unlock(&bdp_ctx->hc_state_lock);
+            break;
+        }
+        bool expected = false;
+        if (atomic_compare_exchange_strong(&p_tjetty->valid, &expected, true)) {
+            recovered_cnt++;
+        }
+        pthread_spin_unlock(&bdp_ctx->hc_state_lock);
     }
+    return recovered_cnt;
 }
 
-static void hc_set_local_idx_jettys_hc_valid(bondp_context_t *bdp_ctx, uint32_t local_idx)
+static void hc_set_local_idx_jettys_hc_valid(bondp_context_t *bdp_ctx, uint32_t local_idx, uint64_t probe_seq)
 {
     if (bdp_ctx == NULL || local_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         return;
@@ -286,11 +285,27 @@ static void hc_set_local_idx_jettys_hc_valid(bondp_context_t *bdp_ctx, uint32_t 
      * pjettys are all cold/faulty still needs to be told to create one. */
     pthread_rwlock_rdlock(&bdp_ctx->vjetty_list_lock);
     UB_LIST_FOR_EACH (comp, vjetty_node, &bdp_ctx->vjetty_list) {
-        if (bondp_coldhot_active(comp)) {
+        bool coldhot = bondp_coldhot_active(comp);
+        if (!coldhot && comp->p_jetty[local_idx] == NULL) {
+            continue;
+        }
+        pthread_spin_lock(&bdp_ctx->hc_state_lock);
+        if (probe_seq < bdp_ctx->port_fault_seq[local_idx]) {
+            pthread_spin_unlock(&bdp_ctx->hc_state_lock);
+            break;
+        }
+        atomic_store(&bdp_ctx->port_status_bad[local_idx], false);
+        /* A probe on another path must not revive a more recent jetty fault. */
+        if (probe_seq < comp->fault_seq[local_idx]) {
+            pthread_spin_unlock(&bdp_ctx->hc_state_lock);
+            continue;
+        }
+        comp->recovery_seq[local_idx] = probe_seq;
+        if (coldhot) {
             /* Cold/hot standby owns the pjetty lifecycle: a recovery only
              * arms a failback request for the manager thread, which promotes
              * the COLD pjetty and swaps out the lowest-priority HOT one. */
-            atomic_store(&comp->bondp_ctx->port_status_bad[local_idx], false);
+            pthread_spin_unlock(&bdp_ctx->hc_state_lock);
             /* Only a pjetty that was removed on fault is a failback candidate.
              * A never-created or demoted COLD pjetty is not probed-for-recovery:
              * it is promoted on demand by the manager. */
@@ -299,15 +314,11 @@ static void hc_set_local_idx_jettys_hc_valid(bondp_context_t *bdp_ctx, uint32_t 
             }
             continue;
         }
-        if (comp->p_jetty[local_idx] == NULL) {
-            continue;
+        if (atomic_exchange(&comp->rebuild_done[local_idx], false)) {
+            atomic_store(&comp->hc_valid[local_idx], true);
+            ready_cnt++;
         }
-        atomic_store(&comp->bondp_ctx->port_status_bad[local_idx], false);
-        if (!atomic_exchange(&comp->rebuild_done[local_idx], false)) {
-            continue;
-        }
-        atomic_store(&comp->hc_valid[local_idx], true);
-        ready_cnt++;
+        pthread_spin_unlock(&bdp_ctx->hc_state_lock);
     }
     pthread_rwlock_unlock(&bdp_ctx->vjetty_list_lock);
 
@@ -408,11 +419,10 @@ static void hc_process_probe_cr(bondp_hc_ctx_t *hc_ctx, int local_idx, const urm
     }
     bool ok = (cr->status == URMA_CR_SUCCESS);
 
-    /* Hold the write lock for path updates and probe target replacement.
-     * Recovery helpers take the lock themselves and run after unlocking. */
+    /* A replaced target may already have a different probe in flight. */
     pthread_rwlock_wrlock(&node->lock);
     bondp_hc_path_t *path = hc_find_path(node, (uint32_t)local_idx, target_idx);
-    if (path == NULL) {
+    if (path == NULL || path->no_cqe_round == 0 || (uint32_t)path->probe_seq != (uint32_t)(cr->user_ctx >> 32)) {
         pthread_rwlock_unlock(&node->lock);
         return;
     }
@@ -429,24 +439,41 @@ static void hc_process_probe_cr(bondp_hc_ctx_t *hc_ctx, int local_idx, const urm
         pthread_rwlock_unlock(&node->lock);
         return;
     }
-    atomic_store(&path->valid, ok);
     path->no_cqe_round = 0;
+    if (bdp_tjetty == NULL) {
+        pthread_rwlock_unlock(&node->lock);
+        return;
+    }
+    bondp_context_t *bdp_ctx = CONTAINER_OF_FIELD(bdp_tjetty->v_tjetty.urma_ctx, bondp_context_t, v_ctx);
+    uint64_t probe_seq = path->probe_seq;
+    pthread_spin_lock(&bdp_ctx->hc_state_lock);
+    if (ok && probe_seq < bdp_ctx->port_fault_seq[local_idx]) {
+        /* Retire the old WR, but leave the path eligible for a fresh probe. */
+        path->probe_checked = false;
+        pthread_spin_unlock(&bdp_ctx->hc_state_lock);
+        pthread_rwlock_unlock(&node->lock);
+        return;
+    }
+    atomic_store(&path->valid, ok);
     path->probe_checked = true;
+    pthread_spin_unlock(&bdp_ctx->hc_state_lock);
 
-    bondp_context_t *bdp_ctx = NULL;
-    if (bdp_tjetty != NULL) {
-        bdp_ctx = CONTAINER_OF_FIELD(bdp_tjetty->v_tjetty.urma_ctx, bondp_context_t, v_ctx);
+    uint32_t recovered_cnt = 0;
+    if (ok) {
+        recovered_cnt = hc_set_tjetty_list_target_valid(bdp_ctx, node, (uint32_t)local_idx, target_idx, probe_seq);
     }
     pthread_rwlock_unlock(&node->lock);
 
+    if (recovered_cnt != 0) {
+        URMA_LOG_WARN("Path restored: target jettys recovered, node_idx=%u, "
+                      "path=[%u, %u], cnt=%u\n",
+                      node_idx, (uint32_t)local_idx, target_idx, recovered_cnt);
+    }
     if (ok) {
-        hc_set_tjetty_list_target_valid(node, (uint32_t)local_idx, target_idx);
-    } else if (bdp_ctx != NULL && cr->status == URMA_CR_LOC_ACCESS_ERR) {
+        hc_set_local_idx_jettys_hc_valid(bdp_ctx, (uint32_t)local_idx, probe_seq);
+    } else if (cr->status == URMA_CR_LOC_ACCESS_ERR) {
         bondp_set_port_status_bad(bdp_ctx, (uint32_t)local_idx);
         hc_post_fault_local_idx(bdp_ctx, (uint32_t)local_idx);
-    }
-    if (ok && bdp_ctx != NULL) {
-        hc_set_local_idx_jettys_hc_valid(bdp_ctx, (uint32_t)local_idx);
     }
 }
 
@@ -556,13 +583,16 @@ static void hc_probe_link(bondp_hc_ctx_t *hc_ctx, bondp_hc_node_t *node, bondp_h
         .user_tseg = NULL,
     };
 
-    uint64_t user_ctx = hc_encode_user_ctx(node->node_idx, target_idx);
+    bondp_context_t *bdp_ctx = CONTAINER_OF_FIELD(bdp_tjetty->v_tjetty.urma_ctx, bondp_context_t, v_ctx);
+    pthread_spin_lock(&bdp_ctx->hc_state_lock);
+    path->probe_seq = ++bdp_ctx->hc_seq;
+    pthread_spin_unlock(&bdp_ctx->hc_state_lock);
 
     urma_jfs_wr_t wr = {
         .opcode = URMA_OPC_WRITE,
         .flag.bs.complete_enable = 1,
         .tjetty = tjetty,
-        .user_ctx = user_ctx,
+        .user_ctx = hc_encode_user_ctx(node->node_idx, target_idx, (uint32_t)path->probe_seq),
         .rw = {
             .src = {.sge = &src_sge, .num_sge = 1},
             .dst = {.sge = &dst_sge, .num_sge = 1},
@@ -1348,7 +1378,7 @@ void bondp_hc_unregister_tjetty(bondp_context_t *bdp_ctx, bondp_target_jetty_t *
     URMA_LOG_DEBUG("Health check tjetty unregistered, node_idx=%u.\n", node->node_idx);
 }
 
-void bondp_hc_tjetty_sync_valid(const bondp_target_jetty_t *bdp_tjetty)
+static void hc_sync_tjettys(const bondp_target_jetty_t *bdp_tjetty, uint32_t local_idx, uint32_t target_idx)
 {
     if (bdp_tjetty == NULL || (bdp_tjetty->mask & BONDP_TJETTY_FLAG_HC_REGISTERED) == 0) {
         return;
@@ -1367,7 +1397,17 @@ void bondp_hc_tjetty_sync_valid(const bondp_target_jetty_t *bdp_tjetty)
 
     bondp_hc_node_t *node = &hc_ctx->nodes[node_idx];
     bondp_target_jetty_t *cur = NULL;
-    pthread_rwlock_rdlock(&node->lock);
+    if (local_idx == UINT32_MAX) {
+        pthread_rwlock_rdlock(&node->lock);
+    } else {
+        pthread_rwlock_wrlock(&node->lock);
+        /* Only this path needs a new WR. The old CR still retires its SQ credit. */
+        bondp_hc_path_t *failed = hc_find_path(node, local_idx, target_idx);
+        if (failed != NULL) {
+            failed->no_cqe_round = 0;
+            failed->probe_checked = false;
+        }
+    }
     UB_LIST_FOR_EACH (cur, hc_entry, &node->tjetty_list) {
         for (uint32_t p = 0; p < node->path_cnt; ++p) {
             bondp_hc_path_t *path = &node->paths[p];
@@ -1387,13 +1427,27 @@ void bondp_hc_tjetty_sync_valid(const bondp_target_jetty_t *bdp_tjetty)
     pthread_rwlock_unlock(&node->lock);
 }
 
+void bondp_hc_tjetty_sync_valid(const bondp_target_jetty_t *bdp_tjetty)
+{
+    hc_sync_tjettys(bdp_tjetty, UINT32_MAX, UINT32_MAX);
+}
+
+void bondp_hc_tjetty_fault(const bondp_target_jetty_t *bdp_tjetty, uint32_t local_idx, uint32_t target_idx)
+{
+    hc_sync_tjettys(bdp_tjetty, local_idx, target_idx);
+}
+
 void bondp_set_port_status_bad(bondp_context_t *bdp_ctx, uint32_t local_idx)
 {
     if (bdp_ctx == NULL || local_idx >= URMA_UBAGG_DEV_MAX_NUM) {
         return;
     }
-    /* Edge-triggered: log once per false->true transition. */
-    if (atomic_exchange(&bdp_ctx->port_status_bad[local_idx], true)) {
+    /* Every fault invalidates earlier probes, even while already BAD. */
+    pthread_spin_lock(&bdp_ctx->hc_state_lock);
+    bdp_ctx->port_fault_seq[local_idx] = ++bdp_ctx->hc_seq;
+    bool was_bad = atomic_exchange(&bdp_ctx->port_status_bad[local_idx], true);
+    pthread_spin_unlock(&bdp_ctx->hc_state_lock);
+    if (was_bad) {
         return;
     }
     bondp_port_id_t pid = bondp_active_index_to_port_id(local_idx);

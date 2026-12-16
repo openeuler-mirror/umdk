@@ -430,6 +430,11 @@ urma_context_t *bondp_create_context(urma_device_t *dev, uint32_t eid_index, int
         free(bdp_ctx);
         return NULL;
     }
+    if (pthread_spin_init(&bdp_ctx->hc_state_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+        (void)pthread_rwlock_destroy(&bdp_ctx->vjetty_list_lock);
+        free(bdp_ctx);
+        return NULL;
+    }
     atomic_init(&bdp_ctx->coldhot_canceling, false);
     atomic_init(&bdp_ctx->coldhot_enable, false);
     atomic_init(&bdp_ctx->creating_jetty_cnt, 0);
@@ -480,6 +485,7 @@ DELETE_PCONTEXT:
     bondp_delete_pcontext(bdp_ctx);
     bondp_delete_vcontext(bdp_ctx);
 FREE_CONTEXT:
+    (void)pthread_spin_destroy(&bdp_ctx->hc_state_lock);
     (void)pthread_rwlock_destroy(&bdp_ctx->vjetty_list_lock);
     free(bdp_ctx);
     return NULL;
@@ -513,6 +519,7 @@ urma_status_t bondp_delete_context(urma_context_t *ctx)
         ret = URMA_FAIL;
     }
 
+    (void)pthread_spin_destroy(&bdp_ctx->hc_state_lock);
     (void)pthread_rwlock_destroy(&bdp_ctx->vjetty_list_lock);
     free(bdp_ctx);
 

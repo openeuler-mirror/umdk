@@ -69,16 +69,32 @@ bool bondp_fb_need_switch_path(const bondp_comp_t *bdp_comp)
     return false;
 }
 
+bool bondp_fb_restore_path(bondp_comp_t *comp, uint32_t idx)
+{
+    bondp_context_t *ctx = comp->bondp_ctx;
+
+    pthread_spin_lock(&ctx->hc_state_lock);
+    bool current = bondp_recovery_current(comp, idx);
+    atomic_store(&comp->hc_valid[idx], false);
+    if (current) {
+        atomic_store(&comp->valid[idx], true);
+    } else {
+        /* A fault overtook the rebuild. Let a fresh probe arm failback. */
+        atomic_store(&comp->rebuild_done[idx], true);
+    }
+    pthread_spin_unlock(&ctx->hc_state_lock);
+    return current;
+}
+
 uint32_t bondp_fb_switch_path(bondp_comp_t *bdp_comp)
 {
     uint32_t recovered_cnt = 0;
 
     for (uint32_t i = 0; i < URMA_UBAGG_DEV_MAX_NUM; ++i) {
-        if (!atomic_exchange(&bdp_comp->hc_valid[i], false)) {
+        if (!atomic_load(&bdp_comp->hc_valid[i]) || !bondp_fb_restore_path(bdp_comp, i)) {
             continue;
         }
         recovered_cnt++;
-        atomic_store(&bdp_comp->valid[i], true);
         URMA_LOG_WARN("Path restored: local jetty recovered, vjetty_id=%u, local_idx=%u\n",
                       bdp_comp->v_jetty.jetty_id.id, i);
     }
@@ -369,17 +385,12 @@ static void bondp_mark_rebuild_done_async(bondp_worker_task_reason_t reason, voi
 
     if (reason == BONDP_WORKER_TASK_EXECUTED && arg_typed->bdp_jetty != NULL &&
         arg_typed->pjetty_idx < URMA_UBAGG_DEV_MAX_NUM) {
-        if (arg_typed->backup_rebuild) {
-            /* Republish the vacated backup path directly, skipping the
-             * rebuild_done -> hc_valid -> failback round trip (and its INFO
-             * logs) so the backup rebuild stays invisible. The link itself
-             * never failed, only the pjetty was replaced. */
-            atomic_store(&arg_typed->bdp_jetty->valid[arg_typed->pjetty_idx], true);
+        if (!arg_typed->backup_rebuild) {
+            atomic_store(&arg_typed->bdp_jetty->rebuild_done[arg_typed->pjetty_idx], true);
+        } else if (bondp_fb_restore_path(arg_typed->bdp_jetty, arg_typed->pjetty_idx)) {
             URMA_LOG_DEBUG("Backup path republished after failback rebuild, vjetty_id=%u, "
                            "local_idx=%u\n",
                            arg_typed->bdp_jetty->v_jetty.jetty_id.id, arg_typed->pjetty_idx);
-        } else {
-            atomic_store(&arg_typed->bdp_jetty->rebuild_done[arg_typed->pjetty_idx], true);
         }
     }
 
@@ -461,8 +472,8 @@ restore_and_del:
     /* A backup rebuild that cannot complete must not leave the vacated path
      * invalidated forever: re-publish it, falling back to the pre-change
      * overflow risk. */
-    if (fb_task->backup_rebuild && fb_task->pjetty_idx < URMA_UBAGG_DEV_MAX_NUM) {
-        atomic_store(&bdp_jetty->valid[fb_task->pjetty_idx], true);
+    if (fb_task->backup_rebuild && fb_task->pjetty_idx < URMA_UBAGG_DEV_MAX_NUM &&
+        bondp_fb_restore_path(bdp_jetty, fb_task->pjetty_idx)) {
         URMA_LOG_DEBUG("Backup path republished after failed rebuild, vjetty_id=%u, "
                        "local_idx=%u\n",
                        fb_task->vjetty_id, fb_task->pjetty_idx);
