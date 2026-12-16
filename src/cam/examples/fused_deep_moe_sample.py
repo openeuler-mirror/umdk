@@ -41,7 +41,8 @@ BASE_KWARGS = {
     "dynamic_eplb": False,
     "with_share": False,
     "with_smooth": False,
-    "share_expert_intermediate_size": 2048
+    "share_expert_intermediate_size": 2048,
+    "unique_weight_addresses": False,
 }
 
 def redirect_output(log_file_path):
@@ -238,18 +239,30 @@ class FusionOp(DecodeMoeOps):
                  share_weight_datas):
         super().__init__(ep_hcomm_info, meta_info, weight_datas, share_weight_datas)
 
-    def _apply_ops(self, x, expert_ids, expert_scales, x_active_mask):
+    def clone_weights(self):
+        # Copy the prepared INT8 tensors, including each expert in dynamic EPLB mode.
+        return (
+            [w.clone() for w in self.gmm1_weight],
+            [w.clone() for w in self.gmm2_weight],
+            self.share_gmm1_weight.detach().clone() if self.with_share else None,
+            self.share_gmm2_weight.detach().clone() if self.with_share else None,
+        )
+
+    def forward(self, x, expert_ids, expert_scales, x_active_mask, weights=None):
+        if weights is None:
+            weights = (self.gmm1_weight, self.gmm2_weight, self.share_gmm1_weight, self.share_gmm2_weight)
+        w1, w2, share_w1, share_w2 = weights
         output, share_output, expert_token_nums = torch.ops.umdk_cam_op_lib.fused_deep_moe(
             x=x,
             expert_ids=expert_ids,
-            gmm1_weight=self.gmm1_weight,
+            gmm1_weight=w1,
             gmm1_weight_scale=self.gmm1_weight_scale,
-            gmm2_weight=self.gmm2_weight,
+            gmm2_weight=w2,
             gmm2_weight_scale=self.gmm2_weight_scale,
             expert_scales=expert_scales,
-            share_gmm1_weight=self.share_gmm1_weight,
+            share_gmm1_weight=share_w1,
             share_gmm1_weight_scale=self.share_gmm1_weight_scale,
-            share_gmm2_weight=self.share_gmm2_weight,
+            share_gmm2_weight=share_w2,
             share_gmm2_weight_scale=self.share_gmm2_weight_scale,
             expert_smooth_scales=self.smooth_scales,
             share_smooth_scales=self.share_smooth_scales_fp32,
@@ -391,7 +404,8 @@ def run_once(local_rank_id,
              dynamic_eplb=False,
              with_share=False,
              with_smooth=False,
-             share_expert_intermediate_size=None):
+             share_expert_intermediate_size=None,
+             unique_weight_addresses=False):
     # 配置日志输出文件名
     log_file = redirect_output(f"local_rank_{local_rank_id}.log"
                                ) if output_to_file(local_rank_id) else None
@@ -444,6 +458,13 @@ def run_once(local_rank_id,
     small_op_output = small_ops(*input_datas)
     warmup = 20
     iters = 100
+    # Keep all copies alive so the allocator cannot recycle an earlier launch's addresses.
+    if unique_weight_addresses:
+        launch_inputs = [(*input_datas, fused_ops.clone_weights()) for _ in range(iters)]
+        torch_npu.npu.synchronize(device_id)
+        print(f"rank-{global_rank_id} fused_deep_moe: {len(launch_inputs)} unique weight sets")
+    else:
+        launch_inputs = [input_datas] * iters
     for _ in range(warmup):
         fused_ops(*input_datas)
     torch_npu.npu.synchronize(device_id)
@@ -453,8 +474,8 @@ def run_once(local_rank_id,
     start = torch.npu.Event(enable_timing=True)
     end = torch.npu.Event(enable_timing=True)
     start.record()
-    for _ in range(iters):
-        fused_op_output = fused_ops(*input_datas)
+    for i in range(iters):
+        fused_op_output = fused_ops(*launch_inputs[i])
     end.record()
     torch_npu.npu.synchronize(device_id)
     print(f"rank-{global_rank_id} fused_deep_moe: warmup={warmup}, iters={iters}, "
@@ -464,6 +485,7 @@ def run_once(local_rank_id,
     
     torch_npu.npu.synchronize(device_id)
 
+    del launch_inputs
     # 处理资源销毁
     dist.destroy_process_group()
     if log_file is not None:
@@ -536,7 +558,11 @@ if __name__ == "__main__":
     parser.add_argument("--with_share", action="store_true", default=False)
     parser.add_argument("--with_smooth", action="store_true", default=False)
     parser.add_argument("--share_expert_intermediate_size", type=int)
+    parser.add_argument("--unique_weight_addresses", action="store_true",
+                        help="Preallocate separate routed and shared weights for each timed launch (eager only)")
     args = parser.parse_args()
+    if args.unique_weight_addresses and args.test_graph:
+        parser.error("--unique_weight_addresses requires eager execution")
     BASE_KWARGS["batch_size"] = args.batch_size
     BASE_KWARGS["token_hidden_size"] = args.token_hidden_size
     BASE_KWARGS["moe_intermediate_size"] = args.moe_intermediate_size
@@ -552,4 +578,5 @@ if __name__ == "__main__":
     BASE_KWARGS["with_smooth"] = args.with_smooth
     BASE_KWARGS["share_expert_intermediate_size"] = args.share_expert_intermediate_size \
         if args.share_expert_intermediate_size is not None else args.moe_intermediate_size
+    BASE_KWARGS["unique_weight_addresses"] = args.unique_weight_addresses
     test_fused_deep_moe_base()
