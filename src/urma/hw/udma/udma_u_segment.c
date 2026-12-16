@@ -7,7 +7,6 @@
  *
  */
 
-#include <string.h>
 #include <ummu_api.h>
 #include "udma_u_buf.h"
 #include "udma_u_common.h"
