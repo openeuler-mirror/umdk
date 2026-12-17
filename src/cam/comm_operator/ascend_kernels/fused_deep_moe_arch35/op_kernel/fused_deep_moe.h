@@ -232,16 +232,14 @@ CATLASS_DEVICE void DispatchMxGmm1SwigluQuantFuncW4A8(
     using BlockEpilogue = Epilogue::Block::BlockEpilogue<EpilogueDispatchPolicy, ElementC, ExpandXType, ElementC,
         EpilogueTileShape>;
 
-    // Shared expert: ordinary W8A8 mmad plus a two-sub-core epilogue. By the time
-    // the shared epilogue runs, V0 has finished casting and is free again, so this
-    // one deliberately is NOT SINGLE_SUB_CORE.
+    // Shared GMM1 stays W8A8. V1 covers the full shared epilogue in W4A8 mode.
     using DispatchPolicyShared = Catlass::Gemm::MmadMxWithCallback<ArchTag, enableUnitFlag>;
     using TileCopyShared = Catlass::Gemm::Tile::PackedMxTileCopyTla<
         ArchTag, ElementA, LayoutTagA, ElementSharedB, LayoutTagSharedB, ElementMxScale,
         decltype(layoutMxScaleA), ElementMxScale, decltype(layoutShareMxScaleB), ElementC, LayoutTagC, void>;
     using BlockMmadShared = Catlass::Gemm::Block::BlockMmadTla<
         DispatchPolicyShared, L1TileShape, L0TileShape, ElementA, ElementSharedB, ElementC, void, TileCopyShared>;
-    using EpilogueSharedDispatchPolicy = Catlass::Epilogue::EpilogueAtlasA5SiluHalf<1>;
+    using EpilogueSharedDispatchPolicy = Catlass::Epilogue::EpilogueAtlasA5SiluHalf<1, true>;
     using BlockEpilogueShared = Epilogue::Block::BlockEpilogue<EpilogueSharedDispatchPolicy, ElementC, ExpandXType,
         ElementC, EpilogueTileShape>;
 

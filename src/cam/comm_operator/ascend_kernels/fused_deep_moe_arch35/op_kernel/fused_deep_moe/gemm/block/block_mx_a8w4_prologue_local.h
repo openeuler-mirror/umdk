@@ -36,6 +36,9 @@ public:
     using LayoutPrologueB = typename TileCopy::LayoutPrologueB;
 
     static constexpr uint32_t L1B_STAGES = DispatchPolicy::L1B_STAGES;
+    static constexpr uint32_t CastInputStageBytes = 32 * 1024;
+    static constexpr uint32_t CastOutputStageBytes = 64 * 1024;
+    static constexpr uint32_t CastUbBytes = L1B_STAGES * (CastInputStageBytes + CastOutputStageBytes);
 
     struct Params {
         TileShapeL1 tileShapeL1;
@@ -104,9 +107,9 @@ public:
         uint32_t ubOffset = 0;
         for (uint32_t i = 0; i < UB_STAGES; i++) {
             ubCastInTensor[i] = params.resource.ubBuf.template GetBufferByByte<ElementIn>(ubOffset);
-            ubOffset += 32 * 1024;
+            ubOffset += CastInputStageBytes;
             ubCastOutTensor[i] = params.resource.ubBuf.template GetBufferByByte<ElementOut>(ubOffset);
-            ubOffset += 64 * 1024;
+            ubOffset += CastOutputStageBytes;
         }
     }
 

@@ -66,8 +66,13 @@ fused_deep_moe(
 |ep_rank_size|int|必选|需要满足：(ep_rank_size * MoeExpertNumPerRank) ≤ 512且ep_rank_size > 0|EP通信域大小|
 |ep_rank_id|int|必选|[0, ep_rank_size)|本卡在通信域中的rankID|
 |moe_expert_num|int|必选|需要满足：moe_expert_num % ep_rank_size == 0|MOE专家数量|
-|quant_mode|int|必选|预留入参，当前只支持传0|量化模式|
+|quant_mode|int|必选|`0`：路由专家和共享专家走相同的 MX 量化路径，使用 FP8 权重时两者都是 W8A8。<br>`1`：路由专家用 FP4 E2M1 权重和 FP8 E4M3 激活（W4A8），共享专家（如启用）用 FP8 E4M3 权重和激活（W8A8）。每个 rank 须有至少两个路由专家。|量化模式|
 |global_bs|int|必选|若所有卡的token数量一致，可以传入0或者batch_size * ep_rank_size; 若所有卡的token数量不一致，需要传入max_batch_size * ep_rank_size|所有卡的最大token总数|
+
+GMM1 和 GMM2 的路由专家权重及其 scale 均支持耦合模式和分离模式。耦合模式下，每个列表包含一个带本地专家维的 Tensor。分离模式下，每个列表按本地专家各传一个 Tensor。四个列表须使用同一种模式。
+
+对逻辑形状为 `[K, N]` 的权重，沿 K 每 32 个元素使用一个 FP8 E8M0 scale。相邻两个 scale 放在最后一维，形状为 `[ceil(K/64), N, 2]`。耦合模式在前面加本地专家维；分离模式为每个专家传一个 scale Tensor。
+
 ##### 1.1.1.4 返回值 
 函数返回值是一个Tensor列表，存放combine_x和expert_token_nums信息。
 | **📌参数** | **🔧类型** | **📋取值说明** | **📝描述** |
@@ -82,7 +87,7 @@ fused_deep_moe(
 4. 当前接口图模式只支持AclGraph模式。请保证图模式下该算子输入数据类型、排布格式不变, 否则可能导致功能异常。
 5. 不支持外置共享专家（即有的卡只放置共享专家）。
 6. Batch_size小于16或者单卡单专家不是目标场景，其性能相对于小算子拼接可能劣化，建议性能对比后决策使用。
-7. 当权重为fp8_e4m3时，支持数据ND/NZ两种数据排布，当权重为fp4_e2m1,fp8_e5m2时，仅支持数据ND排布。
+7. FP8 E4M3 权重支持 ND/NZ，FP8 E5M2 和 FP4 E2M1 权重使用 ND。`quant_mode=1` 时，FP4 路由权重使用 ND Tensor 描述符，底层数据按 `Weight4BitnZ` 格式打包。
 8. 除满足上述形状约束外，其他参数取值要求：
  - 需要满足：BS取值范围[0, 256]
  - 需要满足: token_length取值范围[1024， 7168]且(token_length % 256) == 0
@@ -92,8 +97,16 @@ fused_deep_moe(
  - 需要满足：global_bs ≥ 0 且保证（global_bs % ep_rank_size） == 0
  - 需要满足: gmm1_weight, gmm1_weight_scale, gmm2_weight, gmm2_weight_scale四个入参的模式必须统一，不能一部分耦合模式一部分分离模式
  - 需要满足: HCCL_BUFFSIZE环境变量配置应不小于[ep_rank_size * max_batch_size * moe_expert_num_per_rank * (total_length * 1 + 512) / 1024 / 1024]向上取整
- - 需要满足: 若要进行内置共享专家计算，则共享专家所需的share_gmm1_weight、share_gmm1_weight_scale、share_gmm2_weight、share_gmm2_weight_scale需同时存在
+ - 启用内置共享专家时，须同时传入两组共享专家权重及其 scale；未启用时，这四个参数传 `None`。
  - 需要满足: 若要进行smooth quant，需传入expert_smooth_scales，若同时进行内置共享专家计算则share_smooth_scales也必须存在
+
+##### 1.1.1.6 示例运行指南
+
+在 Ascend 950 上运行 [Arch35 示例](../../../src/cam/examples/fused_deep_moe_sample_arch35.py)：
+
+- `--wa_dtype fp8_e4m3`：运行 W8A8 示例（`quant_mode=0`）。
+- `--wa_dtype fp4_e2m1`：运行路由专家 W4A8 示例（`quant_mode=1`）。
+- `--with_share`：启用内置共享专家。
 
 ### 2. KVCache Offload
 CAM 在 umdk_cam_op_lib 库中提供 KVCache Offload 相关接口：Full KV Cache 保存在 Host memory，Selected KV Cache 保存在 HBM；根据 sparse attention 选择结果，仅搬运需要参与计算的 KV。

@@ -332,11 +332,8 @@ public:
                 isShareQuantCore = isRecvCore;
                 shareQuantCoreIdx = recvCoreIdx;
             }
-            // W4A8: V0 (isRecvCore) is taken over by the fp4->fp8 cast that feeds
-            // the AIC's L1B, so the deq+swiglu+quant epilogue moves entirely to V1.
-            // isShareQuantCore also sits on V0, but that is not a conflict: the AIV
-            // body runs shareQuant, then send/recv, then the cast, strictly in that
-            // order, so V0 simply does the two jobs back to back.
+            // W4A8 V0 receives the first expert and supplies routed W1.
+            // V1 sends, receives the later experts, then runs the routed epilogue.
             if constexpr (IS_W4A8) {
                 isCompCore = isSendCore;
                 compCoreIdx = sendCoreIdx;
@@ -780,8 +777,26 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(0);
     }
 
+    struct SendRecvProgress {
+        // Send rounds enqueue consecutive expert IDs. The queue is the range
+        // from nextExpert to the last sent expert, so only the head is stored.
+        uint32_t nextExpert{1};
+        uint32_t tokenBegin{0};
+        uint32_t tokenEnd{0};
+        bool countsReady{false};
+        bool headPlanned{false};
+
+        CATLASS_DEVICE void Pop()
+        {
+            ++nextExpert;
+            tokenBegin = tokenEnd;
+            headPlanned = false;
+        }
+    };
+
     CATLASS_DEVICE
-    void SendToMoeExprt(GM_ADDR gmX, GM_ADDR gmExpandIdx, GM_ADDR gmMoeSmoothScales)
+    void SendToMoeExprt(GM_ADDR gmX, GM_ADDR gmExpandIdx, GM_ADDR gmMoeSmoothScales,
+                       Params const &params, SendRecvProgress &progress)
     {
         uint32_t sendTokenNum = expertIdsCnt / sendToMoeAivNum;
         uint32_t remainderTokenNum = expertIdsCnt % sendToMoeAivNum;
@@ -858,6 +873,19 @@ public:
                 AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(eventId);
                 AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(eventId);
             }
+            if constexpr (IS_W4A8) {
+                if (progress.nextExpert <= sendGroupIndex) {
+                    // Slot 0 belongs to the send ping-pong loop. RecvToken
+                    // uses the same MTE3->MTE2 event, so lend it only here.
+                    AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(0);
+                    while (progress.nextExpert <= sendGroupIndex) {
+                        if (!ReceiveV1QueueHead(params, progress, true)) {
+                            break;
+                        }
+                    }
+                    AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(0);
+                }
+            }
         }
 
         AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(0);
@@ -875,7 +903,7 @@ public:
 
     CATLASS_DEVICE void
     SendCoreFunc(GM_ADDR gmX, GM_ADDR gmExpertIds, GM_ADDR gmMoeSmoothScales,
-                 GM_ADDR gmExpandIdx, GM_ADDR gmXActiveMask)
+                 GM_ADDR gmExpandIdx, GM_ADDR gmXActiveMask, Params const &params)
     {
         if constexpr (EXEC_FLAG & EXEC_FLAG_X_ACTIVE_MASK) {
             ubOffset = 0;
@@ -934,8 +962,15 @@ public:
         CalAndSendTokenCount();
         AscendC::PipeBarrier<PIPE_ALL>();
         sendToMoeAivNum = sendCoreNum;
-        SendToMoeExprt(gmX, gmExpandIdx, gmMoeSmoothScales);
+        SendRecvProgress progress;
+        if constexpr (IS_W4A8) {
+            InitRecvUb(CEIL_UP(ubOffset));
+        }
+        SendToMoeExprt(gmX, gmExpandIdx, gmMoeSmoothScales, params, progress);
         AscendC::PipeBarrier<PIPE_ALL>();
+        if constexpr (IS_W4A8) {
+            FinishV1Receive(params, progress);
+        }
     }
 
     CATLASS_DEVICE
@@ -1032,7 +1067,7 @@ public:
     }
 
     CATLASS_DEVICE
-    void RecvCount(int64_t ubOffset)
+    bool RecvCount(bool oneShot = false)
     {
         uint32_t recStatusNumPerCore = expertCntUp;
         uint32_t startStatusIndex = 0;  // every wait for all token counts
@@ -1066,16 +1101,19 @@ public:
             AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
             sumOfFlag = statusSumOutTensor.GetValue(0);
             if ((sumOfFlag < minTarget) || (sumOfFlag > maxTarget)) {
+                if (oneShot) {
+                    return false;
+                }
                 SPIN_WAIT_CYCLES();
             }
         }
+        return true;
     }
 
     CATLASS_DEVICE
-    void GetCumSum(int32_t startRankId, int32_t recvExpertNum, int64_t ubOffset)
+    void GetCumSum(int32_t startRankId, int32_t recvExpertNum)
     {
         // calculate token index in output tensor
-        int64_t subUbOffset = ubOffset;
         uint32_t recStatusNumPerCore = expertCntUp;
 
         uint64_t rsvdCnt = 0;
@@ -1085,7 +1123,7 @@ public:
         AscendC::GatherMask(gatherMaskOutTensor, statusFp32Tensor_, gatherTmpTensor, true, GATHER_SECOND_NUM,
                             {1, (uint16_t)recStatusNumPerCore, 1, 0}, rsvdCnt);
         AscendC::PipeBarrier<PIPE_V>();
-        AscendC::ReduceSum<float>(gatherMaskOutTensor, gatherMaskOutTensor, reduceSumWorkLocalTensor,
+        AscendC::ReduceSum<float>(gatherMaskOutTensor, gatherMaskOutTensor, recvReduceSumWorkLocalTensor,
                                 (startRankId + 1) <= recvExpertNum ? (startRankId + 1) : recvExpertNum);
         AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
@@ -1093,7 +1131,8 @@ public:
 
     CATLASS_DEVICE
     void RecvToken(GM_ADDR gmX1, GM_ADDR gmX1Scale,
-                   uint32_t startRankId, uint32_t startTokenIdx, uint32_t startTokenIdxInRank, uint32_t recvTokenNum)
+                   uint32_t startRankId, uint32_t startTokenIdx, uint32_t startTokenIdxInRank, uint32_t recvTokenNum,
+                   bool flagsAlreadyReady = false)
     {
         AscendC::DataCopyExtParams dataCopyParamsFloat = {1U,
             (uint32_t)(x1MxScaleNum * sizeof(ElementMxScaleA)), 0U, 0U, 0U};
@@ -1111,32 +1150,29 @@ public:
         uint32_t currentTokenIdx = startTokenIdx;
         uint32_t currentTokenIdxInRank = startTokenIdxInRank;
         uint32_t curRecvTokenCount = 0;
-        uint32_t currentRankCount = statusTensor_.GetValue(currentRank * INT32_COUNT_PER_BLOCK + 1);
+        uint32_t currentRankCount = recvStatusTensor.GetValue(currentRank * INT32_COUNT_PER_BLOCK + 1);
         while (curRecvTokenCount < recvTokenNum) {
             while (currentTokenIdxInRank >= currentRankCount) {
                 currentTokenIdxInRank = 0;
                 currentRank += 1;
-                currentRankCount = statusTensor_.GetValue(currentRank * INT32_COUNT_PER_BLOCK + 1);
+                currentRankCount = recvStatusTensor.GetValue(currentRank * INT32_COUNT_PER_BLOCK + 1);
             }
 
-            uint32_t winOffset = currentRank;
-            winOffset = (currentRank % epRankSize) * moeExpertNumPerRank + currentRank / epRankSize;
-            GM_ADDR wAddr = (__gm__ uint8_t *)(GetWindAddrByRankId(epRankId)) + winOffset * expertPerSizeOnWin;
-
-            tokGlobal.SetGlobalBuffer((__gm__ ElementA *)(wAddr + currentTokenIdxInRank * hCommuSize));
+            GM_ADDR tokenAddr = GetRecvTokenAddr(currentRank, currentTokenIdxInRank);
+            tokGlobal.SetGlobalBuffer(reinterpret_cast<__gm__ ElementA *>(tokenAddr));
             tokGlobalInt32.SetGlobalBuffer(
-                (__gm__ int32_t *)(wAddr + currentTokenIdxInRank * hCommuSize + hOutSize + scaleSize));
+                (__gm__ int32_t *)(tokenAddr + hOutSize + scaleSize));
             expandXOutGlobal.SetGlobalBuffer((__gm__ ElementA *)(gmX1 + currentTokenIdx * hOutSize), tokenLength);
-            while (true) {
+            while (!flagsAlreadyReady) {
                 AscendC::DataCopy(tmpLocalTensor, tokGlobalInt32, INT32_COUNT_PER_BLOCK);
                 AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(0);
                 AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(0);
                 if (tmpLocalTensor.GetValue(0) == tokenFlag) {
-                    SetValueAndFlush<int32_t>(tokGlobalInt32, 0, 0);
                     break;
                 }
                 SPIN_WAIT_CYCLES();
             }
+            SetValueAndFlush<int32_t>(tokGlobalInt32, 0, 0);
             AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(0);
             AscendC::DataCopy(xTmpTensor_, tokGlobal, MxByte2Count<ElementA>(hCommuSize));
             AscendC::SetFlag<AscendC::HardEvent::MTE2_MTE3>(0);
@@ -1215,156 +1251,210 @@ public:
         startCoreIdx = (startCoreIdx + coreLoops) % coreNum;
     }
 
-    // W4A8 only: V0's weight-cast stage, run after RecvCoreFunc has returned.
-    //
-    // NOTE (deliberate deviation from the a5-prefill reference): there the cast
-    // is issued inside the recv loop, right after each expert's tokens land, so
-    // cast and recv are pipelined. That works because its recv loop reads the
-    // per-expert token counts straight from GM. This kernel instead keeps them
-    // in UB (statusTensor_ / GetCumSum per group, plus the sendCount pass after
-    // the loop), and BlockPrologue claims 192KB from UB offset 0 -- it would
-    // overwrite exactly that state. So the cast is hoisted out of RecvCoreFunc
-    // and re-reads each expert's token count from GM, the same way the AIC and
-    // the epilogue do. Cost: V0 cannot start casting expert 0 until all experts
-    // have been received; the AIC simply blocks on the L1B flags until then.
+    // Keep one prologue alive across all routed experts so L1B stage indices
+    // and free/ready flags stay aligned with the paired AIC's blockMmad.
     CATLASS_DEVICE
-    void RunW4A8CastStage(Params const &params)
+    uint32_t RunRecvStage(Params const &params)
     {
         if constexpr (IS_W4A8) {
             typename BlockPrologue::Params prologueParams{
                 L1TileShape{}, params.layoutPrologueB, false, resource};
-            prologueParamsW4A8 = &prologueParams;
+            uint32_t castStartCoreIdx = 0;
+            uint32_t tokenTotal = 0;
+            if constexpr (ENABLE_SHARED_EXPERT) {
+                GemmCoord shareProblemShape{params.bs, params.shareProblemShape.n(), params.shareProblemShape.k()};
+                BlockScheduler shareScheduler(shareProblemShape, MakeCoord(L1_TILE_M, L1_TILE_N));
+                castStartCoreIdx = shareScheduler.GetCoreLoops() % aicNum;
+            }
             {
-                // The prologue lives for exactly one kernel invocation, matching
-                // the AIC's blockMmad lifespan, so flag set/wait counts balance.
                 BlockPrologue blockPrologue(prologueParams);
-                // Must mirror the AIC's startCoreIdx at the point the routed loop
-                // begins. The AIC advances it by the shared expert's coreLoops, so
-                // when a shared expert is present the cast has to advance too --
-                // otherwise V0 fills the wrong L1B stage and the mismatch is
-                // completely silent.
-                uint32_t castStartCoreIdx = 0;
-                if constexpr (ENABLE_SHARED_EXPERT) {
-                    GemmCoord shareProblemShape{params.bs, params.shareProblemShape.n(),
-                        params.shareProblemShape.k()};
-                    BlockScheduler shareScheduler(shareProblemShape, MakeCoord(L1_TILE_M, L1_TILE_N));
-                    castStartCoreIdx = shareScheduler.GetCoreLoops() % aicNum;
-                }
-                AscendC::GlobalTensor<int32_t> groupTokenNumStateTensor;
-                for (uint32_t groupIdx = 0; groupIdx < params.problemCount; ++groupIdx) {
-                    groupTokenNumStateTensor.SetGlobalBuffer((__gm__ int32_t *)
-                        (statusDataSpaceGm + GROUP_TOKEN_NUM_OFFSET) + groupIdx * GROUP_INFO_SIZE);
-                    // Same handshake the AIC uses before its own mmad loop.
-                    WaitGroupTokenNumReady(groupTokenNumStateTensor, recvCoreNum * vToCFlag);
-                    uint32_t currentM = FlushAndGetValue<int32_t>(groupTokenNumStateTensor,
-                        GROUP_TOKEN_COUNT);
-                    RunRoutedExpertCastAiv(params, groupIdx, currentM,
-                        prologueParamsW4A8, &blockPrologue, castStartCoreIdx);
-                }
+                tokenTotal = RecvCoreFunc(params, &prologueParams, &blockPrologue, castStartCoreIdx);
                 DrainL1BFreeFlags();
             }
-            prologueParamsW4A8 = nullptr;
             AscendC::PipeBarrier<PIPE_ALL>();
+            return tokenTotal;
+        } else {
+            uint32_t unusedCastStartCoreIdx = 0;
+            return RecvCoreFunc(params, nullptr, nullptr, unusedCastStartCoreIdx);
         }
     }
 
     CATLASS_DEVICE
-    void RecvCoreFunc(GM_ADDR gmX1, GM_ADDR gmX1Scale, GM_ADDR gmEpSendCount)
+    void InitRecvUb(int64_t recvOffset)
     {
-        ubOffset = 0;
-
-        statusTensor_ = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
-        statusFp32Tensor_ = statusTensor_.ReinterpretCast<float>();
-        ubOffset += CEIL_UP(expertCntUp * UB_BLOCK_SIZE);
-        gatherTmpTensor = (resource.ubBuf.template GetBufferByByte<uint32_t>(ubOffset));
-        ubOffset += CEIL_UP(UB_BLOCK_SIZE);
-        gatherMaskOutTensor = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
+        recvStatusTensor = resource.ubBuf.template GetBufferByByte<int32_t>(recvOffset);
+        statusFp32Tensor_ = recvStatusTensor.ReinterpretCast<float>();
+        recvOffset += CEIL_UP(expertCntUp * UB_BLOCK_SIZE);
+        gatherTmpTensor = (resource.ubBuf.template GetBufferByByte<uint32_t>(recvOffset));
+        recvOffset += CEIL_UP(UB_BLOCK_SIZE);
+        gatherMaskOutTensor = resource.ubBuf.template GetBufferByByte<float>(recvOffset);
         gatherMaskOutCountTensor = gatherMaskOutTensor.template ReinterpretCast<int32_t>();
-        ubOffset += CEIL_UP(expertCntUp * sizeof(float));
+        recvOffset += CEIL_UP(expertCntUp * sizeof(float));
 
-        statusSumOutTensor = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
-        ubOffset += CEIL_UP(UB_BLOCK_SIZE);
-        sumTmpTensor = resource.ubBuf.template GetBufferByByte<uint8_t>(ubOffset);
-        ubOffset += CEIL_UP(SUM_TMP_TENSOR_SIZE);
+        statusSumOutTensor = resource.ubBuf.template GetBufferByByte<float>(recvOffset);
+        recvOffset += CEIL_UP(UB_BLOCK_SIZE);
+        sumTmpTensor = resource.ubBuf.template GetBufferByByte<uint8_t>(recvOffset);
+        recvOffset += CEIL_UP(SUM_TMP_TENSOR_SIZE);
 
-        xTmpTensor_ = resource.ubBuf.template GetBufferByByte<ElementA>(ubOffset);
+        xTmpTensor_ = resource.ubBuf.template GetBufferByByte<ElementA>(recvOffset);
         xOutFp32Tensor_ = xTmpTensor_[tokenLength].template ReinterpretCast<ElementMxScaleA>();
-        ubOffset += CEIL_UP(hCommuSize);
+        recvOffset += CEIL_UP(hCommuSize);
 
-        tmpLocalTensor = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
-        ubOffset += CEIL_UP(UB_BLOCK_SIZE);
+        tmpLocalTensor = resource.ubBuf.template GetBufferByByte<int32_t>(recvOffset);
+        recvOffset += CEIL_UP(UB_BLOCK_SIZE);
 
-        sendCountsLocalTensor = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
-        ubOffset += CEIL_UP(UB_BLOCK_SIZE);
+        sendCountsLocalTensor = resource.ubBuf.template GetBufferByByte<int32_t>(recvOffset);
+        recvOffset += CEIL_UP((expertCntUp / recvCoreNum + 1) * sizeof(int32_t));
 
-        AscendC::LocalTensor<int32_t> notifyCubeTensor = resource.ubBuf.template GetBufferByByte<int32_t>(
-                                                                                                    ubOffset);
+        notifyCubeTensor = resource.ubBuf.template GetBufferByByte<int32_t>(recvOffset);
+        recvOffset += UB_BLOCK_SIZE;
+        recvReduceSumWorkLocalTensor = resource.ubBuf.template GetBufferByByte<float>(recvOffset);
+    }
 
-        ubOffset += CEIL_UP((expertCntUp / recvCoreNum + 1) * sizeof(int32_t));
-        reduceSumWorkLocalTensor = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
-        ubOffset += REDUCE_SUM_WORK_SIZE;
+    CATLASS_DEVICE
+    GM_ADDR GetRecvTokenAddr(uint32_t rankSlot, uint32_t tokenInRank)
+    {
+        uint32_t winOffset = (rankSlot % epRankSize) * moeExpertNumPerRank + rankSlot / epRankSize;
+        return GetWindAddrByRankId(epRankId) + winOffset * expertPerSizeOnWin + tokenInRank * hCommuSize;
+    }
 
-        RecvCount(ubOffset);
+    CATLASS_DEVICE
+    bool RecvTokensReady(uint32_t rankSlot, uint32_t tokenInRank, uint32_t count)
+    {
+        AscendC::GlobalTensor<int32_t> flag;
+        uint32_t rankCount = recvStatusTensor.GetValue(rankSlot * INT32_COUNT_PER_BLOCK + 1);
+        for (uint32_t i = 0; i < count; ++i) {
+            while (tokenInRank >= rankCount) {
+                tokenInRank = 0;
+                ++rankSlot;
+                rankCount = recvStatusTensor.GetValue(rankSlot * INT32_COUNT_PER_BLOCK + 1);
+            }
+            GM_ADDR addr = GetRecvTokenAddr(rankSlot, tokenInRank);
+            flag.SetGlobalBuffer(reinterpret_cast<__gm__ int32_t *>(addr + hOutSize + scaleSize));
+            AscendC::DataCopy(tmpLocalTensor, flag, INT32_COUNT_PER_BLOCK);
+            AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(0);
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(0);
+            if (tmpLocalTensor.GetValue(0) != tokenFlag) {
+                return false;
+            }
+            ++tokenInRank;
+        }
+        return true;
+    }
 
-        uint32_t recvExpertNum = expertCntUp;
-        uint32_t recvCoreNumPerGroup = recvCoreNum;
-        uint32_t recvRankNumPerCore = epRankSize / recvCoreNumPerGroup;
-        uint32_t remainderRankNum = epRankSize % recvCoreNumPerGroup;
-        uint32_t startCoreIdx = 0;
+    CATLASS_DEVICE
+    bool ReceiveExpert(Params const &params, uint32_t groupId, uint32_t currentM,
+                       uint32_t preExpertToken, bool probe)
+    {
+        uint32_t startCoreIdx = preExpertToken % recvCoreNum;
+        uint32_t core = (recvCoreIdx + recvCoreNum - startCoreIdx) % recvCoreNum;
+        uint32_t baseCount = currentM / recvCoreNum;
+        uint32_t remainder = currentM % recvCoreNum;
+        uint32_t count = baseCount + (core < remainder ? 1 : 0);
+        uint32_t start = core * baseCount + (core < remainder ? core : remainder);
+        if (count != 0) {
+            uint32_t rankSlot = groupId * epRankSize;
+            uint32_t tokenInRank = start;
+            for (uint32_t i = 0; i < epRankSize; ++i) {
+                uint32_t rankCount = recvStatusTensor.GetValue(rankSlot * INT32_COUNT_PER_BLOCK + 1);
+                if (tokenInRank < rankCount) {
+                    break;
+                }
+                tokenInRank -= rankCount;
+                ++rankSlot;
+            }
+            if (probe && !RecvTokensReady(rankSlot, tokenInRank, count)) {
+                return false;
+            }
+            RecvToken((GM_ADDR)params.ptrA, (GM_ADDR)params.ptrMxScaleA, rankSlot,
+                      start + preExpertToken, tokenInRank, count, probe);
+        }
 
-        uint32_t subUbOffset = CEIL_UP(expertCntUp * UB_BLOCK_SIZE) + CEIL_UP(UB_BLOCK_SIZE) +
-                                CEIL_UP(expertCntUp * sizeof(float));
+        // A zero-token slice must still notify the AIC exactly once.
+        AscendC::PipeBarrier<PIPE_ALL>();
+        notifyCubeTensor.SetValue(CV_FLAG_INDEX, vToCFlag);
+        notifyCubeTensor.SetValue(GROUP_ID_INDEX, groupId);
+        notifyCubeTensor.SetValue(SELF_COUNT_INDEX, count);
+        AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(0);
+        AscendC::GlobalTensor<int32_t> groupState;
+        groupState.SetGlobalBuffer((__gm__ int32_t *)(statusDataSpaceGm + GROUP_TOKEN_NUM_OFFSET));
+        AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(0);
+        AscendC::SetAtomicAdd<int32_t>();
+        AscendC::DataCopy(groupState[groupId * GROUP_INFO_SIZE], notifyCubeTensor, INT32_COUNT_PER_BLOCK);
+        AscendC::SetAtomicNone();
+        AscendC::PipeBarrier<PIPE_ALL>();
+        return true;
+    }
+
+    CATLASS_DEVICE
+    uint32_t ReadExpertEnd(uint32_t groupId)
+    {
+        GetCumSum((groupId + 1) * epRankSize - 1, expertCntUp);
+        uint32_t end = gatherMaskOutCountTensor.GetValue(0);
+        return end;
+    }
+
+    CATLASS_DEVICE
+    bool ReceiveV1QueueHead(Params const &params, SendRecvProgress &progress, bool probe)
+    {
+        if (!progress.countsReady) {
+            if (!RecvCount(probe)) {
+                return false;
+            }
+            progress.countsReady = true;
+            progress.tokenBegin = ReadExpertEnd(0);
+        }
+        if (!progress.headPlanned) {
+            progress.tokenEnd = ReadExpertEnd(progress.nextExpert);
+            progress.headPlanned = true;
+        }
+        if (!ReceiveExpert(params, progress.nextExpert, progress.tokenEnd - progress.tokenBegin,
+                           progress.tokenBegin, probe)) {
+            return false;
+        }
+        progress.Pop();
+        return true;
+    }
+
+    CATLASS_DEVICE
+    void FinishV1Receive(Params const &params, SendRecvProgress &progress)
+    {
+        if (progress.nextExpert >= localExpertNum) {
+            return;
+        }
+        while (progress.nextExpert < localExpertNum) {
+            ReceiveV1QueueHead(params, progress, false);
+        }
+    }
+
+    CATLASS_DEVICE
+    uint32_t RecvCoreFunc(Params const &params, void *prologueParams, void *blockPrologue, uint32_t &castStartCoreIdx)
+    {
+        if constexpr (IS_W4A8) {
+            InitRecvUb(BlockPrologue::CastUbBytes);
+        } else {
+            InitRecvUb(0);
+        }
+
+        RecvCount();
+
         uint32_t preExpertToken = 0;
         for (uint32_t groupId = 0; groupId < localExpertNum; ++groupId) {
-            GetCumSum((groupId + 1) * epRankSize - 1, recvExpertNum, ubOffset);
-            uint32_t currentM = gatherMaskOutCountTensor.GetValue(0) - preExpertToken;
-
-            uint32_t recvTokenPerCore = currentM / recvCoreNum;
-            uint32_t remainToken = currentM % recvCoreNum;
-
-            uint32_t newRecvCoreIdx = (recvCoreIdx + recvCoreNum - startCoreIdx) % recvCoreNum;
-            uint32_t startTokenIdx = newRecvCoreIdx * recvTokenPerCore;
-            if (newRecvCoreIdx < remainToken) {
-                recvTokenPerCore += 1;
-                startTokenIdx += newRecvCoreIdx;
-            } else {
-                startTokenIdx += remainToken;
+            uint32_t currentM = 0;
+            if (!IS_W4A8 || groupId == 0) {
+                currentM = ReadExpertEnd(groupId) - preExpertToken;
+                ReceiveExpert(params, groupId, currentM, preExpertToken, false);
             }
-            uint32_t endTokenIdx = startTokenIdx + recvTokenPerCore;
-            uint32_t coreTokenCount = recvTokenPerCore;
-            uint32_t useCoreNum = currentM < recvCoreNum ? currentM : recvCoreNum;
-
-            if (startTokenIdx < currentM && recvTokenPerCore > 0) {
-                uint32_t startRankId = groupId * epRankSize;
-                uint32_t preTokenNum = 0;
-                uint32_t startTokenIdxInRank = 0;
-                uint32_t startRankTokenCount = statusTensor_.GetValue(startRankId * INT32_COUNT_PER_BLOCK + 1);
-                while (preTokenNum + startRankTokenCount < startTokenIdx) {
-                    preTokenNum += startRankTokenCount;
-                    startRankId += 1;
-                    startRankTokenCount = statusTensor_.GetValue(startRankId * INT32_COUNT_PER_BLOCK + 1);
-                }
-                startTokenIdxInRank = startTokenIdx - preTokenNum;
-                RecvToken(gmX1, gmX1Scale, startRankId, startTokenIdx + preExpertToken, startTokenIdxInRank,
-                         recvTokenPerCore);
+            if constexpr (IS_W4A8) {
+                // V0 must notify for expert 0 before waiting for all peers.
+                // Later experts are received and notified independently by V1.
+                AscendC::GlobalTensor<int32_t> expertState;
+                expertState.SetGlobalBuffer((__gm__ int32_t *)(statusDataSpaceGm + GROUP_TOKEN_NUM_OFFSET)
+                    + groupId * GROUP_INFO_SIZE);
+                WaitGroupTokenNumReady(expertState, recvCoreNum * vToCFlag);
+                currentM = expertState.GetValue(GROUP_TOKEN_COUNT);
+                RunRoutedExpertCastAiv(params, groupId, currentM, prologueParams, blockPrologue, castStartCoreIdx);
             }
-            // recv finish, inform AIC
-            AscendC::PipeBarrier<PIPE_ALL>();
-            notifyCubeTensor.SetValue(CV_FLAG_INDEX, vToCFlag);
-            notifyCubeTensor.SetValue(GROUP_ID_INDEX, groupId);
-            notifyCubeTensor.SetValue(SELF_COUNT_INDEX, coreTokenCount);
-            AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(0);
-
-            AscendC::GlobalTensor<int32_t> groupTokenNumStateTensor;
-            groupTokenNumStateTensor.SetGlobalBuffer((__gm__ int32_t *)(statusDataSpaceGm + GROUP_TOKEN_NUM_OFFSET));
-            AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(0);
-            AscendC::SetAtomicAdd<int32_t>();
-            AscendC::DataCopy(
-                groupTokenNumStateTensor[groupId * GROUP_INFO_SIZE], notifyCubeTensor, INT32_COUNT_PER_BLOCK);
-            AscendC::SetAtomicNone();
-            AscendC::PipeBarrier<PIPE_ALL>();
-
-            startCoreIdx = (startCoreIdx + currentM) % recvCoreNum;
             preExpertToken += currentM;
         }
 
@@ -1378,24 +1468,23 @@ public:
         } else {
             sendCountStart += remainSendCount;
         }
-        if (sendCountStart >= sendCountNum) {
-            return;
+        if (sendCountStart < sendCountNum) {
+            AscendC::GlobalTensor<int32_t> sendCountsGlobal;
+            sendCountsGlobal.SetGlobalBuffer(reinterpret_cast<__gm__ int32_t *>(params.gmEpSendCount));
+            GetCumSum(sendCountStart, sendCountNum);
+            sendCountsLocalTensor(0) = gatherMaskOutCountTensor.GetValue(0);
+            for (uint32_t index = 1; index < sendCountPerCore; ++ index) {
+                sendCountsLocalTensor(index) =
+                    sendCountsLocalTensor(index - 1) +
+                    recvStatusTensor.GetValue((sendCountStart + index) * INT32_COUNT_PER_BLOCK + 1);
+            }
+            AscendC::DataCopyExtParams sendCountDataCopyOutParams = {1U,
+                static_cast<uint32_t>(sendCountPerCore * sizeof(int32_t)), 0U, 0U, 0U};
+            AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(0);
+            AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(0);
+            AscendC::DataCopyPad(sendCountsGlobal[sendCountStart], sendCountsLocalTensor, sendCountDataCopyOutParams);
         }
-        AscendC::GlobalTensor<int32_t> sendCountsGlobal;
-        sendCountsGlobal.SetGlobalBuffer(reinterpret_cast<__gm__ int32_t *>(gmEpSendCount));
-        uint32_t sendCountEnd = sendCountStart + sendCountPerCore;
-        GetCumSum(sendCountStart, sendCountNum, ubOffset);
-        sendCountsLocalTensor(0) = gatherMaskOutCountTensor.GetValue(0);
-        for (uint32_t index = 1; index < sendCountPerCore; ++ index) {
-            sendCountsLocalTensor(index) =
-                sendCountsLocalTensor(index - 1) +
-                statusTensor_.GetValue((sendCountStart + index) * INT32_COUNT_PER_BLOCK + 1);
-        }
-        AscendC::DataCopyExtParams sendCountDataCopyOutParams = {1U,
-            static_cast<uint32_t>(sendCountPerCore * sizeof(int32_t)), 0U, 0U, 0U};
-        AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(0);
-        AscendC::DataCopyPad(sendCountsGlobal[sendCountStart], sendCountsLocalTensor, sendCountDataCopyOutParams);
+        return preExpertToken;
     }
 
     CATLASS_DEVICE
@@ -1574,17 +1663,17 @@ public:
         if (isSendCore) {
             SendCoreFunc((GM_ADDR)params.gmX, (GM_ADDR)params.gmExpertIds, (GM_ADDR)params.gmMoeSmoothScales,
                         (GM_ADDR)params.gmExpandIdx,
-                        (GM_ADDR)params.gmXActiveMask);
+                        (GM_ADDR)params.gmXActiveMask, params);
         }
-        if (isRecvCore) {
-            RecvCoreFunc((GM_ADDR)params.ptrA, (GM_ADDR)params.ptrMxScaleA, (GM_ADDR)params.gmEpSendCount);
-            // W4A8: V0 now owns the fp4->fp8 weight cast. RecvCoreFunc has
-            // returned, so its UB state is dead and the 192KB prologue can
-            // safely take over the buffer.
-            RunW4A8CastStage(params);
-        }
-
         uint32_t totalTokenNum = 0;
+        if (isRecvCore) {
+            if constexpr (IS_W4A8) {
+                // The receive prefixes already give the full routed token count.
+                totalTokenNum = RunRecvStage(params);
+            } else {
+                RunRecvStage(params);
+            }
+        }
 
         uint32_t coreIdx = AscendC::GetBlockIdx() / AscendC::GetSubBlockNum();
         uint32_t coreNum = AscendC::GetBlockNum();
@@ -1593,15 +1682,13 @@ public:
         AscendC::GlobalTensor<ElementC> gmSwigluOutTensor;
         AscendC::GlobalTensor<ElementC> gmShareSwigluOutTensor;
 
-        // Like the mmads on the AIC side, the two epilogues are scoped rather than
-        // shared: each allocates its UB from offset 0, and under W4A8 they differ in
-        // type (the routed one is SINGLE_SUB_CORE, the shared one is not).
+        // Shared and routed epilogues reuse the same UB in separate scopes.
         uint32_t startCoreIdx = 0;
         uint32_t currentM = 0;
         uint32_t target = 1;
 
-        if constexpr (ENABLE_SHARED_EXPERT) {
-            // V0 has finished its cast by now, so both sub-cores split these tiles.
+        const bool runEpilogue = !IS_W4A8 || isCompCore;
+        if (ENABLE_SHARED_EXPERT && runEpilogue) {
             BlockEpilogueShared blockEpilogue(resource);
             currentM = axisBS;
             gmC.SetGlobalBuffer(params.ptrShareC);
@@ -1641,9 +1728,8 @@ public:
             }
             startCoreIdx = (startCoreIdx + coreLoops) % coreNum;
         }
-        {
-            // Routed experts. Under W4A8 this epilogue is SINGLE_SUB_CORE, so the
-            // surviving V1 walks every tile of its block.
+        if (runEpilogue) {
+            // W4A8 V1 covers each routed block alone. V0 can go straight to SyncAll.
             BlockEpilogue blockEpilogue(resource);
             int64_t totalM = 0;
             uint32_t coreNumPerGroup = recvCoreNum;
@@ -1689,13 +1775,7 @@ public:
                     CheckSyncFlag(reinterpret_cast<__gm__ int32_t*>(statusDataSpaceGm + SOFT_SYNC_OFFSET),
                                   static_cast<int32_t>(compCoreIdx), target);
                     target += 1;
-                    // W4A8: only V1 runs the epilogue (V0 did the weight cast and its
-                    // UB is still laid out for that), and its BlockEpilogue is built
-                    // with SINGLE_SUB_CORE so it covers the whole block. V0 stays in
-                    // this loop to keep totalTokenNum and the sync flags in step.
-                    if (!IS_W4A8 || isCompCore) {
-                        blockEpilogue(tensorBlockC, tensorBlockD, actualBlockShape, isLeft);
-                    }
+                    blockEpilogue(tensorBlockC, tensorBlockD, actualBlockShape, isLeft);
                 }
 
                 totalM += inGroupProblemShape.m();
@@ -1739,11 +1819,6 @@ private:
 
     AicSetFunc aicSetFunc;
     Arch::Resource<ArchTag> resource;
-
-    // W4A8: V0 cast prologue params (fp4->fp8 weights in L1B); only used in the
-    // W4A8 recv-cast path, stored as void* so the void-BlockPrologue
-    // instantiation (non-W4A8) still compiles.
-    void *prologueParamsW4A8{nullptr};
 
     AscendC::LocalTensor<int32_t> expertIdsTensor_;
     // count info
@@ -1838,6 +1913,9 @@ private:
     AscendC::LocalTensor<float> shareSmoothScaleTensor;
 
     AscendC::LocalTensor<int32_t> statusTensor_;
+    AscendC::LocalTensor<int32_t> recvStatusTensor;
+    AscendC::LocalTensor<float> recvReduceSumWorkLocalTensor;
+    AscendC::LocalTensor<int32_t> notifyCubeTensor;
     AscendC::LocalTensor<float> statusFp32Tensor_;
     AscendC::LocalTensor<float> gatherMaskOutTensor;
     AscendC::LocalTensor<int32_t> gatherMaskOutCountTensor;
