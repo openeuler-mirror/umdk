@@ -54,6 +54,7 @@ BASE_KWARGS = {
     "balance": False,
     "weight_dtype": "fp8_e4m3",   # Options: fp8_e4m3 / fp8_e5m2 / fp4_e2m1
     "act_dtype": "fp8_e4m3",      # Options: fp8_e4m3 / fp8_e5m2 / fp4_e2m1
+    "unique_weight_addresses": False,
 }
 
 # dtype string -> (quantize dtype, origin dtype for view)
@@ -706,6 +707,53 @@ def generate_datas(batch_size,
             actual_bs, valid_token_num
 
 
+
+def clone_benchmark_weight(weight):
+    if isinstance(weight, list):
+        return [clone_benchmark_weight(part) for part in weight]
+    cloned = weight.detach().view(torch.uint8).clone().view(weight.dtype)
+    if isinstance(weight, torch.nn.Parameter):
+        return torch.nn.Parameter(cloned, requires_grad=False)
+    return cloned
+
+
+def benchmark_weights(label, operation, inputs, device_id, warm_iter, test_iter, unique_addresses,
+                      weight_factories=None):
+    original = {}
+    copies = []
+    if unique_addresses:
+        for name in ("gmm1_weight", "gmm2_weight", "share_gmm1_weight", "share_gmm2_weight"):
+            weight = getattr(operation, name)
+            if weight is not None:
+                original[name] = weight
+        factories = {
+            name: (weight_factories or {}).get(name, lambda weight=weight: clone_benchmark_weight(weight))
+            for name, weight in original.items()
+        }
+        copies = [{name: prepare() for name, prepare in factories.items()} for _ in range(test_iter)]
+        torch_npu.npu.synchronize(device_id)
+        print(f"{label} weight address sets: {len(copies)}")
+
+    for _ in range(warm_iter):
+        operation(*inputs)
+    torch_npu.npu.synchronize(device_id)
+    print(f"{label} warmup end")
+    start = time.perf_counter()
+    try:
+        for iteration in range(test_iter):
+            if copies:
+                for name, weight in copies[iteration].items():
+                    setattr(operation, name, weight)
+            output = operation(*inputs)
+        torch_npu.npu.synchronize(device_id)
+        elapsed_us = (time.perf_counter() - start) * 1_000_000 / test_iter
+        print(f"{label} end test_iter avg time= {elapsed_us:.1f}us")
+        return output
+    finally:
+        for name, weight in original.items():
+            setattr(operation, name, weight)
+
+
 def run_once(local_rank_id,
              batch_size,
              token_hidden_size,
@@ -726,7 +774,8 @@ def run_once(local_rank_id,
              once_arg=False,
              balance_arg=False,
              weight_dtype_str="fp8_e4m3",
-             act_dtype_str="fp8_e4m3"):
+             act_dtype_str="fp8_e4m3",
+             unique_weight_addresses=False):
     # Referenced by SmallOps/FusionOp methods in this process (they read globals directly)
     global debug, once, balance, quant_mode
     global weight_dtype, act_dtype, share_weight_dtype
@@ -808,24 +857,21 @@ def run_once(local_rank_id,
     warm_iter = 0 if (debug or once) else 5
     test_iter = 1 if (debug or once) else 100
 
-    for _ in range(warm_iter):
-        small_op_output = small_ops(*input_datas)
-    torch_npu.npu.synchronize(device_id)
-    print("small warmup end")
-    start = time.time()
-    for _ in range(test_iter):
-        small_op_output = small_ops(*input_datas)
-    torch_npu.npu.synchronize(device_id)
-    print("small end " + f"test_iter avg time= {((time.time() - start) * 1000 * 1000 / test_iter):.1f}us")
-    for _ in range(warm_iter):
-        fused_op_output = fused_ops(*input_datas)
-    torch_npu.npu.synchronize(device_id)
-    print("fused warmup end")
-    start = time.time()
-    for _ in range(test_iter):
-        fused_op_output = fused_ops(*input_datas)
-    torch_npu.npu.synchronize(device_id)
-    print("fused end " + f"test_iter avg time= {((time.time() - start) * 1000 * 1000 / test_iter):.1f}us")
+    small_weight_factories = None
+    if unique_weight_addresses and quant_mode == 1:
+        # Grouped matmul uses internal NZ tensors. Repack the original ND bytes for
+        # each allocation instead of asking aclnn clone to copy an NZ tensor.
+        small_weight_factories = {
+            "gmm1_weight": lambda: convert_tensor_into_parameter(
+                fp4_weight_for_grouped_matmul(weight_datas[0])),
+            "gmm2_weight": lambda: convert_tensor_into_parameter(
+                fp4_weight_for_grouped_matmul(weight_datas[2])),
+        }
+    small_op_output = benchmark_weights(
+        "small", small_ops, input_datas, device_id, warm_iter, test_iter,
+        unique_weight_addresses, small_weight_factories)
+    fused_op_output = benchmark_weights(
+        "fused", fused_ops, input_datas, device_id, warm_iter, test_iter, unique_weight_addresses)
     small_op_token_output, small_op_share_output, small_op_count_output = small_op_output
     fused_op_token_output, fused_op_share_output, fused_op_count_output = fused_op_output
     
@@ -923,7 +969,11 @@ if __name__ == "__main__":
                         choices=list(DTYPE_MAP.keys()),
                         help="Routed weight dtype. fp4_e2m1 selects W4A8 (quant_mode=1): "
                              "activations and the shared expert stay fp8_e4m3")
+    parser.add_argument("--unique_weight_addresses", action="store_true",
+                        help="Use a separate routed and shared weight copy for each timed iteration")
     args = parser.parse_args()
+    if args.unique_weight_addresses and args.test_graph:
+        parser.error("--unique_weight_addresses requires eager execution")
     BASE_KWARGS["batch_size"] = args.batch_size
     BASE_KWARGS["token_hidden_size"] = args.token_hidden_size
     BASE_KWARGS["moe_intermediate_size"] = args.moe_intermediate_size
@@ -946,5 +996,6 @@ if __name__ == "__main__":
     BASE_KWARGS["weight_dtype"] = args.wa_dtype
     # W4A8 quantizes activations to fp8 e4m3 inside the kernel.
     BASE_KWARGS["act_dtype"] = "fp8_e4m3" if args.wa_dtype == "fp4_e2m1" else args.wa_dtype
+    BASE_KWARGS["unique_weight_addresses"] = args.unique_weight_addresses
     print(f"{BASE_KWARGS=}")
     test_fused_deep_moe_base()

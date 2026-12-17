@@ -66,8 +66,13 @@ Fused computation-communication operator for MoE Decode phase, which merges [Dis
 |ep_rank_size|int|Required|Required：(ep_rank_size * MoeExpertNumPerRank) ≤ 512, and ep_rank_size > 0|EP group size|
 |ep_rank_id|int|Required|range: [0, ep_rank_size)|rank ID in EP group|
 |moe_expert_num|int|Required|Required：moe_expert_num % ep_rank_size == 0|MOE expert number|
-|quant_mode|int|Required|Reserved parameter, set to 0|quant mode|
+|quant_mode|int|Required|`0`: routed and shared experts use the same MX quantization path. With FP8 weights, both use W8A8.<br>`1`: routed experts use FP4 E2M1 weights and FP8 E4M3 activations (W4A8). The shared expert, when enabled, uses FP8 E4M3 weights and activations (W8A8). Each rank must have at least two routed experts.|Quantization mode|
 |global_bs|int|Required|set to 0 or (batch_size * ep_rank_size) when token is the same in different ranks; set to (max_batch_size * ep_rank_size) otherwise.|max token number among all ranks|
+
+GMM1 and GMM2 routed expert weights and their scales support both coupled and separated modes. In coupled mode, each list contains one tensor with a leading local expert dimension. In separated mode, each list contains one tensor per local expert. All four lists must use the same mode.
+
+For a logical weight matrix of shape `[K, N]`, each group of 32 elements along K uses one FP8 E8M0 scale. Two consecutive scales are stored in the last dimension, giving shape `[ceil(K/64), N, 2]`. In coupled mode, add a leading local expert dimension. In separated mode, pass one scale tensor per expert.
+
 ##### 1.1.1.4 Return Value 
 Return value is a list of tensors，which stores combine_x and expert_token_nums.
 | **📌Parameter** | **🔧type** | **📋Value Range** | **📝Details** |
@@ -82,7 +87,7 @@ Return value is a list of tensors，which stores combine_x and expert_token_nums
 4. Support aclgraph only when graph in on. Please note that the input data type and layout format of the operator must remain unchanged in the graph mode, or else the function may malfunction.
 5. Do not support external shared experts, that is, shared experts are deployed on dedicated cards .
 6. The performance may decline when batch_size is lower than 16 or only one routed expert is deployed on each card, as it is not the target scenario.
-7. When the weight data type is fp8_e4m3, both ND and NZ data layouts are supported; when the weight data type is fp4_e2m1 or fp8_e5m2, only ND layout is supported.
+7. FP8 E4M3 weights support ND and NZ. FP8 E5M2 and FP4 E2M1 weights use ND. With `quant_mode=1`, FP4 routed weights use an ND tensor descriptor, with the underlying data packed in `Weight4BitnZ` format.
 8. Other Constraints need to be satisfied:
  - top_k range：[0， 12] and it should be lower than expert number.
  - BS range：[0，256]
@@ -93,8 +98,16 @@ Return value is a list of tensors，which stores combine_x and expert_token_nums
  - Required：HCCL_BUFFSIZE should be no less than [ep_rank_size * max_batch_size * moe_expert_num_per_rank * (total_length * 1 + 512) / 1024 / 1024], rounded up to the nearest integer.
  - Required：global_bs ≥ 0 and（global_bs % ep_rank_size） == 0
  - Required: gmm1_weight, gmm1_weight_scale, gmm2_weight, gmm2_weight_scale should be in the same mode
- - Required: share_gmm1_weight, share_gmm1_weight_scale, share_gmm2_weight, share_gmm2_weight_scale must exist at the same time if shared expert computation is enabled
+ - When the built-in shared expert is enabled, pass both shared weight tensors and their scales. Otherwise, pass `None` for all four arguments.
  - Required: expert_smooth_scales must exist if routed expert smooth quantization is enabled, furthermore, share_smooth_scales must exist if shared expert computation is enabled
+
+##### 1.1.1.6 Running the example
+
+Run the [Arch35 example](../../../src/cam/examples/fused_deep_moe_sample_arch35.py) on Ascend 950:
+
+- `--wa_dtype fp8_e4m3`: run the W8A8 example (`quant_mode=0`).
+- `--wa_dtype fp4_e2m1`: run the example with W4A8 routed experts (`quant_mode=1`).
+- `--with_share`: enable the built-in shared expert.
 
 ### 2. KVCache Offload
 UMDK provides KVCache Offload interfaces via "umdk_cam_op_lib": the Full KV Cache resides in Host memory, while the Selected KV Cache resides in HBM. Based on sparse-attention selection results, only the KV required for computation is transferred.
