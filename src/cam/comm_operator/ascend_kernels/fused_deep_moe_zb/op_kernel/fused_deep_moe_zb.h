@@ -596,7 +596,8 @@ __aicore__ inline void FusedDeepMoeZb<TemplateMC2TypeFunc>::Process()
     GM_ADDR gmRoundInfo = shmemWorkspaceGM_ + shmemWorkspaceOffset;
     shmemWorkspaceOffset += RoundUp<GM_ALIGN_BYTE>(roundInfoWorkSpaceSize);
     gmTokenFlag = shmemWorkspaceGM_ + shmemWorkspaceOffset;
-    shmemWorkspaceOffset += RoundUp<GM_ALIGN_BYTE>(moeBufferTokenNum * TOKEN_FLAG_SLOT_BYTES);
+    // X1/X2 must never overwrite flags needed by a later, larger batch.
+    shmemWorkspaceOffset += tilingData_->disGmmDeqSwigluQuantGmmDeqComInfo.tokenFlagBytes;
     gmX1 = shmemWorkspaceGM_ + shmemWorkspaceOffset;
     gmX2 = shmemWorkspaceGM_ + shmemWorkspaceOffset;
     shmemWorkspaceOffset += RoundUp<GM_ALIGN_BYTE>(maxTokenSize);

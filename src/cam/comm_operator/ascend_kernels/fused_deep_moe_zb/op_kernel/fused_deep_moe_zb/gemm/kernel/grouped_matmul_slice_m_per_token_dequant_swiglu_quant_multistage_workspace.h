@@ -873,6 +873,7 @@ public:
         uint32_t dispatchUbBytes;
         uint32_t shareN;
         uint32_t roundRecvTokenNum;
+        uint32_t tokenFlagBytes;
         uint32_t roundIdx;
         uint32_t *roundNum;
         // Methods
@@ -951,6 +952,7 @@ public:
                   static_cast<uint32_t>(disGmmDeqSwigluQuantGmmDeqComInfo.totalUbSize) : UB_MAX_SIZE),
               shareN(disGmmDeqSwigluQuantGmmDeqComInfo.shareGmm1HLen),
               roundRecvTokenNum(roundRecvTokenNum_),
+              tokenFlagBytes(disGmmDeqSwigluQuantGmmDeqComInfo.tokenFlagBytes),
               roundIdx(roundIdx_),
               roundNum(roundNum_)
         {}
@@ -3171,10 +3173,39 @@ public:
     }
 
     CATLASS_DEVICE
+    void InitTokenFlags(uint32_t bytes)
+    {
+        static_assert(GM_ALIGN_BYTE % UB_32B_ALIGN == 0, "Flag region must be block aligned");
+        constexpr uint32_t chunk = 512;  // int32 elements in temporary UB
+        const uint32_t blocks = bytes / UB_32B_ALIGN;
+        const uint32_t begin = (blocks * aivIdx / aivNum) * INT32_COUNT_PER_BLOCK;
+        const uint32_t end = (blocks * (aivIdx + 1) / aivNum) * INT32_COUNT_PER_BLOCK;
+        if (begin == end) {
+            return;
+        }
+
+        AscendC::GlobalTensor<int32_t> flags;
+        flags.SetGlobalBuffer((__gm__ int32_t *)gmTokenFlagGm);
+        auto zeros = resource.ubBuf.template GetBufferByByte<int32_t>(0);
+        AscendC::Duplicate(zeros, static_cast<int32_t>(0), chunk);
+        AscendC::PipeBarrier<PIPE_ALL>();
+        for (uint32_t offset = begin; offset < end; offset += chunk) {
+            const uint32_t count = end - offset < chunk ? end - offset : chunk;
+            AscendC::DataCopy(flags[offset], zeros, count);
+        }
+        AscendC::PipeBarrier<PIPE_ALL>();
+    }
+
+    CATLASS_DEVICE
     void PrepareAivDispatch(Params const &params)
     {
         AivInitParams(params);
         AivInitState();
+        // Initialize the full reservation before layout synchronization lets peers send tokens.
+        // Subsequent dispatches reuse the flags with a new magic value.
+        if (magicVal_ == 1) {
+            InitTokenFlags(params.tokenFlagBytes);
+        }
         if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
             if (isShareQuantCore) {
                 shareQuantCoreFunc((GM_ADDR)params.gmX, (GM_ADDR)params.gmShareSmoothScales,

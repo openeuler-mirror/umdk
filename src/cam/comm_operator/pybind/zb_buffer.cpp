@@ -391,8 +391,11 @@ uint64_t ZbBuffer::EnsureShmemWorkspace()
         return shmemWorkspaceSize_;
     }
 
-    shmemWorkspaceSize_ = static_cast<uint64_t>(localMemSize_) - META_BYTES -
-                          static_cast<uint64_t>(std::max<int64_t>(layoutNotifyBytes_, 0));
+    const uint64_t reserved = META_BYTES + static_cast<uint64_t>(layoutNotifyBytes_);
+    if (localMemSize_ <= 0 || static_cast<uint64_t>(localMemSize_) <= reserved) {
+        throw std::runtime_error("ZbBuffer: no SHMEM space left for zb_fused_deep_moe");
+    }
+    shmemWorkspaceSize_ = static_cast<uint64_t>(localMemSize_) - reserved;
     shmemWorkspacePtr_ = aclshmem_malloc(shmemWorkspaceSize_);
     if (shmemWorkspacePtr_ == nullptr) {
         shmemWorkspaceSize_ = 0;
@@ -427,15 +430,17 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> ZbBuffer::zb_fused_deep_moe(
     }
     TORCH_BIND_ASSERT(x.dim() == DIM_TWO);
     TORCH_BIND_ASSERT(expertIds.dim() == DIM_TWO);
-    if (epRankSize <= 0 || moeExpertNum <= 0 || moeExpertNum % epRankSize != 0) {
+    if (epRankSize != numRanks_ || moeExpertNum <= 0 || moeExpertNum % epRankSize != 0) {
         throw std::runtime_error("ZbBuffer: invalid ep_rank_size / moe_expert_num");
     }
 
     auto xShape = x.sizes();
-    auto expertIdsShape = expertIds.sizes();
     int64_t bs = xShape[0];
     int64_t h = xShape[1];
-    int64_t topk = expertIdsShape[1];
+    int64_t bufferMaxBs = globalBs_ / numRanks_;
+    if (bs > bufferMaxBs || globalBs > globalBs_ || bufferMaxBs == 0) {
+        throw std::runtime_error("ZbBuffer: zb_fused_deep_moe batch exceeds the buffer global_bs capacity");
+    }
 
     at::Tensor output = at::empty({bs, h}, x.options());
     at::Tensor shareOutput = at::empty({bs, h}, x.options());
@@ -462,7 +467,7 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> ZbBuffer::zb_fused_deep_moe(
     int64_t shmemWorkspaceSize = static_cast<int64_t>(shmemWorkspaceSize_);
 
     // 必须对齐 aclnn_fused_deep_moe_zb: 先 input 再 attr，然后 output
-    EXEC_NPU_CMD(aclnnFusedDeepMoeZb,
+    EXEC_NPU_CMD(aclnnFusedDeepMoeZbV2,
         // input
         x, expertIds, gmm1WeightList, gmm1WeightScaleList, gmm2WeightList, gmm2WeightScaleList,
         expertScales,
@@ -473,7 +478,7 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> ZbBuffer::zb_fused_deep_moe(
         shareGmm1BiasOptional, shareGmm2BiasOptional,
         // attr
         groupEpPtr, epRankSize, epRankId, moeExpertNum, quantMode, globalBs,
-        extInfo, shmemWorkspace, shmemWorkspaceSize,
+        extInfo, shmemWorkspace, shmemWorkspaceSize, bufferMaxBs,
         // output
         output, shareOutput, expertTokenNums);
     return std::make_tuple(output, shareOutput, expertTokenNums);
