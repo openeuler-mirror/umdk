@@ -4046,6 +4046,8 @@ void umq_qbuf_free(umq_buf_list_t *list)
          * 重新分配的存活块并错误归还（活块被偷）。在污染点截断整条链，
          * 可疑后缀丢弃（泄漏但安全）。 */
         if (cur->alloc_state == QBUF_ALLOC_STATE_FREE) {
+            UMQ_LIMIT_VLOG_ERR(VLOG_UMQ,
+                "umq_qbuf_free: detect double free in free chain, truncate walk\n");
             break;
         }
         umq_buf_t *next = QBUF_LIST_NEXT(cur);
