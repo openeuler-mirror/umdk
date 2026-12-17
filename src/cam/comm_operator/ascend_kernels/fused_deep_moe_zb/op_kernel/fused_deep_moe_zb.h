@@ -85,7 +85,7 @@ CATLASS_DEVICE void GmmDeqSwigluQuant(GemmCoord problemShape, uint32_t groupCoun
                                   GM_ADDR gmExpertTokenNums, GM_ADDR gmAllExpertTokenNums,
                                   GM_ADDR metaInfoGm_, GM_ADDR gmTokenFlag,
                                   const FusedDeepMoeZbInfo &disGmmDeqSwigluQuantGmmDeqComInfo,
-                                  uint32_t roundRecvTokenNum, GM_ADDR gmCombineSend,
+                                  uint32_t roundRecvTokenNum,
                                   uint32_t roundIdx = 0xFFFFFFFFU, uint32_t *roundNum = nullptr)
 {
     using ArchTag = Arch::AtlasA2;
@@ -198,7 +198,6 @@ CATLASS_DEVICE void GmmDeqSwigluQuant(GemmCoord problemShape, uint32_t groupCoun
                                        gmTokenFlag,
                                        disGmmDeqSwigluQuantGmmDeqComInfo,
                                        roundRecvTokenNum,
-                                       gmCombineSend,
                                        roundIdx,
                                        roundNum};
     // call a kernel
@@ -605,9 +604,10 @@ __aicore__ inline void FusedDeepMoeZb<TemplateMC2TypeFunc>::Process()
     gmX2Scale = shmemWorkspaceGM_ + shmemWorkspaceOffset;
     shmemWorkspaceOffset += RoundUp<GM_ALIGN_BYTE>(tokenScaleSize);
 
-    int64_t swigluOutSize = (maxTokenNum_ * gmm1OutputDim_ + shareExpertTokenNum * shareGmm1OutputDim_) * sizeof(float);
-    int64_t gmm2OutSize = maxTokenNum_ * tokenHiddenSize_ * sizeof(ExpandXType);
-    int64_t maxSwigluGmm2Size = swigluOutSize < gmm2OutSize ? gmm2OutSize : swigluOutSize;
+    const size_t swigluOutSize =
+        (moeBufferTokenNum * gmm1OutputDim_ + shareExpertTokenNum * shareGmm1OutputDim_) * sizeof(float);
+    const size_t gmm2OutSize = moeBufferTokenNum * tokenHiddenSize_ * sizeof(ExpandXType);
+    const size_t maxSwigluGmm2Size = swigluOutSize < gmm2OutSize ? gmm2OutSize : swigluOutSize;
     
     GM_ADDR gmWorkspace = workspaceGM_ + workspaceOffset;
     gmShareSwigluOut = workspaceGM_ + workspaceOffset;
@@ -679,8 +679,7 @@ __aicore__ inline void FusedDeepMoeZb<TemplateMC2TypeFunc>::Process()
             gmShareSwigluOut, gmShareX2, layoutShareX2, gmShareX2Scale, gmSwigluOut, gmWorkspace, gmCVSwap, gmX_,
             gmSmoothScales_, gmShareSmoothScales_, gmexpertIds_, gmExpandIdx, gmEpSendCount, xActiveMask_,
             gmResvered, gmExpertTokenNums_, gmAllExpertTokenNums, metaInfoGm_, gmTokenFlag,
-            tilingData_->disGmmDeqSwigluQuantGmmDeqComInfo, roundBufferTokenNum, gmCombineSend,
-            roundIdx, &roundNum);
+            tilingData_->disGmmDeqSwigluQuantGmmDeqComInfo, roundBufferTokenNum, roundIdx, &roundNum);
         AscendC::PipeBarrier<PIPE_ALL>();
         Arch::CrossCoreFlag gmm1RoundAivFinished{0};
         if constexpr (g_coreType == AscendC::AIV) {
@@ -756,8 +755,7 @@ __aicore__ inline void FusedDeepMoeZb<TemplateMC2TypeFunc>::Process()
         gmShareSwigluOut, gmShareX2, layoutShareX2, gmShareX2Scale, gmSwigluOut, gmWorkspace, gmCVSwap, gmX_,
         gmSmoothScales_, gmShareSmoothScales_, gmexpertIds_, gmExpandIdx, gmEpSendCount, xActiveMask_,
         gmResvered, gmExpertTokenNums_, gmAllExpertTokenNums, metaInfoGm_, gmTokenFlag,
-        tilingData_->disGmmDeqSwigluQuantGmmDeqComInfo, roundBufferTokenNum, gmCombineSend,
-        roundNum, &roundNum);
+        tilingData_->disGmmDeqSwigluQuantGmmDeqComInfo, roundBufferTokenNum, roundNum, &roundNum);
     AscendC::PipeBarrier<PIPE_ALL>();
 
 

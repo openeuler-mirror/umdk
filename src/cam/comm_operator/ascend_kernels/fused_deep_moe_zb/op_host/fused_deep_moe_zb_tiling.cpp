@@ -17,12 +17,10 @@
 #include "register/op_def_registry.h"
 #include "tiling/platform/platform_ascendc.h"
 #include "tiling/hccl/hccl_tiling.h"
-#include "mc2_tiling_utils.h"
 #include "../op_kernel/fused_deep_moe_zb_tiling.h"
 
 using namespace ge;
 using namespace Cam;
-using namespace Util;
 namespace {
 constexpr const char *OPS_UTILS_LOG_SUB_MOD_NAME = "FUSED_DEEP_MOE_ZB";
 constexpr const char *OPS_UTILS_LOG_PACKAGE_TYPE = "CAM_OPS";
@@ -30,13 +28,17 @@ constexpr uint32_t OP_TYPE_ALL_TO_ALL = 8;
 constexpr uint32_t SYSTEM_NEED_WORKSPACE = 16 * 1024 * 1024;
 constexpr uint32_t GM_ALIGN_SIZE = 512;
 constexpr uint32_t TOKEN_DTYPE_BYTE_SIZE = 2;
-constexpr uint32_t L1_TILE_BYTE_SIZE = 32 * 1024;
-constexpr uint32_t CUBE_WORKSPACE_STAGE = 4;
 constexpr uint32_t RESERVED_WORKSPACE_SIZE = 256 * 1024;
 constexpr uint32_t ROUND_INFO_WORKSPACE_SIZE = 16 * 1024;
 constexpr uint32_t TOKEN_FLAG_SLOT_SIZE = 4;
 constexpr uint32_t SHMEM_WORKSPACE_SAFETY_MARGIN = 16 * 1024 * 1024;
 constexpr uint32_t ROUND_RECV_TOKEN_ALIGN = GMM1_EPIM;
+constexpr uint32_t SMALL_BATCH_SIZE = 1024;
+constexpr uint64_t UB_ALIGN_SIZE = 32;
+constexpr uint32_t MAX_COMBINE_TOKEN_CHUNK = 512;
+constexpr uint32_t MIN_COMBINE_TOKEN_CHUNK = 32;
+constexpr uint32_t COMBINE_TOKEN_CHUNK_ALIGN = 32;
+constexpr uint64_t COMBINE_UB_SAFETY_MARGIN = 4 * 1024;
 static_assert(ROUND_RECV_TOKEN_ALIGN % GMM2_EPIM == 0,
     "The round token alignment must satisfy both GMM1 and GMM2 epilogues.");
 
@@ -74,7 +76,6 @@ constexpr uint32_t ATTR_SHMEM_WORKSPACE_INDEX = 7;
 constexpr uint32_t ATTR_SHMEM_WORKSPACE_SIZE_INDEX = 8;
 
 constexpr uint32_t MIN_BATCH_SIZE = 0;
-constexpr uint32_t MAX_BATCH_SIZE = 256;
 constexpr uint32_t ZB_MAX_BATCH_SIZE = 40960;
 constexpr uint32_t MAX_MOE_EXERT_NUM = 512;
 constexpr uint32_t SUPPORT_TOP_K = 12;
@@ -86,26 +87,128 @@ constexpr uint32_t MIN_TOKEN_LENGTH = 512;
 constexpr uint32_t MAX_TOKEN_LENGTH = 7168;
 constexpr uint32_t MIN_GMM1_HIDDEN = 1024;
 constexpr uint32_t MAX_GMM1_HIDDEN = 6144;
-constexpr uint32_t GMM1_REDUCE_WIDTH_DIVISOR = 4;
-// Per-token absmax folds a quant tile of gmm1HLen/2 columns in half, so each row of the
-// folded buffer holds gmm1HLen/GMM1_REDUCE_WIDTH_DIVISOR floats, and that row is what one
-// ReduceMax consumes. The row must be a whole number of 64-float vector repeats: a trailing
-// partial repeat is silently mis-reduced and the per-token scale comes out wrong, which the
-// shape checks below are the only guard against. 4 * 64 = 256. The routed and share paths
-// run the same reduction, so the same alignment applies to both.
+// Routed and shared ReduceMax both process gmm1HLen / 4 floats per folded row.
+// A partial 64-float repeat gives an incorrect per-token scale, so require 4 * 64 columns.
 constexpr uint32_t GMM1_REDUCE_ALIGN = 256;
 constexpr uint32_t TENSOR_HIDDEN_INDEX = 1;
 constexpr uint32_t SINGLE_HIDDEN_INDEX = 2;
 constexpr uint32_t MAX_TENSOR_COUNT = 256;
-constexpr uint32_t MB_SIZE = 1024 * 1024;
 constexpr uint32_t DOUBLE_BUFFER = 2;
-constexpr int32_t CONSTANT_TWO = 2;
 }  // namespace
 
 namespace optiling {
 static size_t CeilUp(size_t x, size_t y)
 {
     return (x + y - 1) / y * y;
+}
+
+static uint64_t AlignUb(uint64_t size)
+{
+    return CeilUp(size, UB_ALIGN_SIZE);
+}
+
+static ge::graphStatus CheckGmm2UbSize(const char *nodeName, const FusedDeepMoeZbInfo &info, bool w4a8, bool fp32Scale)
+{
+    // Mirror BlockEpilogue's C, D, two FP32 tiles, scales, broadcast and optional W4A8 bias.
+    constexpr uint64_t rows = GMM2_EPIM;
+    constexpr uint64_t cols = GMM2_L1N;
+    const uint64_t tileBytes = rows * cols * (sizeof(int32_t) + TOKEN_DTYPE_BYTE_SIZE + 2 * sizeof(float)) +
+        cols * (sizeof(float) + (fp32Scale ? 0 : sizeof(uint16_t)) + (w4a8 ? sizeof(float) : 0)) +
+        rows * (sizeof(float) + UB_ALIGN_SIZE);
+    // ShmemCalRecv computes prefixes in place. allEpRecvCountLocal_ reuses the same UB table.
+    const uint64_t rowBytes = info.moeExpertNum * sizeof(int32_t);
+    const uint64_t required = AlignUb(tileBytes) + AlignUb(rowBytes) + AlignUb(info.epRankSize * rowBytes);
+    OPS_ERR_IF(required > info.totalUbSize,
+        OPS_LOG_E(nodeName, "GMM2 UB insufficient: required=%lu, capacity=%lu, epSize=%u, experts=%u.",
+            required, info.totalUbSize, info.epRankSize, info.moeExpertNum),
+        return ge::GRAPH_FAILED);
+    return ge::GRAPH_SUCCESS;
+}
+
+static ge::graphStatus SetCombineTokenChunk(const char *nodeName, FusedDeepMoeZbInfo &info, uint32_t maxBs)
+{
+    OPS_ERR_IF(info.aicNum == 0U || info.k == 0U,
+        OPS_LOG_E(nodeName, "aicNum and topK must be non-zero when sizing combine UB, but got %u and %u.",
+            info.aicNum, info.k),
+        return ge::GRAPH_FAILED);
+
+    const uint64_t maxSendRankNum = (info.epRankSize + info.aicNum - 1U) / info.aicNum;
+    const uint64_t tokenRowBytes = AlignUb(static_cast<uint64_t>(info.h) * TOKEN_DTYPE_BYTE_SIZE);
+    const uint64_t rowBuffers = (1U + DOUBLE_BUFFER) * tokenRowBytes +
+        3U * AlignUb(static_cast<uint64_t>(info.h) * sizeof(float));
+    const uint64_t countAndStateBuffers = (1U + maxSendRankNum) * UB_ALIGN_SIZE +
+        AlignUb(static_cast<uint64_t>(info.epRankSize) * sizeof(float)) +
+        AlignUb(sizeof(uint32_t)) +
+        AlignUb(sizeof(float)) +
+        2U * AlignUb(info.moeExpertNum * sizeof(int32_t)); // Local prefix row and cleanup buffer.
+    const uint64_t fixedUbSize = rowBuffers + countAndStateBuffers;
+    auto fits = [&](uint64_t bufferTokenNum) {
+        // InitBuffer does not accept zero bytes on idle cores, so the kernel reserves one UB block.
+        const uint64_t perIndexBufferSize = std::max<uint64_t>(
+            UB_ALIGN_SIZE, AlignUb(bufferTokenNum * info.k * sizeof(uint32_t)));
+        return fixedUbSize + 3U * perIndexBufferSize + COMBINE_UB_SAFETY_MARGIN <= info.totalUbSize;
+    };
+    // Every rank must fit the minimum chunk. Select the fastest fitting chunk for this rank only.
+    const uint64_t peakTokens = (static_cast<uint64_t>(maxBs) + info.aicNum - 1U) / info.aicNum;
+    OPS_ERR_IF(!fits(std::min<uint64_t>(MIN_COMBINE_TOKEN_CHUNK, peakTokens)),
+        OPS_LOG_E(nodeName, "Combine UB insufficient: capacity=%lu, fixed=%lu, maxBs=%u.",
+            info.totalUbSize, fixedUbSize, maxBs),
+        return ge::GRAPH_FAILED);
+    const uint64_t localTokens = (static_cast<uint64_t>(info.bs) + info.aicNum - 1U) / info.aicNum;
+    for (uint32_t chunk = MAX_COMBINE_TOKEN_CHUNK; chunk > MIN_COMBINE_TOKEN_CHUNK;
+         chunk -= COMBINE_TOKEN_CHUNK_ALIGN) {
+        if (fits(std::min<uint64_t>(chunk, localTokens))) {
+            info.combineTokenChunk = chunk;
+            return ge::GRAPH_SUCCESS;
+        }
+    }
+    info.combineTokenChunk = MIN_COMBINE_TOKEN_CHUNK;
+    return ge::GRAPH_SUCCESS;
+}
+
+static ge::graphStatus CheckDispatchUbSize(const char *nodeName, const FusedDeepMoeZbInfo &info, uint32_t maxBs,
+                                          bool smooth, bool w4a8, bool mask)
+{
+    const uint64_t h = info.h;
+    const uint64_t ub = std::min<uint64_t>(info.totalUbSize, ROUTE_UB_BYTES);
+    const uint64_t rowBuffers = DOUBLE_BUFFER * (AlignUb(h * TOKEN_DTYPE_BYTE_SIZE) +
+        AlignUb(h + ROUTE_TOKEN_PADDING) + (smooth ? AlignUb(h * sizeof(float)) : 0));
+    const uint64_t expertBytes = AlignUb(info.moeExpertNum * sizeof(int32_t));
+    const uint64_t countTable = AlignUb(static_cast<uint64_t>(info.epRankSize) * info.moeExpertNum * sizeof(int32_t));
+    // SendCoreLayoutFunc reserves IDs for half the AIVs (one per AIC). A mask can leave a full-copy batch.
+    const uint64_t fullIds = static_cast<uint64_t>(std::min(maxBs, ROUTE_FULL_COPY_BS)) * info.k;
+    const uint64_t splitIds = (static_cast<uint64_t>(maxBs) * info.k + info.aicNum - 1) / info.aicNum;
+    const uint64_t notify = AlignUb(std::max(fullIds, splitIds) * sizeof(int32_t)) + countTable +
+        2 * (expertBytes + UB_ALIGN_SIZE);
+    OPS_ERR_IF(notify > ub,
+        OPS_LOG_E(nodeName, "Dispatch notify UB too small: required=%lu, capacity=%lu.", notify, ub),
+        return ge::GRAPH_FAILED);
+
+    // SendCoreDataFunc starts at offset zero again, so only its live buffers reduce the quant tile.
+    const uint64_t fixed = rowBuffers + expertBytes + UB_ALIGN_SIZE + countTable +
+        (w4a8 ? DOUBLE_BUFFER * AlignUb(h / 2) : 0);
+    // The int4 outputs stay live across MTE3. Packing then reuses the quant scratch for
+    // one half row, one packed byte row and a 128-lane int16 mask.
+    const uint64_t packBytes = w4a8 ? AlignUb(h * TOKEN_DTYPE_BYTE_SIZE) + AlignUb(h) + 128 * sizeof(int16_t) : 0;
+    const uint64_t minScratch = std::max<uint64_t>(packBytes,
+        UB_ALIGN_SIZE + 2 * ROUTE_QUANT_ALIGN * sizeof(float));
+    const uint32_t cores = info.moeExpertNumPerRank > 1 ? ROUTE_SEND_CORES : info.aicNum * 2;
+    // Uneven batches and masks can both hit the full-copy peak even when maxBs exceeds it.
+    const bool checkFullCopy = (mask || info.epRankSize > 1) && maxBs > ROUTE_FULL_COPY_BS;
+    for (uint32_t active : {info.bs, maxBs != info.bs ? maxBs : 0U, checkFullCopy ? ROUTE_FULL_COPY_BS : 0U}) {
+        if (active == 0) {
+            continue;
+        }
+        const uint64_t routes = static_cast<uint64_t>(active) * info.k;
+        const uint64_t local = (routes + cores - 1) / cores;
+        const bool fullCopy = active <= ROUTE_FULL_COPY_BS;
+        const uint64_t ids = AlignUb((fullCopy ? routes : local) * sizeof(int32_t));
+        const uint64_t live = fixed + ids + AlignUb(local * sizeof(int32_t));
+        OPS_ERR_IF(live + std::max(minScratch, fullCopy ? ids : 0UL) > ub,
+            OPS_LOG_E(nodeName, "Dispatch UB too small: capacity=%lu live=%lu active=%u.", ub, live, active),
+            return ge::GRAPH_FAILED);
+    }
+    return ge::GRAPH_SUCCESS;
 }
 
 static uint32_t CountTensorListLen(const gert::TilingContext &context, int descIndex)
@@ -171,7 +274,7 @@ static ge::graphStatus CheckWeightDataType(const gert::TilingContext &context, c
 static ge::graphStatus CheckGmm1Shape(gert::TilingContext &context, FusedDeepMoeZbTilingData &tilingData)
 {
     const char *nodeName = context.GetNodeName();
-    uint32_t moeExpertNumPerRank = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
+    const uint32_t localExpertNum = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
     uint32_t h = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.h;
     uint32_t gmm1ListLen = CountTensorListLen(context, INPUT_GMM1_WEIGHT_INDEX);
     auto gmm1FirstTensorElement = context.GetDynamicInputTensor(INPUT_GMM1_WEIGHT_INDEX, 0);
@@ -181,8 +284,6 @@ static ge::graphStatus CheckGmm1Shape(gert::TilingContext &context, FusedDeepMoe
         OPS_LOG_E(nodeName, "gmm1Weight datatype check failed."), return ge::GRAPH_FAILED);
     auto gmm1FirstTensorElementShape = gmm1FirstTensorElement->GetOriginShape();
     uint32_t elementDims = gmm1FirstTensorElementShape.GetDimNum();
-    uint32_t epRankId = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.epRankId;
-    uint32_t localExpertNum = moeExpertNumPerRank;
 
     // W4A8: detect by bias input existence
     bool isW4a8 = CheckOptionalInputExist(context, INPUT_GMM1_BIAS_INDEX);
@@ -396,10 +497,8 @@ static ge::graphStatus CheckGmm1ScaleShape(gert::TilingContext &context,
                                            const FusedDeepMoeZbTilingData &tilingData)
 {
     const char *nodeName = context.GetNodeName();
-    uint32_t moeExpertNumPerRank = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
+    const uint32_t localExpertNum = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
     uint32_t n = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.gmm1HLen;
-    uint32_t epRankId = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.epRankId;
-    uint32_t localExpertNum = moeExpertNumPerRank;
     bool listFlag = false;
 
     uint32_t gmm1ScaleListLen = CountTensorListLen(context, INPUT_GMM1_WEIGHT_SCALE_INDEX);
@@ -436,11 +535,9 @@ static ge::graphStatus CheckGmm1ScaleShape(gert::TilingContext &context,
 static ge::graphStatus CheckGmm2Shape(const gert::TilingContext &context, const FusedDeepMoeZbTilingData &tilingData)
 {
     const char *nodeName = context.GetNodeName();
-    uint32_t moeExpertNumPerRank = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
+    const uint32_t localExpertNum = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
     uint32_t h = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.h;
     uint32_t n = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.gmm1HLen;
-    uint32_t epRankId = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.epRankId;
-    uint32_t localExpertNum = moeExpertNumPerRank;
     bool listFlag = false;
 
     // W4A8: weight is INT32 (int4 packed), hidden dim in shape needs to be scaled
@@ -490,10 +587,8 @@ static ge::graphStatus CheckGmm2ScaleShape(gert::TilingContext &context,
                                            const FusedDeepMoeZbTilingData &tilingData)
 {
     const char *nodeName = context.GetNodeName();
-    uint32_t moeExpertNumPerRank = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
+    const uint32_t localExpertNum = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
     uint32_t h = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.h;
-    uint32_t epRankId = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.epRankId;
-    uint32_t localExpertNum = moeExpertNumPerRank;
     bool listFlag = false;
 
     uint32_t gmm2ScaleListLen = CountTensorListLen(context, INPUT_GMM2_WEIGHT_SCALE_INDEX);
@@ -617,65 +712,12 @@ ge::graphStatus CheckSmoothScales(const gert::TilingContext &context, const char
     return ge::GRAPH_SUCCESS;
 }
 
-// globalBs is only ever consumed as globalBs / epRankSize, the per-rank token capacity that
-// combine turns into its shared window stride, which makes it the same quantity the batchSize
-// limits constrain, under the same shmemWorkspacePtr split. The bound has to be applied after the
-// branch that derives globalBs from batchSize, because a derived value meets no limit otherwise
-// and passing 0 would end up more permissive than passing a large number outright. This runs while
-// the attrs are being read rather than from CheckData, because CheckHcclBufferSize sits in between
-// and sizes the window from globalBs: left underived it reads 0 there and the demand it compares
-// collapses to 0 as well, so the window never gets checked in the common case of a caller passing
-// global_bs = 0.
-static ge::graphStatus CheckGlobalBatchSize(const char *nodeName, FusedDeepMoeZbTilingData &tilingData)
-{
-    uint64_t shmemWorkspacePtr = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.shmemWorkspacePtr;
-    uint64_t globalBatchSize = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.globalBs;
-    uint32_t epRankSize = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.epRankSize;
-    if (globalBatchSize == 0) {
-        // bs reaches its own range check in CheckData, which now runs later, so derive in 64 bit
-        // and let the limit below reject an oversized product instead of letting it wrap into a
-        // plausible one.
-        globalBatchSize = static_cast<uint64_t>(epRankSize) * tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.bs;
-    } else {
-        OPS_ERR_IF(globalBatchSize % epRankSize > 0,
-            OPS_LOG_E(nodeName, "globalBatchSize must be divisible by epRankSize."),
-            return ge::GRAPH_FAILED);
-    }
-    uint32_t maxBatchSizeLimit = (shmemWorkspacePtr == 0) ? MAX_BATCH_SIZE : ZB_MAX_BATCH_SIZE;
-    OPS_ERR_IF(globalBatchSize / epRankSize > maxBatchSizeLimit,
-        OPS_LOG_E(nodeName, "globalBs / epRankSize must <= %u, but got globalBs=%lu, epRankSize=%u.",
-            maxBatchSizeLimit, globalBatchSize, epRankSize),
-        return ge::GRAPH_FAILED);
-    tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.globalBs = static_cast<uint32_t>(globalBatchSize);
-    return ge::GRAPH_SUCCESS;
-}
-
 static ge::graphStatus CheckData(const char *nodeName, FusedDeepMoeZbTilingData &tilingData)
 {
-    uint32_t batchSize = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.bs;
-    OPS_ERR_IF(batchSize < MIN_BATCH_SIZE, OPS_LOG_E(nodeName, "batchSize(bs) must >= %u.", MIN_BATCH_SIZE),
-        return ge::GRAPH_FAILED);
-    uint64_t shmemWorkspacePtr = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.shmemWorkspacePtr;
-    if (shmemWorkspacePtr == 0) {
-        OPS_ERR_IF(batchSize > MAX_BATCH_SIZE, OPS_LOG_E(nodeName, "batchSize(bs) must <= %u.", MAX_BATCH_SIZE),
-            return ge::GRAPH_FAILED);
-    } else {
-        OPS_ERR_IF(batchSize > ZB_MAX_BATCH_SIZE, OPS_LOG_E(nodeName, "batchSize(bs) must <= %u.", ZB_MAX_BATCH_SIZE),
-            return ge::GRAPH_FAILED);
-    }
-    uint32_t tokenLength = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.h;
-    OPS_ERR_IF(
-        tokenLength < MIN_TOKEN_LENGTH || tokenLength > MAX_TOKEN_LENGTH,
-        OPS_LOG_E(nodeName, "tokenLength(h) is invalid. Only support [%u, %u].", MIN_TOKEN_LENGTH, MAX_TOKEN_LENGTH),
-        return ge::GRAPH_FAILED);
     uint32_t gmm1HLen = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.gmm1HLen;
     OPS_ERR_IF(
         gmm1HLen < MIN_GMM1_HIDDEN || gmm1HLen > MAX_GMM1_HIDDEN,
         OPS_LOG_E(nodeName, "gmm1 hidden size is invalid. Only support [%u, %u].", MIN_GMM1_HIDDEN, MAX_GMM1_HIDDEN),
-        return ge::GRAPH_FAILED);
-    OPS_ERR_IF(gmm1HLen % GMM1_REDUCE_WIDTH_DIVISOR != 0,
-        OPS_LOG_E(nodeName, "gmm1 hidden size must be divisible by %u, but got %u.",
-            GMM1_REDUCE_WIDTH_DIVISOR, gmm1HLen),
         return ge::GRAPH_FAILED);
     OPS_ERR_IF(gmm1HLen % GMM1_REDUCE_ALIGN != 0,
         OPS_LOG_E(nodeName, "gmm1 hidden size must be divisible by %u, but got %u.",
@@ -718,8 +760,6 @@ static ge::graphStatus CheckAttrValues(const char *nodeName, int64_t epRankSize,
         return ge::GRAPH_FAILED);
     // Range globalBs while it is still int64_t, so the cast in the caller cannot turn a negative
     // or an oversized value into a plausible one and strip the evidence out of the error message.
-    // This is only the outer bound: globalBs may legitimately be 0, meaning CheckGlobalBatchSize
-    // derives it, so the per-rank limit that actually matters is applied there.
     const int64_t globalBsUpperBound = static_cast<int64_t>(ZB_MAX_BATCH_SIZE) * epRankSize;
     OPS_ERR_IF(globalBs < 0 || globalBs > globalBsUpperBound,
         OPS_LOG_E(nodeName, "globalBs is invalid, only support [0, %ld], but got globalBs=%ld.",
@@ -754,9 +794,7 @@ static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &contex
     uint32_t moeExpertNumPerRank = moeExpertNum / epRankSize;
 
     const uint32_t batchSize = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.bs;
-    // Same contract as moe_combine: 0 means every rank has this batchSize; otherwise the value is
-    // maxBs * epRankSize and must be identical on every rank. Checked on the original int64, before
-    // the narrowing cast. CheckGlobalBatchSize derives 0 in 64 bits.
+    // Zero denotes uniform batches. Otherwise every rank supplies maxBs * epRankSize.
     OPS_ERR_IF(
         (*globalBsPtr != 0) && ((*globalBsPtr < static_cast<int64_t>(epRankSize) * batchSize) ||
             ((*globalBsPtr) % static_cast<int64_t>(epRankSize) != 0)),
@@ -772,39 +810,27 @@ static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &contex
     tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.epRankId = epRankId;
     tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNum = moeExpertNum;
     tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.quantMode = static_cast<uint32_t>(*quantModePtr);
-    tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.globalBs = static_cast<uint32_t>(*globalBsPtr);
+    tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.globalBs =
+        *globalBsPtr == 0 ? epRankSize * batchSize : static_cast<uint32_t>(*globalBsPtr);
     tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank = moeExpertNumPerRank;
     tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.metaInfoPtr = static_cast<uint64_t>(*extInfoPtr);
-    tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.shmemWorkspacePtr = static_cast<uint64_t>(*shmemWorkspacePtr);
-    OPS_ERR_IF(CheckGlobalBatchSize(nodeName, tilingData) != ge::GRAPH_SUCCESS,
-        OPS_LOG_E(nodeName, "CheckGlobalBatchSize failed."), return ge::GRAPH_FAILED);
-    OPS_ERR_IF(*shmemWorkspaceSizePtr < 0,
-        OPS_LOG_E(nodeName, "shmemWorkspaceSize must be non-negative, but got %ld.", *shmemWorkspaceSizePtr),
+    OPS_ERR_IF(shmemWorkspacePtr == nullptr || *shmemWorkspacePtr == 0,
+        OPS_LOG_E(nodeName, "shmemWorkspacePtr must be non-zero, only ZERO_BUFFER mode is supported."),
         return ge::GRAPH_FAILED);
+    OPS_ERR_IF(shmemWorkspaceSizePtr == nullptr || *shmemWorkspaceSizePtr <= 0,
+        OPS_LOG_E(nodeName, "shmemWorkspaceSize must be positive."), return ge::GRAPH_FAILED);
+    tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.shmemWorkspacePtr = static_cast<uint64_t>(*shmemWorkspacePtr);
     shmemWorkspaceSize = static_cast<uint64_t>(*shmemWorkspaceSizePtr);
     return ge::GRAPH_SUCCESS;
 }
 
-static ge::graphStatus SetRoundRecvTokenNum(const char *nodeName, FusedDeepMoeZbTilingData &tilingData,
+static ge::graphStatus SetRoundRecvTokenNum(const char *nodeName, FusedDeepMoeZbInfo &info, uint32_t maxBs,
                                             uint64_t shmemWorkspaceSize)
 {
-    auto &info = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo;
-    if (info.shmemWorkspacePtr == 0) {
-        info.roundRecvTokenNum = GMM2_EPIM;
-        return ge::GRAPH_SUCCESS;
-    }
-
-    OPS_ERR_IF(shmemWorkspaceSize == 0,
-        OPS_LOG_E(nodeName, "shmemWorkspaceSize must be positive when shmemWorkspace is set."),
-        return ge::GRAPH_FAILED);
-
     const uint64_t gmm2InputDim = info.gmm1HLen / 2;
     const uint64_t allExpertTokenNumsSize = static_cast<uint64_t>(info.epRankSize) * info.epRankSize *
         info.moeExpertNumPerRank * sizeof(int64_t);
-    // Reserve from globalBs / epRankSize, the same max batch on every rank. A per-rank bs here
-    // would make the round length differ when token counts differ.
-    const uint32_t maxBatchSize = info.globalBs / info.epRankSize;
-    const uint64_t combineSendSize = static_cast<uint64_t>(maxBatchSize) * info.k *
+    const uint64_t combineSendSize = static_cast<uint64_t>(maxBs) * info.k *
         info.h * TOKEN_DTYPE_BYTE_SIZE;
     const uint64_t fixedWorkspaceSize = CeilUp(allExpertTokenNumsSize, GM_ALIGN_SIZE) +
         CeilUp(combineSendSize, GM_ALIGN_SIZE) +
@@ -818,36 +844,35 @@ static ge::graphStatus SetRoundRecvTokenNum(const char *nodeName, FusedDeepMoeZb
             shmemWorkspaceSize, fixedSize),
         return ge::GRAPH_FAILED);
 
-    const uint64_t commonPerTokenSize = sizeof(float) + TOKEN_FLAG_SLOT_SIZE;
-    const uint64_t x1PerTokenSize = info.h * sizeof(int8_t) + commonPerTokenSize;
-    const uint64_t x2PerTokenSize = gmm2InputDim * sizeof(int8_t) + commonPerTokenSize;
-    const uint64_t x1RoundRecvTokenNum = (shmemWorkspaceSize - fixedSize) / x1PerTokenSize;
-    const uint64_t x2RoundRecvTokenNum = (shmemWorkspaceSize - fixedSize) / x2PerTokenSize;
-    uint64_t shmemRoundTokens = std::min(x1RoundRecvTokenNum, x2RoundRecvTokenNum);
+    const uint64_t perTokenSize = std::max<uint64_t>(info.h, gmm2InputDim) * sizeof(int8_t) +
+        sizeof(float) + TOKEN_FLAG_SLOT_SIZE;
+    uint64_t shmemRoundTokens = (shmemWorkspaceSize - fixedSize) / perTokenSize;
     shmemRoundTokens = shmemRoundTokens / ROUND_RECV_TOKEN_ALIGN * ROUND_RECV_TOKEN_ALIGN;
     OPS_ERR_IF(shmemRoundTokens < ROUND_RECV_TOKEN_ALIGN,
         OPS_LOG_E(nodeName, "SHMEM workspace leaves fewer than %u tokens for the round buffer.",
             ROUND_RECV_TOKEN_ALIGN),
         return ge::GRAPH_FAILED);
 
-    // GMM2 writes its output at the global receive index, into a buffer of
-    // roundRecvTokenNum rows. That index stops at globalBs * k: globalBs covers
-    // every rank's batch, and each token has k selections. A longer round is only
-    // the empty tail of the SHMEM pool, and its fp32 swiglu allocation is what
-    // exceeds HBM. Keep one round that long so the output index stays in range.
-    uint64_t recvTokens = static_cast<uint64_t>(info.globalBs) * static_cast<uint64_t>(info.k);
-    if (recvTokens < ROUND_RECV_TOKEN_ALIGN) {
-        recvTokens = ROUND_RECV_TOKEN_ALIGN;
-    }
-    const uint64_t recvRoundTokens = CeilUp(static_cast<size_t>(recvTokens), ROUND_RECV_TOKEN_ALIGN);
-    const uint64_t roundRecvTokenNum = std::min(shmemRoundTokens, recvRoundTokens);
+    // Each token selects distinct valid experts, so at most this many routes reach one rank.
+    // globalBs bounds the total input tokens across all source ranks, including skewed routing.
+    const uint32_t maxLocalRoutesPerToken = std::min(info.k, info.moeExpertNumPerRank);
+    const uint64_t recvTokens = static_cast<uint64_t>(info.globalBs) * maxLocalRoutesPerToken;
+    const uint64_t recvRoundTokens = CeilUp(std::max<uint64_t>(recvTokens, ROUND_RECV_TOKEN_ALIGN),
+                                            ROUND_RECV_TOKEN_ALIGN);
+    // Allow 2x load for small batches. Cap that allowance so capacity never drops at the
+    // crossover and the original 4/3 target takes over at 1.5x SMALL_BATCH_SIZE.
+    const uint64_t avgRecvTokens = static_cast<uint64_t>(maxBs) * info.k;
+    const uint64_t smallBatchTokens = 2ULL * std::min(maxBs, SMALL_BATCH_SIZE) * info.k;
+    const uint64_t targetRoundTokens = CeilUp(
+        std::max<uint64_t>({ROUND_RECV_TOKEN_ALIGN, smallBatchTokens, (avgRecvTokens * 4 + 2) / 3}),
+        ROUND_RECV_TOKEN_ALIGN);
+    const uint64_t roundRecvTokenNum = std::min({shmemRoundTokens, recvRoundTokens, targetRoundTokens});
     info.roundRecvTokenNum = static_cast<int32_t>(roundRecvTokenNum);
-    const uint64_t reservedSize = fixedSize +
-        roundRecvTokenNum * std::max(x1PerTokenSize, x2PerTokenSize);
+    const uint64_t reservedSize = fixedSize + roundRecvTokenNum * perTokenSize;
     OPS_LOG_D(nodeName,
         "SHMEM round buffer: workspaceSize=%lu, fixedSize=%lu, reservedSize=%lu, "
-        "shmemTokens=%lu, recvTokens=%lu, roundRecvTokenNum=%d.",
-        shmemWorkspaceSize, fixedSize, reservedSize, shmemRoundTokens, recvRoundTokens,
+        "shmemTokens=%lu, recvTokens=%lu, targetTokens=%lu, roundRecvTokenNum=%d.",
+        shmemWorkspaceSize, fixedSize, reservedSize, shmemRoundTokens, recvRoundTokens, targetRoundTokens,
         info.roundRecvTokenNum);
     return ge::GRAPH_SUCCESS;
 }
@@ -858,98 +883,46 @@ static void SetHcommCfg(const gert::TilingContext &context, FusedDeepMoeZbTiling
     OPS_LOG_D(nodeName, "FusedDeepMoeZb groupEp = %s", groupEp.c_str());
     uint32_t opType = OP_TYPE_ALL_TO_ALL;
     std::string algConfigAllToAllStr = "AlltoAll=level0:fullmesh;level1:pairwise";
-    std::string algConfigAllGatherStr = "AllGather=level0:ring";
 
     AscendC::Mc2CcTilingConfig mc2CcTilingConfig(groupEp, opType, algConfigAllToAllStr);
     mc2CcTilingConfig.GetTiling(tiling.mc2InitTiling);
     mc2CcTilingConfig.GetTiling(tiling.mc2CcTiling);
 }
 
-static ge::graphStatus CheckHcclBufferSize(const char *nodeName, const FusedDeepMoeZbTilingData &tilingData)
+static size_t WorkspaceBytes(const FusedDeepMoeZbInfo &info, bool calShareExpert, bool isW4a8)
 {
-    uint64_t shmemWorkspacePtr = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.shmemWorkspacePtr;
-    if (shmemWorkspacePtr != 0) {
-        return ge::GRAPH_SUCCESS;
-    }
-    uint32_t moeExpertNumPerRank = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
-    uint32_t globalBatchSize = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.globalBs;
-    uint32_t h = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.h;
-    uint64_t bufferDemand =
-        static_cast<uint64_t>(moeExpertNumPerRank) * globalBatchSize * h * TOKEN_DTYPE_BYTE_SIZE * DOUBLE_BUFFER;
-    uint64_t maxWindowSize = Mc2TilingUtils::GetMaxWindowSize();
-    OPS_ERR_IF(bufferDemand > maxWindowSize,
-        OPS_LOG_E(nodeName,
-            "HCCL_BUFFSIZE is too SMALL, globalBatchSize = %u, h = %u, moeExpertNumPerRank = %u,"
-            " NEEDED_HCCL_BUFFSIZE(moeExpertNumPerRank * globalBatchSize * h *"
-            " TOKEN_DTYPE_BYTE_SIZE * doubleBuffer) B=%luMB, HCCL_BUFFSIZE=%luMB.",
-            globalBatchSize, h, moeExpertNumPerRank, (bufferDemand + MB_SIZE - 1) / MB_SIZE,
-            maxWindowSize / MB_SIZE),
-        return ge::GRAPH_FAILED);
-    return ge::GRAPH_SUCCESS;
-}
+    const uint32_t batchSize = info.bs;
+    const uint32_t epRankSize = info.epRankSize;
+    const uint32_t topK = info.k;
+    const uint32_t moeExpertNumPerRank = info.moeExpertNumPerRank;
+    const uint32_t h = info.h;
+    const size_t shareTokens = calShareExpert ? batchSize : 0;
+    const size_t roundTokens = info.roundRecvTokenNum;
+    const size_t shareWidth = std::max<uint64_t>(h, info.shareGmm1HLen / 2);
+    const size_t shareTokenSize = CeilUp(shareTokens * shareWidth * sizeof(int8_t), GM_ALIGN_SIZE);
+    const size_t shareTokenScaleSize = CeilUp(shareTokens * sizeof(float), GM_ALIGN_SIZE);
+    const uint64_t gmm1Elements = roundTokens * info.gmm1HLen + shareTokens * info.shareGmm1HLen;
+    const size_t swigluOutSize = gmm1Elements * sizeof(float);
+    const size_t gmm2DepOutSize = roundTokens * h * TOKEN_DTYPE_BYTE_SIZE;
+    const size_t maxSwigluGmm2Size = CeilUp(std::max(swigluOutSize, gmm2DepOutSize), GM_ALIGN_SIZE);
+    // W4A8 needs separate high and low int32 results while the SwiGLU output is live.
+    const size_t gmm1CSize = isW4a8 ? CeilUp(gmm1Elements * 2 * sizeof(int32_t), GM_ALIGN_SIZE) : 0;
 
-static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *nodeName,
-                                    FusedDeepMoeZbTilingData &tilingData, bool calShareExpert)
-{
-    size_t *workSpaces = context.GetWorkspaceSizes(1);
-    OPS_ERR_IF(workSpaces == nullptr, OPS_LOG_E(nodeName, "workSpaces is nullptr."), return ge::GRAPH_FAILED);
-    uint64_t shmemWorkspacePtr = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.shmemWorkspacePtr;
-    size_t maxTokenNum;
-    size_t maxHandleTokenNum;
-    uint32_t epRankSize = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.epRankSize;
-    uint32_t batchSize = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.bs;
-    uint32_t topK = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.k;
-    uint32_t moeExpertNumPerRank = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
-    uint32_t h = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.h;
-    uint32_t shareExpertTokenNum = calShareExpert ? batchSize : 0;
-    uint64_t shareGmm1HLen = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.shareGmm1HLen;
-    uint64_t shareGmm2HLen = shareGmm1HLen / 2;
-    uint64_t gmm1HLen = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.gmm1HLen;
-    uint64_t gmm2HLen = gmm1HLen / 2;
-    maxTokenNum = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.roundRecvTokenNum;
-    maxHandleTokenNum = shareExpertTokenNum + maxTokenNum;
-
-    size_t x1TokenSize = maxHandleTokenNum * h * sizeof(int8_t);
-    size_t x2TokenSize = (maxTokenNum * gmm2HLen + shareExpertTokenNum * shareGmm2HLen) * sizeof(int8_t);
-    size_t maxTokenSize = x1TokenSize < x2TokenSize ? x2TokenSize : x1TokenSize;
-    maxTokenSize = CeilUp(maxTokenSize, GM_ALIGN_SIZE);
-    size_t tokenScaleSize = CeilUp(maxHandleTokenNum * sizeof(float), GM_ALIGN_SIZE);
-    size_t shareX1TokenSize = shareExpertTokenNum * h * sizeof(int8_t);
-    size_t shareX2TokenSize = shareExpertTokenNum * shareGmm2HLen * sizeof(int8_t);
-    size_t shareTokenSize = CeilUp(std::max(shareX1TokenSize, shareX2TokenSize), GM_ALIGN_SIZE);
-    size_t shareTokenScaleSize = CeilUp(shareExpertTokenNum * sizeof(float), GM_ALIGN_SIZE);
-    size_t swigluOutSize = (maxTokenNum * gmm1HLen + shareExpertTokenNum * shareGmm1HLen) * sizeof(float);
-    size_t gmm2DepOutSize = maxTokenNum * h * TOKEN_DTYPE_BYTE_SIZE;
-    size_t maxSwigluGmm2Size = swigluOutSize < gmm2DepOutSize ? gmm2DepOutSize : swigluOutSize;
-    maxSwigluGmm2Size = CeilUp(maxSwigluGmm2Size, GM_ALIGN_SIZE);
-    
-    // W4A8: C矩阵需要独立的workspace区域，避免与swiglu输出同时使用导致数据覆盖
-    // 布局：[0, batchSize*shareGmm1HLen) 共享专家 C（所有 bs 个 token，M 翻倍）
-    //       [batchSize*shareGmm1HLen, ...) 路由专家 C，按轮复用（roundRecvTokenNum 个 token，M 翻倍）
-    bool isW4a8 = CheckOptionalInputExist(context, INPUT_GMM1_BIAS_INDEX);
-    size_t gmm1CSize = 0;
-    if (isW4a8) {
-        uint64_t cvSwapElems = (static_cast<uint64_t>(batchSize) * shareGmm1HLen +
-            static_cast<uint64_t>(maxTokenNum) * gmm1HLen) * CONSTANT_TWO;
-        gmm1CSize = CeilUp(static_cast<size_t>(cvSwapElems * sizeof(int32_t)), GM_ALIGN_SIZE);
-    }
-    
     size_t groupListSize = CeilUp(moeExpertNumPerRank * sizeof(int64_t), GM_ALIGN_SIZE);
     size_t expandIdxSize = CeilUp(batchSize * topK * sizeof(int32_t), GM_ALIGN_SIZE);
     size_t epSendCountSize = CeilUp(epRankSize * epRankSize * moeExpertNumPerRank * sizeof(int32_t), GM_ALIGN_SIZE);
-    size_t resveredSize = CeilUp(RESERVED_WORKSPACE_SIZE, GM_ALIGN_SIZE);
-    size_t allEpRecvCountSize = CeilUp(epRankSize * epRankSize * moeExpertNumPerRank * sizeof(int32_t), GM_ALIGN_SIZE);
-    if (shmemWorkspacePtr == 0) {
-        size_t usrSize = maxTokenSize + tokenScaleSize + maxSwigluGmm2Size + gmm1CSize + groupListSize +
-            expandIdxSize + epSendCountSize + resveredSize;
+    size_t reservedSize = CeilUp(RESERVED_WORKSPACE_SIZE, GM_ALIGN_SIZE);
+    // Send and receive counts occupy two equally sized GM tables.
+    return SYSTEM_NEED_WORKSPACE + maxSwigluGmm2Size + gmm1CSize + groupListSize + expandIdxSize +
+        2 * epSendCountSize + reservedSize + shareTokenSize + shareTokenScaleSize;
+}
 
-        workSpaces[0] = SYSTEM_NEED_WORKSPACE + usrSize;
-    } else {
-        size_t usrSize = maxSwigluGmm2Size + gmm1CSize + groupListSize +
-            expandIdxSize + epSendCountSize + resveredSize + allEpRecvCountSize +
-            shareTokenSize + shareTokenScaleSize;
-        workSpaces[0] = SYSTEM_NEED_WORKSPACE + usrSize;
-    }
+static ge::graphStatus SetWorkSpace(gert::TilingContext &context, const char *nodeName,
+    const FusedDeepMoeZbInfo &info, bool calShareExpert, bool w4a8)
+{
+    size_t *workSpaces = context.GetWorkspaceSizes(1);
+    OPS_ERR_IF(workSpaces == nullptr, OPS_LOG_E(nodeName, "workSpaces is nullptr."), return ge::GRAPH_FAILED);
+    workSpaces[0] = WorkspaceBytes(info, calShareExpert, w4a8);
     return ge::GRAPH_SUCCESS;
 }
 
@@ -959,7 +932,8 @@ static ge::graphStatus FusedDeepMoeZbTilingFuncImpl(gert::TilingContext &context
     OPS_ERR_IF(nodeName == nullptr, OPS_LOG_E("unKnownNodeName", "nodeName is nullptr."), return ge::GRAPH_FAILED);
     FusedDeepMoeZbTilingData *tilingData = context.GetTilingData<FusedDeepMoeZbTilingData>();
     OPS_ERR_IF(tilingData == nullptr, OPS_LOG_E(nodeName, "tilingData is nullptr."), return ge::GRAPH_FAILED);
-    std::string groupEp = "";
+    auto &info = tilingData->disGmmDeqSwigluQuantGmmDeqComInfo;
+    std::string groupEp;
     uint64_t shmemWorkspaceSize = 0;
 
     const gert::StorageShape *xStorageShape = context.GetInputShape(INPUT_X_INDEX);
@@ -969,9 +943,19 @@ static ge::graphStatus FusedDeepMoeZbTilingFuncImpl(gert::TilingContext &context
             xStorageShape->GetStorageShape().GetDimNum()),
         return ge::GRAPH_FAILED);
     const int64_t batchSize = xStorageShape->GetStorageShape().GetDim(0);
-    tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.bs = batchSize;
+    OPS_ERR_IF(batchSize < MIN_BATCH_SIZE || batchSize > ZB_MAX_BATCH_SIZE,
+        OPS_LOG_E(nodeName, "batchSize must be in [%u, %u], got %ld.", MIN_BATCH_SIZE, ZB_MAX_BATCH_SIZE, batchSize),
+        return ge::GRAPH_FAILED);
+    info.bs = static_cast<uint32_t>(batchSize);
     const int64_t hiddenSize = xStorageShape->GetStorageShape().GetDim(1);
-    tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.h = hiddenSize;
+    const bool w4a8 = CheckOptionalInputExist(context, INPUT_GMM1_BIAS_INDEX);
+    // Dispatch copies H bytes for W8A8 or two H/2-byte rows for W4A8. Each copy needs whole UB blocks.
+    const uint32_t hAlign = w4a8 ? 2 * UB_ALIGN_SIZE : UB_ALIGN_SIZE;
+    OPS_ERR_IF(hiddenSize < MIN_TOKEN_LENGTH || hiddenSize > MAX_TOKEN_LENGTH || hiddenSize % hAlign != 0,
+        OPS_LOG_E(nodeName, "tokenLength(h) must be in [%u, %u] and divisible by %u for %s, got %lld.",
+            MIN_TOKEN_LENGTH, MAX_TOKEN_LENGTH, hAlign, w4a8 ? "W4A8" : "W8A8", static_cast<long long>(hiddenSize)),
+        return ge::GRAPH_FAILED);
+    info.h = static_cast<uint32_t>(hiddenSize);
 
     const gert::StorageShape *expertIdsStorageShape = context.GetInputShape(INPUT_EXPERT_IDS_INDEX);
     OPS_ERR_IF(expertIdsStorageShape == nullptr, OPS_LOG_E(nodeName, "expertIds shape is null."),
@@ -985,7 +969,7 @@ static ge::graphStatus FusedDeepMoeZbTilingFuncImpl(gert::TilingContext &context
             batchSize, expertIdsStorageShape->GetStorageShape().GetDim(0)),
         return ge::GRAPH_FAILED);
     const int64_t topK = expertIdsStorageShape->GetStorageShape().GetDim(1);
-    tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.k = topK;
+    info.k = topK;
 
     // The four gmm weight inputs ahead of expertScales are DYNAMIC, so each of them takes as many
     // slots in GetInputShape's flattened index space as the tensor list holds. Only the IR indexed
@@ -1014,21 +998,33 @@ static ge::graphStatus FusedDeepMoeZbTilingFuncImpl(gert::TilingContext &context
         OPS_LOG_E(nodeName, "Get attr and set tiling data failed."), return ge::GRAPH_FAILED);
     OPS_ERR_IF(CheckWeightTensorList(context, *tilingData) != ge::GRAPH_SUCCESS,
         OPS_LOG_E(nodeName, "CheckWeightTensorList failed."), return ge::GRAPH_FAILED);
-    OPS_ERR_IF(CheckHcclBufferSize(nodeName, *tilingData) != ge::GRAPH_SUCCESS,
-        OPS_LOG_E(nodeName, "CheckHcclBuffSize failed."), return ge::GRAPH_FAILED);
     auto ascendcPlatform = platform_ascendc::PlatformAscendC(context.GetPlatformInfo());
-    uint32_t aicNum = ascendcPlatform.GetCoreNumAic();
-    uint32_t aivNum = ascendcPlatform.GetCoreNumAiv();
-    tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.aicNum = aicNum;
-    tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.aivNum = aivNum;
+    info.aicNum = ascendcPlatform.GetCoreNumAic();
+    info.aivNum = ascendcPlatform.GetCoreNumAiv();
+    info.totalUbSize = 0;
+    ascendcPlatform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, info.totalUbSize);
     OPS_ERR_IF(CheckData(nodeName, *tilingData) != ge::GRAPH_SUCCESS,
         OPS_LOG_E(nodeName, "CheckData failed."), return ge::GRAPH_FAILED);
+    // Use the same maximum batch across ranks for UB checks and SHMEM round sizing.
+    const uint32_t maxBs = info.globalBs / info.epRankSize;
+    const auto *gmm2Scale = context.GetDynamicInputTensor(INPUT_GMM2_WEIGHT_SCALE_INDEX, 0);
+    if (CheckGmm2UbSize(nodeName, info, w4a8, gmm2Scale->GetDataType() == ge::DT_FLOAT) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
+    OPS_ERR_IF(SetCombineTokenChunk(nodeName, info, maxBs) != ge::GRAPH_SUCCESS,
+        OPS_LOG_E(nodeName, "Set combine token chunk failed."), return ge::GRAPH_FAILED);
     const gert::StorageShape* xActiveMaskStorageShape = context.GetOptionalInputShape(
         INPUT_SHARE_X_ACTIVE_MASK_INDEX);
     bool xActiveMaskEnable = (xActiveMaskStorageShape != nullptr);
     if (xActiveMaskEnable) {
         OPS_ERR_IF(CheckXActiveMaskShape(context, nodeName, *tilingData) != ge::GRAPH_SUCCESS,
             OPS_LOG_E(nodeName, "CheckXActiveMaskShape failed."), return ge::GRAPH_FAILED);
+        const uint64_t alignedBs = AlignUb(maxBs);
+        const uint64_t maskBytes = alignedBs * (sizeof(bool) + sizeof(uint16_t)) +
+            std::min<uint64_t>(alignedBs, COMBINE_MASK_CHUNK) * sizeof(uint16_t);
+        OPS_ERR_IF(maskBytes + COMBINE_UB_SAFETY_MARGIN > info.totalUbSize,
+            OPS_LOG_E(nodeName, "Combine mask UB too small: capacity=%lu maskBytes=%lu.", info.totalUbSize, maskBytes),
+            return ge::GRAPH_FAILED);
     }
     // The shared expert needs all four tensors to describe one gmm1/gmm2 weight-scale pair, so a
     // partial set has no meaningful interpretation. It also must be rejected here rather than left
@@ -1060,8 +1056,10 @@ static ge::graphStatus FusedDeepMoeZbTilingFuncImpl(gert::TilingContext &context
             OPS_LOG_E(nodeName, "CheckShareExpertDtypes failed."), return ge::GRAPH_FAILED);
         OPS_ERR_IF(CheckShareExpertShapes(context, *tilingData) != ge::GRAPH_SUCCESS,
             OPS_LOG_E(nodeName, "CheckShareExpertShapes failed."), return ge::GRAPH_FAILED);
+    } else {
+        info.shareGmm1HLen = 0;
     }
-    OPS_ERR_IF(SetRoundRecvTokenNum(nodeName, *tilingData, shmemWorkspaceSize) !=
+    OPS_ERR_IF(SetRoundRecvTokenNum(nodeName, info, maxBs, shmemWorkspaceSize) !=
         ge::GRAPH_SUCCESS,
         OPS_LOG_E(nodeName, "Set round receive token number failed."), return ge::GRAPH_FAILED);
     bool expertSmoothScalesExist = CheckOptionalInputExist(context, INPUT_SMOOTH_SCALE_INDEX);
@@ -1081,7 +1079,10 @@ static ge::graphStatus FusedDeepMoeZbTilingFuncImpl(gert::TilingContext &context
         OPS_ERR_IF(CheckSmoothScales(context, nodeName, *tilingData, calShareExpert) != ge::GRAPH_SUCCESS,
             OPS_LOG_E(nodeName, "CheckSmoothScales failed."), return ge::GRAPH_FAILED);
     }
-    OPS_ERR_IF(SetWorkSpace(context, nodeName, *tilingData, calShareExpert) != ge::GRAPH_SUCCESS,
+    OPS_ERR_IF(CheckDispatchUbSize(nodeName, info, maxBs, expertSmoothScalesExist, w4a8, xActiveMaskEnable) !=
+        ge::GRAPH_SUCCESS,
+        OPS_LOG_E(nodeName, "Check dispatch UB size failed."), return ge::GRAPH_FAILED);
+    OPS_ERR_IF(SetWorkSpace(context, nodeName, info, calShareExpert, w4a8) != ge::GRAPH_SUCCESS,
         OPS_LOG_E(nodeName, "Tiling set workspace failed."), return ge::GRAPH_FAILED);
     SetHcommCfg(context, *tilingData, groupEp);
     uint64_t tilingKey = 0;
@@ -1091,29 +1092,24 @@ static ge::graphStatus FusedDeepMoeZbTilingFuncImpl(gert::TilingContext &context
     if (calShareExpert) {
         tilingKey |= EXEC_FLAG_SHARED_EXPERT;
     }
-    if (tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.isTensorList) {
+    if (info.isTensorList) {
         tilingKey |= EXEC_FLAG_TENSOR_LIST;
     }
     if (expertSmoothScalesExist) {
         tilingKey |= EXEC_FLAG_SMOOTH_QUANT;
     }
-    // ZERO_BUFFER 为唯一支持的模式，默认不支持非 ZERO_BUFFER 的 tiling
-    OPS_ERR_IF(tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.shmemWorkspacePtr == 0,
-        OPS_LOG_E(nodeName, "shmemWorkspacePtr must be non-zero, only ZERO_BUFFER mode is supported."),
-        return ge::GRAPH_FAILED);
     // W4A8: detect by bias input existence
-    if (CheckOptionalInputExist(context, INPUT_GMM1_BIAS_INDEX)) {
+    if (w4a8) {
         tilingKey |= EXEC_FLAG_W4A8;
     }
     context.SetTilingKey(tilingKey);
-    context.SetBlockDim(aicNum);
+    context.SetBlockDim(info.aicNum);
     return ge::GRAPH_SUCCESS;
 }
 
 static ge::graphStatus FusedDeepMoeZbTilingFunc(gert::TilingContext *context)
 {
-    ge::graphStatus ret = FusedDeepMoeZbTilingFuncImpl(*context);
-    return ret;
+    return FusedDeepMoeZbTilingFuncImpl(*context);
 }
 
 struct FusedDeepMoeZbCompileInfo {};

@@ -33,7 +33,6 @@ constexpr uint64_t STATE_WIN_OFFSET = 900 * 1024;
 constexpr uint16_t SEND_SYNC_EVENT_ID = 6;
 constexpr uint16_t RECV_SYNC_EVENT_ID = 7;
 constexpr uint32_t A3_AIV_NUM = 48;
-constexpr uint32_t SHMEM_COMBINE_TOKEN_CHUNK = 512;
 
 template <AscendC::HardEvent event>
 __aicore__ inline void SyncFunc()
@@ -215,10 +214,10 @@ private:
     CombineCalcInfo calcInfo_;
     uint32_t axisBS_{0};
     uint32_t axisMaxBs_{0};
-    uint32_t axisBsAlignSize_{0};
     uint64_t activeMaskBsCnt_{0};
     uint32_t axisH_{0};
     uint32_t axisK_{0};
+    uint32_t combineTokenChunk_{0};
     uint32_t aivNum_{0};
     uint32_t epWorldSize_{0};
     uint32_t tpWorldSize_{0};
@@ -246,7 +245,6 @@ private:
     uint32_t startRankId_{0};
     uint32_t endRankId_{0};
     uint32_t sendRankNum_{0};
-    uint32_t ubSize_{0};
     uint32_t dataState_{0};
     uint32_t stateOffset_{0};
     uint64_t winDataSizeOffset_{0};
@@ -327,8 +325,8 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::Init(
     activeMaskBsCnt_ = axisBS_;
     axisH_ = tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.h;
     axisK_ = tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.k;
+    combineTokenChunk_ = tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.combineTokenChunk;
     aivNum_ = tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.aicNum;
-    ubSize_ = tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.totalUbSize;
     moeExpertNum_ = tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNum;
     moeExpertPerRankNum_ = tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNumPerRank;
     epWorldSize_ = tilingData->disGmmDeqSwigluQuantGmmDeqComInfo.epRankSize;
@@ -437,10 +435,11 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
     if constexpr (EXEC_FLAG & EXEC_FLAG_X_ACTIVE_MASK) {
         // A zero batch leaves no mask to reduce, and these buffers would be zero sized.
         if (axisBS_ != 0) {
-            axisBsAlignSize_ = Ceil(axisBS_ * sizeof(bool), UB_ALIGN) * UB_ALIGN;
-            tpipe_->InitBuffer(xActMaskTBuf_, axisBsAlignSize_);
-            tpipe_->InitBuffer(xActMaskCastTBuf_, axisBsAlignSize_ * sizeof(half));
-            tpipe_->InitBuffer(xActMaskSumTBuf_, axisBsAlignSize_ * sizeof(half));
+            const uint32_t alignedBs = Ceil(axisBS_, UB_ALIGN) * UB_ALIGN;
+            tpipe_->InitBuffer(xActMaskTBuf_, alignedBs * sizeof(bool));
+            tpipe_->InitBuffer(xActMaskCastTBuf_, alignedBs * sizeof(half));
+            // Every reduction writes to the same chunk-sized destination.
+            tpipe_->InitBuffer(xActMaskSumTBuf_, MIN(alignedBs, Cam::COMBINE_MASK_CHUNK) * sizeof(half));
             LocalTensor<bool> xActiveMaskTensor = xActMaskTBuf_.Get<bool>();
             LocalTensor<half> tempTensor = xActMaskCastTBuf_.Get<half>();
             LocalTensor<half> sumOutTensor = xActMaskSumTBuf_.Get<half>();
@@ -451,8 +450,8 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
             LocalTensor<int8_t> xActiveMaskInt8Tensor = xActiveMaskTensor.ReinterpretCast<int8_t>();
             // Chunk length is a multiple of 32, so only the last chunk's inner runs past bs.
             // Clear that aligned span from the buffer base; Duplicate cannot start at bs.
-            if (axisBsAlignSize_ > axisBS_) {
-                Duplicate<half>(tempTensor, static_cast<half>(0), axisBsAlignSize_);
+            if (alignedBs > axisBS_) {
+                Duplicate<half>(tempTensor, static_cast<half>(0), alignedBs);
                 PipeBarrier<PIPE_V>();
             }
             Cast(tempTensor, xActiveMaskInt8Tensor, RoundMode::CAST_NONE, axisBS_);
@@ -460,8 +459,8 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
             // half represents integers exactly only through 2048. Sum one chunk at a time and
             // accumulate in an integer so a legal batch above 2048 keeps an exact count.
             activeMaskBsCnt_ = 0;
-            for (uint32_t maskOffset = 0; maskOffset < axisBS_; maskOffset += SHMEM_COMBINE_TOKEN_CHUNK) {
-                uint32_t maskCount = MIN(axisBS_ - maskOffset, SHMEM_COMBINE_TOKEN_CHUNK);
+            for (uint32_t maskOffset = 0; maskOffset < axisBS_; maskOffset += Cam::COMBINE_MASK_CHUNK) {
+                uint32_t maskCount = MIN(axisBS_ - maskOffset, Cam::COMBINE_MASK_CHUNK);
                 uint32_t maskCountAligned = Ceil(maskCount, UB_ALIGN) * UB_ALIGN;
                 SumParams params{1, maskCountAligned, maskCount};
                 Sum(sumOutTensor, tempTensor[maskOffset], params);
@@ -469,7 +468,13 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
                 activeMaskBsCnt_ += static_cast<uint64_t>(static_cast<int32_t>(sumOutTensor.GetValue(0)));
                 SyncFunc<AscendC::HardEvent::S_V>();
             }
+            // Release mask scratch before allocating the combine buffers.
+            tpipe_->Reset();
         }
+    }
+
+    if (activeMaskBsCnt_ > axisBS_) {
+        activeMaskBsCnt_ = axisBS_;
     }
 
     // A zero count has no token to split. Dividing by it faults the rank before SetStatus, so the
@@ -497,7 +502,7 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
     }
 
     uint32_t localTokenNum = endIndex_ - beginIndex_;
-    uint32_t bufferTokenNum = MIN(localTokenNum, SHMEM_COMBINE_TOKEN_CHUNK);
+    uint32_t bufferTokenNum = MIN(localTokenNum, combineTokenChunk_);
     uint32_t localBsKSize = bufferTokenNum * axisK_;
     uint32_t localBsKSizeAligned = Ceil(localBsKSize * sizeof(int32_t), UB_ALIGN) * UB_ALIGN;
     // Idle cores, including every core on a zero-batch rank, own no tokens. InitBuffer rejects
@@ -519,7 +524,7 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
     tpipe_->InitBuffer(gatherMaskOutBuf_, epWorldSize_ * sizeof(float));
     tpipe_->InitBuffer(gatherTmpBuf_, sizeof(uint32_t));
     tpipe_->InitBuffer(statusSumOutBuf_, sizeof(float));
-    tpipe_->InitBuffer(allEpRecvCountBuf_, epWorldSize_ * moeExpertNum_ * sizeof(uint32_t));
+    tpipe_->InitBuffer(allEpRecvCountBuf_, moeExpertNum_ * sizeof(ExpandIdxType));
     tpipe_->InitBuffer(cleanUpBuf_, moeExpertNum_ * sizeof(int32_t));
 }
 
@@ -674,15 +679,13 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::LocalShmemC
 
     const DataCopyPadExtParams<ExpandIdxType> copyPadParams{false, 0U, 0U, 0U};
     const DataCopyPadExtParams<float> copyPadFloatParams{false, 0U, 0U, 0U};
-    uint32_t allEpRecvCountSize = epWorldSize_ * moeExpertNum_;
-    const DataCopyExtParams allEpRecvCountParams = {1U, static_cast<uint32_t>(allEpRecvCountSize * sizeof(uint32_t)),
-        0U, 0U, 0U};
-
-    DataCopyPad(allEpRecvCountLocal, allEpRecvCountGM_, allEpRecvCountParams, copyPadParams);
+    const DataCopyExtParams prefixRowParams = {
+        1U, static_cast<uint32_t>(moeExpertNum_ * sizeof(ExpandIdxType)), 0U, 0U, 0U};
+    DataCopyPad(allEpRecvCountLocal, allEpRecvCountGM_[epRankId_ * moeExpertNum_], prefixRowParams, copyPadParams);
     SyncFunc<AscendC::HardEvent::MTE2_S>();
 
-    for (uint32_t chunkBegin = beginIndex_; chunkBegin < endIndex_; chunkBegin += SHMEM_COMBINE_TOKEN_CHUNK) {
-        uint32_t chunkEnd = MIN(chunkBegin + SHMEM_COMBINE_TOKEN_CHUNK, endIndex_);
+    for (uint32_t chunkBegin = beginIndex_; chunkBegin < endIndex_; chunkBegin += combineTokenChunk_) {
+        uint32_t chunkEnd = MIN(chunkBegin + combineTokenChunk_, endIndex_);
         uint32_t chunkTokenNum = chunkEnd - chunkBegin;
         uint32_t chunkBsKSize = chunkTokenNum * axisK_;
         const DataCopyExtParams chunkBskParams = {
@@ -698,13 +701,12 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::LocalShmemC
             Duplicate(sumFloatBufLocal, (float)0, axisH_);
             for (uint32_t i = 0; i < axisK_; i++) {
                 int32_t moeExpert = expertIdsLocal.GetValue(index);
-                if (moeExpert < 0) {
+                if (moeExpert < 0 || moeExpert >= static_cast<int32_t>(moeExpertNum_)) {
                     index++;
                     continue;
                 }
                 float scaleVal = expandScalesLocal.GetValue(index);
-                uint32_t expertOffset =
-                    moeExpert == 0 ? 0 : allEpRecvCountLocal.GetValue(epRankId_ * moeExpertNum_ + moeExpert - 1);
+                uint32_t expertOffset = moeExpert == 0 ? 0 : allEpRecvCountLocal.GetValue(moeExpert - 1);
                 GM_ADDR shmemAddr = (__gm__ uint8_t *)(combineSendGM_) +
                                 expertOffset * axisHExpandXTypeSize_ +
                                 indexCountsLocal.GetValue(index) * axisHExpandXTypeSize_ +

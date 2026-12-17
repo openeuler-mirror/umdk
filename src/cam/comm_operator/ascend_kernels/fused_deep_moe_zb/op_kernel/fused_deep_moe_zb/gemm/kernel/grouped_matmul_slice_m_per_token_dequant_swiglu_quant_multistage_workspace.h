@@ -22,6 +22,7 @@
 #include "shmem.h"
 
 #include "../../../fused_deep_moe_zb_base.h"
+#include "../../../fused_deep_moe_zb_tiling.h"
 
 constexpr uint32_t STATE_OFFSET = 512;
 constexpr uint64_t WIN_STATE_OFFSET = 512 * 1024;
@@ -32,11 +33,10 @@ constexpr uint64_t SHARE_QUANT_SOFT_SYNC_OFFSET = 988 * 1024;
 constexpr uint32_t SELF_STATE_OFFSET = 256 * 1024;
 constexpr uint32_t SUM_TMP_TENSOR_SIZE = 1024;
 constexpr uint32_t UB_ALIGN = 32;
-constexpr uint32_t TOKEN_EXTRA_SPACE = 512;
+constexpr uint32_t TOKEN_EXTRA_SPACE = Cam::ROUTE_TOKEN_PADDING;
 constexpr uint32_t INT32_COUNT_PER_BLOCK = 8;
 constexpr uint32_t TOKEN_FLAG_SLOT_BYTES = sizeof(int32_t);
 constexpr uint32_t SOFT_SYNC_SPACE_SIZE = 512;
-constexpr int64_t LOOP_TMP_SIZE = 4096;
 constexpr int32_t SUB_AIV_NUM = 2;
 constexpr int32_t ODD_EVEN_BASE = 2;
 constexpr int32_t BUFFER_NUM = 2;
@@ -51,11 +51,11 @@ constexpr uint32_t SEND_CORE_NUM = 24;
 constexpr uint32_t FLAG_CNT_ALIGN = 8;
 constexpr uint32_t UB_32B_ALIGN = 32;
 constexpr uint32_t ALIGNED_LEN_64 = 64;
-constexpr uint32_t UB_MAX_SIZE = 192 * 1024;
+constexpr uint32_t UB_MAX_SIZE = Cam::ROUTE_UB_BYTES;
 constexpr uint32_t UB_PART_SIZE = 4;
-constexpr uint32_t DISPATCH_SEND_CORE_NUM = 36;
+constexpr uint32_t DISPATCH_SEND_CORE_NUM = Cam::ROUTE_SEND_CORES;
 constexpr uint32_t DISPATCH_RECV_CORE_NUM = 12;
-constexpr uint32_t COPY_FULL_EXPERT_IDS_BS = 512;
+constexpr uint32_t COPY_FULL_EXPERT_IDS_BS = Cam::ROUTE_FULL_COPY_BS;
 // half Sum is exact for integer 0/1 masks only through 2048; larger batches must chunk.
 constexpr uint32_t MASK_SUM_CHUNK = 2048;
 // 32B block holds 16 half elements; Sum's aligned extent must use this, not UB_ALIGN-as-elems.
@@ -860,7 +860,6 @@ public:
         GM_ADDR metaInfoGm;
         GM_ADDR gmAllExpertTokenNums;
         GM_ADDR gmTokenFlag;
-        GM_ADDR gmCombineSend;
 
         uint32_t epRankSize;
         uint32_t epRankId;
@@ -871,6 +870,7 @@ public:
         uint32_t bs;
         uint32_t topK;
         uint32_t tokenLen;
+        uint32_t dispatchUbBytes;
         uint32_t shareN;
         uint32_t roundRecvTokenNum;
         uint32_t roundIdx;
@@ -895,7 +895,6 @@ public:
                GM_ADDR gmShareX2_, LayoutOutput const &layoutShareOutput_, GM_ADDR gmShareX2Scale_,
                GM_ADDR gmSwigluOut_, GM_ADDR metaInfoGm_, GM_ADDR gmAllExpertTokenNums_, GM_ADDR gmTokenFlag_,
                const FusedDeepMoeZbInfo &disGmmDeqSwigluQuantGmmDeqComInfo, uint32_t roundRecvTokenNum_,
-               GM_ADDR gmCombineSend_,
                uint32_t roundIdx_ = 0xFFFFFFFFU, uint32_t *roundNum_ = nullptr)
             : problemShape(problemShape_),
               problemCount(problemCount_),
@@ -939,7 +938,6 @@ public:
               metaInfoGm(metaInfoGm_),
               gmAllExpertTokenNums(gmAllExpertTokenNums_),
               gmTokenFlag(gmTokenFlag_),
-              gmCombineSend(gmCombineSend_),
               epRankSize(disGmmDeqSwigluQuantGmmDeqComInfo.epRankSize),
               epRankId(disGmmDeqSwigluQuantGmmDeqComInfo.epRankId),
               moeExpertNum(disGmmDeqSwigluQuantGmmDeqComInfo.moeExpertNum),
@@ -949,6 +947,8 @@ public:
               bs(disGmmDeqSwigluQuantGmmDeqComInfo.bs),
               topK(disGmmDeqSwigluQuantGmmDeqComInfo.k),
               tokenLen(disGmmDeqSwigluQuantGmmDeqComInfo.h),
+              dispatchUbBytes(disGmmDeqSwigluQuantGmmDeqComInfo.totalUbSize < UB_MAX_SIZE ?
+                  static_cast<uint32_t>(disGmmDeqSwigluQuantGmmDeqComInfo.totalUbSize) : UB_MAX_SIZE),
               shareN(disGmmDeqSwigluQuantGmmDeqComInfo.shareGmm1HLen),
               roundRecvTokenNum(roundRecvTokenNum_),
               roundIdx(roundIdx_),
@@ -1175,7 +1175,7 @@ public:
     }
 
     CATLASS_DEVICE
-    void ShmemLocalLayout(GM_ADDR gmX1, GM_ADDR gmX1Scale, GM_ADDR gmSwigluOut, GM_ADDR gmCombineSend)
+    void ShmemLocalLayout()
     {
         if (startTokenId_ >= expertIdsCnt) {
             return;
@@ -1190,7 +1190,7 @@ public:
 
         for (uint32_t i = startTokenId_; i < endTokenId_; ++i) {
             int32_t expertIdx = useFullExpertIdsCopy_ ? expertIdsTensor_(i) : expertIdsTensor_(i - startTokenId_);
-            if (expertIdx < 0) {
+            if (expertIdx < 0 || expertIdx >= static_cast<int32_t>(moeExpertNum)) {
                 continue;
             }
             int32_t curCnt = sendCountTensor.GetValue(expertIdx) + 1;
@@ -1375,17 +1375,16 @@ public:
     CATLASS_DEVICE
     void BindW4A8PackScratch(int64_t scratchBase,
         AscendC::LocalTensor<half> &xLowHalfTensor,
-        AscendC::LocalTensor<half> &xLowHalfTensor2,
         AscendC::LocalTensor<int16_t> &xLowI16Tensor,
-        AscendC::LocalTensor<half> &xHighHalfTensor)
+        AscendC::LocalTensor<half> &packHalfScratch)
     {
         int64_t off = scratchBase;
-        xHighHalfTensor = resource.ubBuf.template GetBufferByByte<half>(off);
+        packHalfScratch = resource.ubBuf.template GetBufferByByte<half>(off);
+        // The low-nibble cast runs after the high-nibble cast has consumed this row.
         off += CEIL_UP(tokenLength * sizeof(half));
         xLowHalfTensor = resource.ubBuf.template GetBufferByByte<half>(off);
-        off += CEIL_UP(tokenLength * sizeof(half));
-        xLowHalfTensor2 = resource.ubBuf.template GetBufferByByte<half>(off);
-        off += CEIL_UP(tokenLength * sizeof(half));
+        // And writes packed bytes here; the following cast reads tokenLength int8 elements.
+        off += CEIL_UP(tokenLength);
         xLowI16Tensor = resource.ubBuf.template GetBufferByByte<int16_t>(off);
     }
 
@@ -1454,15 +1453,14 @@ public:
         AscendC::LocalTensor<AscendC::int4b_t> xHighI4Tensor;
         AscendC::LocalTensor<AscendC::int4b_t> xLowI4Tensor;
         AscendC::LocalTensor<half> xLowHalfTensor;
-        AscendC::LocalTensor<half> xLowHalfTensor2;
         AscendC::LocalTensor<int16_t> xLowI16Tensor;
-        AscendC::LocalTensor<half> xHighHalfTensor;
+        AscendC::LocalTensor<half> packHalfScratch;
         if constexpr(EXEC_FLAG & EXEC_FLAG_W4A8) {
             xHighI4Tensor = resource.ubBuf.template GetBufferByByte<AscendC::int4b_t>(ubOffset);
             ubOffset += CEIL_UP(tokenLength / CONSTANT_TWO);
             xLowI4Tensor = resource.ubBuf.template GetBufferByByte<AscendC::int4b_t>(ubOffset);
             ubOffset += CEIL_UP(tokenLength / CONSTANT_TWO);
-            BindW4A8PackScratch(ubOffset, xLowHalfTensor, xLowHalfTensor2, xLowI16Tensor, xHighHalfTensor);
+            BindW4A8PackScratch(ubOffset, xLowHalfTensor, xLowI16Tensor, packHalfScratch);
         }
         AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(0);
         AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(0);
@@ -1489,12 +1487,18 @@ public:
             AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(EVENT_ID7);
         }
 
+        // The live ID buffers now reflect the actual mask and this core's share of the routes.
+        // Reserve one block for ReduceMax. A full smooth row reuses the scale buffer for Abs.
+        constexpr uint32_t fullRowBuffers = (EXEC_FLAG & EXEC_FLAG_SMOOTH_QUANT) ? 1U : 2U;
+        const uint32_t available = dispatchUbBytes - static_cast<uint32_t>(ubOffset) - UB_BLOCK_SIZE;
+        const uint32_t dispatchQuantTile = fullRowBuffers * CEIL_UP(tokenLength * sizeof(float)) <= available
+            ? tokenLength : available / (2 * sizeof(float) * ROUTE_QUANT_ALIGN) * ROUTE_QUANT_ALIGN;
         uint32_t sendValidTokenIndex = 0;
         for (uint32_t sendGroupIndex = 0; sendGroupIndex < moeExpertNumPerRank; ++sendGroupIndex) {
             for (uint32_t tokenIndex = startTokenId_; tokenIndex < endTokenId_; ++tokenIndex) {
                 int32_t dstExpertId = useFullExpertIdsCopy_ ? expertIdsTensor_(tokenIndex) :
                     expertIdsTensor_(tokenIndex - startTokenId_);
-                if (dstExpertId < 0) {
+                if (dstExpertId < 0 || dstExpertId >= static_cast<int32_t>(moeExpertNum)) {
                     continue;
                 }
                 if ((dstExpertId % moeExpertNumPerRank) != sendGroupIndex) {
@@ -1522,14 +1526,15 @@ public:
                 uint32_t col = offsetIdx % moeExpertNum;
                 int32_t dstExpertOffset = (col == 0) ? 0 : sendCountsTensor.GetValue(offsetIdx - 1);
                 int32_t dstOffset = dstExpertOffset + curExpertCnt;
-                int32_t roundBufferOffset = dstOffset;
+                // Widen before multiplying by the W8A8 or packed W4A8 row size.
+                int64_t roundBufferOffset = dstOffset;
                 if (roundIdx != 0xFFFFFFFFU) {
                     uint32_t roundStart = roundIdx * roundRecvTokenNum;
                     uint32_t roundEnd = roundStart + roundRecvTokenNum;
                     if (dstOffset < static_cast<int32_t>(roundStart) || dstOffset >= static_cast<int32_t>(roundEnd)) {
                         continue;
                     }
-                    roundBufferOffset -= static_cast<int32_t>(roundStart);
+                    roundBufferOffset -= roundStart;
                 }
 
                 uint32_t index = (sendValidTokenIndex & 1) ? 0 : 1;
@@ -1556,7 +1561,8 @@ public:
                 }
                 AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(eventId);
                 AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(eventId);
-                QuantToken(xInTensor[index], moeSmoothScaleTensor[index], yInt8Tensor[index], ubOffset);
+                QuantToken<true>(xInTensor[index], moeSmoothScaleTensor[index], yInt8Tensor[index], ubOffset,
+                    dispatchQuantTile);
                 AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(eventId);
 
                 AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(0);
@@ -1577,13 +1583,12 @@ public:
                     uint32_t w4a8RowSize = tokenLength / CONSTANT_TWO;
 
                     // High 4-bit processing: Cast int8 to half (value conversion, not bit reinterpret)
-                    // Use xLowHalfTensor2 as intermediate buffer for int8->half conversion
-                    AscendC::Cast(xHighHalfTensor, yInt8Tensor[index], AscendC::RoundMode::CAST_NONE, tokenLength);
+                    AscendC::Cast(packHalfScratch, yInt8Tensor[index], AscendC::RoundMode::CAST_NONE, tokenLength);
                     AscendC::PipeBarrier<PIPE_V>();
-                    AscendC::Muls(xHighHalfTensor, xHighHalfTensor, ONE_SIXTEENTH, tokenLength);
+                    AscendC::Muls(packHalfScratch, packHalfScratch, ONE_SIXTEENTH, tokenLength);
                     AscendC::PipeBarrier<PIPE_V>();
                     AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(EVENT_ID7);
-                    AscendC::Cast(xHighI4Tensor, xHighHalfTensor, AscendC::RoundMode::CAST_FLOOR, tokenLength);
+                    AscendC::Cast(xHighI4Tensor, packHalfScratch, AscendC::RoundMode::CAST_FLOOR, tokenLength);
                     AscendC::PipeBarrier<PIPE_V>();
                     // W4A8: send high 4-bit to row (roundBufferOffset * 2), each row is w4a8RowSize bytes
                     AscendC::GlobalTensor<int8_t> dstWinGMHigh;
@@ -1607,15 +1612,15 @@ public:
                             {1, 1, 1, 8, 8, 0});
                     }
                     AscendC::PipeBarrier<PIPE_V>();
-                    AscendC::Cast(xLowHalfTensor2.template ReinterpretCast<half>(),
+                    AscendC::Cast(packHalfScratch,
                         xLowHalfTensor.template ReinterpretCast<int8_t>(),
                         AscendC::RoundMode::CAST_NONE, tokenLength);
                     AscendC::PipeBarrier<PIPE_V>();
                     const half MINUS_EIGHT = static_cast<half>(-8);
-                    AscendC::Adds(xHighHalfTensor, xLowHalfTensor2, MINUS_EIGHT, tokenLength);
+                    AscendC::Adds(packHalfScratch, packHalfScratch, MINUS_EIGHT, tokenLength);
                     AscendC::PipeBarrier<PIPE_V>();
                     AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(EVENT_ID6);
-                    AscendC::Cast(xLowI4Tensor, xHighHalfTensor, AscendC::RoundMode::CAST_NONE, tokenLength);
+                    AscendC::Cast(xLowI4Tensor, packHalfScratch, AscendC::RoundMode::CAST_NONE, tokenLength);
                     AscendC::PipeBarrier<PIPE_V>();
 
                     // W4A8: send low 4-bit to row (roundBufferOffset * 2 + 1), each row is w4a8RowSize bytes
@@ -2212,13 +2217,9 @@ public:
     void CalExpandxIdx(int32_t dstExpertId, uint32_t tokenIndex, int32_t &curExpertCnt, int64_t ubOffset)
     {
         // calculate index in remote
-        int64_t subUbOffset = ubOffset;
         AscendC::LocalTensor<int32_t> dstExpIdTensor_ = (resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset));
-        subUbOffset += LOOP_TMP_SIZE;
         AscendC::LocalTensor<int32_t> subExpIdTensor_ = (resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset));
-        subUbOffset += LOOP_TMP_SIZE;
         AscendC::LocalTensor<float> workLocalTensor_ = (resource.ubBuf.template GetBufferByByte<float>(ubOffset));
-        subUbOffset += LOOP_TMP_SIZE;
         AscendC::Duplicate<int32_t>(dstExpIdTensor_, dstExpertId, tokenIndex);
         AscendC::PipeBarrier<PIPE_V>();
         AscendC::Sub(subExpIdTensor_, expertIdsTensor_, dstExpIdTensor_, tokenIndex);
@@ -2254,13 +2255,12 @@ public:
             roundSize = static_cast<uint32_t>(
                 (remainBytes - static_cast<int64_t>(kWorkspaceAlignSlack)) / (sizeof(int32_t) * UB_PART_SIZE));
         }
-        uint32_t roundBs = roundSize / axisK;
-        if (roundBs == 0) {
+        if (roundSize == 0) {
             return;
         }
-        uint32_t num_rounds = (activeMaskBsCnt + roundBs - 1) / roundBs;
-        if (roundBs > activeMaskBsCnt) {
-            roundSize = expertIdsCnt;
+        // tokenIndex is the exclusive end of the prefix in flattened expert-ID units.
+        if (roundSize > tokenIndex) {
+            roundSize = tokenIndex;
         }
 
         int64_t subUbOffset = ubOffset;
@@ -2279,25 +2279,16 @@ public:
 
         AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(EVENT_ID2);
         AscendC::SetFlag<AscendC::HardEvent::S_V>(EVENT_ID2);
-        for (uint32_t round = 0; round < num_rounds; ++round) {
-            uint32_t roundStart = round * roundSize;
-            uint32_t roundEnd = (round == num_rounds - 1) ? expertIdsCnt : (roundStart + roundSize);
-            uint32_t curRoundSize = roundEnd - roundStart;
-
-            if (curRoundSize == 0 || roundStart > tokenIndex) break;
-
+        for (uint32_t roundStart = 0; roundStart < tokenIndex; roundStart += roundSize) {
+            const uint32_t remaining = tokenIndex - roundStart;
+            const uint32_t calcSize = remaining < roundSize ? remaining : roundSize;
             AscendC::DataCopyExtParams roundCopyParams = {
-                1U, static_cast<uint32_t>(curRoundSize * sizeof(int32_t)), 0U, 0U, 0U};
+                1U, static_cast<uint32_t>(calcSize * sizeof(int32_t)), 0U, 0U, 0U};
             AscendC::DataCopyPadExtParams<int32_t> roundPadParams{false, 0U, 0U, 0U};
             AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(EVENT_ID2);
             AscendC::DataCopyPad(roundExpertIds, expertIdsGMTensor_[roundStart], roundCopyParams, roundPadParams);
             AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID2);
             AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID2);
-
-            uint32_t calcSize = curRoundSize;
-            if (roundStart <= tokenIndex && tokenIndex < roundEnd) {
-                calcSize = tokenIndex - roundStart;
-            }
 
             AscendC::WaitFlag<AscendC::HardEvent::S_V>(EVENT_ID2);
             AscendC::Duplicate<int32_t>(dstExpIdTensor_, dstExpertId, calcSize);
@@ -2317,128 +2308,116 @@ public:
             AscendC::SetFlag<AscendC::HardEvent::S_V>(EVENT_ID2);
             AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(EVENT_ID2);
 
-            if (roundStart <= tokenIndex && tokenIndex <= roundEnd) {
-                curExpertCnt += (calcSize - roundMatchCnt);
-                AscendC::PipeBarrier<PIPE_ALL>();
-                break;
-            } else {
-                curExpertCnt += (curRoundSize - roundMatchCnt);
-            }
+            curExpertCnt += (calcSize - roundMatchCnt);
         }
+        AscendC::PipeBarrier<PIPE_ALL>();
         AscendC::WaitFlag<AscendC::HardEvent::S_V>(EVENT_ID2);
         AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(EVENT_ID2);
     }
 
     CATLASS_DEVICE
-    void QuantToken(AscendC::LocalTensor<XType> &xInTensor, AscendC::LocalTensor<float> &smoothScaleTensor,
-        AscendC::LocalTensor<int8_t> &yInt8Tensor, int64_t ubOffset)
+    void LoadQuantTile(AscendC::LocalTensor<float> tmp, AscendC::LocalTensor<XType> x,
+        AscendC::LocalTensor<float> &smooth, uint32_t offset, uint32_t count)
     {
-        int64_t subUbOffset = ubOffset;
-        AscendC::LocalTensor<float> xFp32TmpTensor = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
-        subUbOffset += CEIL_UP(tokenLength * sizeof(float));
-        AscendC::LocalTensor<float> xFp32AbsTensor = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
-        subUbOffset += CEIL_UP(tokenLength * sizeof(float));
-        AscendC::LocalTensor<float> xRowMaxTensor = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
-        subUbOffset += CEIL_UP(UB_BLOCK_SIZE);
-        AscendC::LocalTensor<int32_t> ytmpInt32Tensor = xFp32TmpTensor.template ReinterpretCast<int32_t>();
-        AscendC::LocalTensor<half> yHalfTensor = xFp32TmpTensor.template ReinterpretCast<half>();
-        AscendC::LocalTensor<float> yFp32Tensor = yInt8Tensor.template ReinterpretCast<float>();
-        AscendC::LocalTensor<int32_t> yInt32Tensor = yInt8Tensor.template ReinterpretCast<int32_t>();
-
-        AscendC::Cast(xFp32TmpTensor, xInTensor, AscendC::RoundMode::CAST_NONE, tokenLength);
+        AscendC::Cast(tmp, x[offset], AscendC::RoundMode::CAST_NONE, count);
         AscendC::PipeBarrier<PIPE_V>();
-        if constexpr(EXEC_FLAG & EXEC_FLAG_SMOOTH_QUANT) {
-            AscendC::Mul(xFp32TmpTensor, xFp32TmpTensor, smoothScaleTensor, tokenLength);
+        if constexpr (EXEC_FLAG & EXEC_FLAG_SMOOTH_QUANT) {
+            AscendC::Mul(tmp, tmp, smooth[offset], count);
             AscendC::PipeBarrier<PIPE_V>();
         }
-        AscendC::Abs(xFp32AbsTensor, xFp32TmpTensor, tokenLength);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::ReduceMax(xRowMaxTensor, xFp32AbsTensor, xFp32AbsTensor, tokenLength, false);
-        AscendC::PipeBarrier<PIPE_V>();
+    }
 
+    CATLASS_DEVICE
+    float QuantTileMax(AscendC::LocalTensor<float> tmp, AscendC::LocalTensor<float> abs,
+        AscendC::LocalTensor<float> result, uint32_t count)
+    {
+        AscendC::Abs(abs, tmp, count);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::ReduceMax(result, abs, abs, count, false);
         AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
-        float dynamicQuantScale = float(127.0) / xRowMaxTensor.GetValue(0);
+        return result.GetValue(0);
+    }
+
+    CATLASS_DEVICE
+    void StoreQuantTile(AscendC::LocalTensor<float> xFp32TmpTensor, AscendC::LocalTensor<int8_t> dst,
+        float dynamicQuantScale, uint32_t count)
+    {
+        AscendC::LocalTensor<int32_t> ytmpInt32Tensor = xFp32TmpTensor.template ReinterpretCast<int32_t>();
+        AscendC::LocalTensor<half> yHalfTensor = xFp32TmpTensor.template ReinterpretCast<half>();
+        AscendC::Muls(xFp32TmpTensor, xFp32TmpTensor, dynamicQuantScale, count);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Cast(ytmpInt32Tensor, xFp32TmpTensor, AscendC::RoundMode::CAST_RINT, count);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Cast(yHalfTensor, ytmpInt32Tensor, AscendC::RoundMode::CAST_ROUND, count);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Cast(dst, yHalfTensor, AscendC::RoundMode::CAST_TRUNC, count);
+    }
+
+    CATLASS_DEVICE
+    float WriteQuantScale(AscendC::LocalTensor<int8_t> yInt8Tensor, float rowMax)
+    {
+        float dynamicQuantScale = float(127.0) / rowMax;
+        auto yFp32Tensor = yInt8Tensor.template ReinterpretCast<float>();
+        auto yInt32Tensor = yInt8Tensor.template ReinterpretCast<int32_t>();
         yFp32Tensor.SetValue(tokenLength / sizeof(float), float(1.0) / dynamicQuantScale);
         yInt32Tensor.SetValue(tokenLength / sizeof(int32_t) + 1, tokenFlag);
         AscendC::SetFlag<AscendC::HardEvent::S_V>(0);
         AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(0);
         AscendC::WaitFlag<AscendC::HardEvent::S_V>(0);
-
-        AscendC::Muls(xFp32TmpTensor, xFp32TmpTensor, dynamicQuantScale, tokenLength);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Cast(ytmpInt32Tensor, xFp32TmpTensor, AscendC::RoundMode::CAST_RINT, tokenLength);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Cast(yHalfTensor, ytmpInt32Tensor, AscendC::RoundMode::CAST_ROUND, tokenLength);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Cast(yInt8Tensor, yHalfTensor, AscendC::RoundMode::CAST_TRUNC, tokenLength);
+        return dynamicQuantScale;
     }
 
-    CATLASS_DEVICE void
-    SendCoreFunc(GM_ADDR gmX, GM_ADDR gmExpertIds, GM_ADDR gmMoeSmoothScales, GM_ADDR gmX1, GM_ADDR gmX1Scale,
-                 GM_ADDR gmExpandIdx, GM_ADDR gmXActiveMask, GM_ADDR gmEpSendCount, GM_ADDR gmAllExpertTokenNums,
-                 GM_ADDR gmCombineSend)
+    template<bool Routed>
+    CATLASS_DEVICE
+    void QuantToken(AscendC::LocalTensor<XType> &x, AscendC::LocalTensor<float> &smooth,
+        AscendC::LocalTensor<int8_t> &yInt8Tensor, int64_t ubOffset, uint32_t tile)
     {
-        ubOffset = 0;
-        if constexpr (EXEC_FLAG & EXEC_FLAG_X_ACTIVE_MASK) {
-            TokenActiveMaskCal(gmXActiveMask, ubOffset);
+        auto tmp = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
+        ubOffset += CEIL_UP(tile * sizeof(float));
+        if (!Routed || tile == tokenLength) {
+            LoadQuantTile(tmp, x, smooth, 0, tokenLength);
+            AscendC::LocalTensor<float> abs;
+            if constexpr (Routed && (EXEC_FLAG & EXEC_FLAG_SMOOTH_QUANT)) {
+                // LoadQuantTile fences Mul; the next DMA into this slot waits on V_MTE2.
+                abs = smooth;
+            } else {
+                abs = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
+                ubOffset += CEIL_UP(tokenLength * sizeof(float));
+            }
+            auto result = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
+            const float scale = WriteQuantScale(yInt8Tensor, QuantTileMax(tmp, abs, result, tokenLength));
+            StoreQuantTile(tmp, yInt8Tensor, scale, tokenLength);
+            return;
         }
-        expertIdsCnt = activeMaskBsCnt * axisK;
-
-        expertIdsGMTensor_.SetGlobalBuffer((__gm__ int32_t *)gmExpertIds);
-
-        // determine the copy strategy based on ActiveMaskBsCnt
-        useFullExpertIdsCopy_ = (activeMaskBsCnt <= COPY_FULL_EXPERT_IDS_BS);
-
-        uint32_t sendTokenNum = expertIdsCnt / sendCoreNum;
-        uint32_t remainderTokenNum = expertIdsCnt % sendCoreNum;
-        startTokenId_ = sendTokenNum * sendCoreIdx;
-        if (sendCoreIdx < remainderTokenNum) {
-            sendTokenNum += 1;
-            startTokenId_ += sendCoreIdx;
-        } else {
-            startTokenId_ += remainderTokenNum;
+        auto abs = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
+        ubOffset += CEIL_UP(tile * sizeof(float));
+        auto result = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
+        // Reduce the suffix first so the full first tile stays in tmp for the output pass.
+        float suffixMax = 0.0f;
+        for (uint32_t offset = tile; offset < tokenLength; offset += tile) {
+            const uint32_t count = tokenLength - offset < tile ? tokenLength - offset : tile;
+            LoadQuantTile(tmp, x, smooth, offset, count);
+            float tileMax = QuantTileMax(tmp, abs, result, count);
+            suffixMax = tileMax > suffixMax ? tileMax : suffixMax;
+            AscendC::SetFlag<AscendC::HardEvent::S_V>(0);
+            AscendC::WaitFlag<AscendC::HardEvent::S_V>(0);
         }
-        endTokenId_ = startTokenId_ + sendTokenNum;
-        localTokenNum_ = endTokenId_ - startTokenId_;
-
-        uint32_t copySize = useFullExpertIdsCopy_ ? expertIdsCnt : localTokenNum_;
-        uint32_t copyStart = useFullExpertIdsCopy_ ? 0 : startTokenId_;
-
-        uint32_t expertIdsSize = copySize;
-        expertIdsTensor_ = (resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset));
-        ubOffset += CEIL_UP(expertIdsSize * sizeof(int32_t));
-
-        AscendC::DataCopyExtParams expertIdsCntParams = {
-            1U,
-            static_cast<uint32_t>(expertIdsSize * sizeof(uint32_t)),
-            0U,
-            0U,
-            0U
-        };
-        AscendC::DataCopyPadExtParams<int32_t> copyPadParams{false, 0U, 0U, 0U};
-        AscendC::DataCopyPad(expertIdsTensor_, expertIdsGMTensor_[copyStart], expertIdsCntParams, copyPadParams);
-        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
-
-        ShmemLocalLayout(gmX1, gmX1Scale, gmTokenFlagGm, gmCombineSend);
-        AscendC::SyncAll<true>();
-        ShmemSetLayoutStatus();
-        ShmemSendCountNotify(gmAllExpertTokenNums);
-        AscendC::SyncAll<true>();
-        ShmemWaitNotify(gmEpSendCount, gmAllExpertTokenNums);
-        AscendC::SyncAll<true>();
-        sendToMoeAivNum = sendCoreNum;
-        AscendC::SetDeqScale((half)1.000000e+00f);
-        ShmemSendToMoeExprt(gmX, gmExpandIdx, gmMoeSmoothScales, gmEpSendCount,
-            gmX1, gmX1Scale, gmTokenFlagGm);
-        AscendC::PipeBarrier<PIPE_ALL>();
+        LoadQuantTile(tmp, x, smooth, 0, tile);
+        float rowMax = QuantTileMax(tmp, abs, result, tile);
+        rowMax = suffixMax > rowMax ? suffixMax : rowMax;
+        const float dynamicQuantScale = WriteQuantScale(yInt8Tensor, rowMax);
+        StoreQuantTile(tmp, yInt8Tensor, dynamicQuantScale, tile);
+        for (uint32_t offset = tile; offset < tokenLength; offset += tile) {
+            const uint32_t count = tokenLength - offset < tile ? tokenLength - offset : tile;
+            AscendC::PipeBarrier<PIPE_V>();
+            LoadQuantTile(tmp, x, smooth, offset, count);
+            StoreQuantTile(tmp, yInt8Tensor[offset], dynamicQuantScale, count);
+        }
     }
 
     CATLASS_DEVICE void
-    SendCoreLayoutFunc(GM_ADDR gmX, GM_ADDR gmExpertIds, GM_ADDR gmMoeSmoothScales, GM_ADDR gmX1, GM_ADDR gmX1Scale,
-                       GM_ADDR gmExpandIdx, GM_ADDR gmXActiveMask, GM_ADDR gmEpSendCount, GM_ADDR gmAllExpertTokenNums,
-                       GM_ADDR gmCombineSend)
+    SendCoreLayoutFunc(GM_ADDR gmExpertIds, GM_ADDR gmXActiveMask, GM_ADDR gmEpSendCount, GM_ADDR gmAllExpertTokenNums)
     {
         ubOffset = 0;
         if constexpr (EXEC_FLAG & EXEC_FLAG_X_ACTIVE_MASK) {
@@ -2485,7 +2464,7 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
 
-        ShmemLocalLayout(gmX1, gmX1Scale, gmTokenFlagGm, gmCombineSend);
+        ShmemLocalLayout();
         AscendC::SyncAll<true>();
         ShmemSetLayoutStatus();
         ShmemSendCountNotify(gmAllExpertTokenNums);
@@ -2529,7 +2508,6 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
 
-        sendToMoeAivNum = sendCoreNum;
         AscendC::SetDeqScale((half)1.000000e+00f);
         ShmemSendToMoeExprt(gmX, gmExpandIdx, gmMoeSmoothScales, gmEpSendCount,
             gmX1, gmX1Scale, gmTokenFlagGm, roundIdx);
@@ -2580,9 +2558,8 @@ public:
         AscendC::LocalTensor<AscendC::int4b_t> xHighI4Tensor;
         AscendC::LocalTensor<AscendC::int4b_t> xLowI4Tensor;
         AscendC::LocalTensor<half> xLowHalfTensor;
-        AscendC::LocalTensor<half> xLowHalfTensor2;
         AscendC::LocalTensor<int16_t> xLowI16Tensor;
-        AscendC::LocalTensor<half> xHighHalfTensor;
+        AscendC::LocalTensor<half> packHalfScratch;
 
         // Smooth stays live through QuantToken. Int4 is reserved below the scratch too.
         AscendC::LocalTensor shareSmoothScaleTensor = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
@@ -2597,7 +2574,7 @@ public:
             subUbOffset += CEIL_UP(tokenLength / CONSTANT_TWO);
             xLowI4Tensor = resource.ubBuf.template GetBufferByByte<AscendC::int4b_t>(subUbOffset);
             subUbOffset += CEIL_UP(tokenLength / CONSTANT_TWO);
-            BindW4A8PackScratch(subUbOffset, xLowHalfTensor, xLowHalfTensor2, xLowI16Tensor, xHighHalfTensor);
+            BindW4A8PackScratch(subUbOffset, xLowHalfTensor, xLowI16Tensor, packHalfScratch);
         }
         // 输入输出开double buffer
         AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(0); // MTE2等MTE3
@@ -2617,7 +2594,7 @@ public:
             AscendC::DataCopy(xInTensor[index], srcXGMTensor[tokenIndex * tokenLength], tokenLength);
             AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(eventId);
             AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(eventId);
-            QuantToken(xInTensor[index], shareSmoothScaleTensor, yInt8Tensor[index], subUbOffset);
+            QuantToken<false>(xInTensor[index], shareSmoothScaleTensor, yInt8Tensor[index], subUbOffset, tokenLength);
             AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(eventId);
             AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(0);
             AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(eventId);
@@ -2646,14 +2623,13 @@ public:
                 const half ONE_SIXTEENTH = static_cast<half>(0.0625f);
 
                 // High 4-bit processing: Cast int8 to half (value conversion, not bit reinterpret)
-                // Use xHighHalfTensor as intermediate buffer for int8->half conversion
                 AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(eventId);
-                AscendC::Cast(xHighHalfTensor, yInt8Tensor[index], AscendC::RoundMode::CAST_NONE, tokenLength);
+                AscendC::Cast(packHalfScratch, yInt8Tensor[index], AscendC::RoundMode::CAST_NONE, tokenLength);
                 AscendC::PipeBarrier<PIPE_V>();
-                AscendC::Muls(xHighHalfTensor, xHighHalfTensor, ONE_SIXTEENTH, tokenLength);
+                AscendC::Muls(packHalfScratch, packHalfScratch, ONE_SIXTEENTH, tokenLength);
                 AscendC::PipeBarrier<PIPE_V>();
                 AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(1);
-                AscendC::Cast(xHighI4Tensor, xHighHalfTensor, AscendC::RoundMode::CAST_FLOOR, tokenLength);
+                AscendC::Cast(xHighI4Tensor, packHalfScratch, AscendC::RoundMode::CAST_FLOOR, tokenLength);
                 AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(0);
                 AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(0);
                 AscendC::DataCopy(dstXInt8GMHighTensor, xHighI4Tensor.template ReinterpretCast<int8_t>(),
@@ -2674,15 +2650,15 @@ public:
                 AscendC::PipeBarrier<PIPE_V>();
 
                 AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(eventId);
-                AscendC::Cast(xLowHalfTensor2.template ReinterpretCast<half>(),
+                AscendC::Cast(packHalfScratch,
                     xLowHalfTensor.template ReinterpretCast<int8_t>(),
                     AscendC::RoundMode::CAST_NONE, tokenLength);
                 AscendC::PipeBarrier<PIPE_V>();
                 const half MINUS_EIGHT = static_cast<half>(-8);
-                AscendC::Adds(xHighHalfTensor, xLowHalfTensor2, MINUS_EIGHT, tokenLength);
+                AscendC::Adds(packHalfScratch, packHalfScratch, MINUS_EIGHT, tokenLength);
                 AscendC::PipeBarrier<PIPE_V>();
                 AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(0);
-                AscendC::Cast(xLowI4Tensor, xHighHalfTensor.ReinterpretCast<half>(),
+                AscendC::Cast(xLowI4Tensor, packHalfScratch,
                     AscendC::RoundMode::CAST_NONE, tokenLength);
                 AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(1);
                 AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(1);
@@ -3205,10 +3181,8 @@ public:
                     (GM_ADDR)params.gmShareX1, (GM_ADDR)params.gmShareX1Scale);
             }
         }
-        SendCoreLayoutFunc((GM_ADDR)params.gmX, (GM_ADDR)params.gmexpertIds, (GM_ADDR)params.gmMoeSmoothScales,
-            (GM_ADDR)params.ptrA, (GM_ADDR)params.ptrPerTokenScale, (GM_ADDR)params.gmExpandIdx,
-            (GM_ADDR)params.gmXActiveMask, (GM_ADDR)params.gmEpSendCount,
-            (GM_ADDR)params.gmAllExpertTokenNums, (GM_ADDR)params.gmCombineSend);
+        SendCoreLayoutFunc((GM_ADDR)params.gmexpertIds, (GM_ADDR)params.gmXActiveMask,
+            (GM_ADDR)params.gmEpSendCount, (GM_ADDR)params.gmAllExpertTokenNums);
         if (localExpertNum > 1) {
             isRecvCore = aivIdx >= DISPATCH_SEND_CORE_NUM;
             isSendCore = aivIdx < DISPATCH_SEND_CORE_NUM;
@@ -3296,6 +3270,7 @@ public:
         localExpertNum = moeExpertNumPerRank;
         moeExpertNum = params.moeExpertNum;
         tokenLength = params.tokenLen;
+        dispatchUbBytes = params.dispatchUbBytes;
         metaInfoGm = params.metaInfoGm;
 
         // when localExpertNum>1, all cores do layout phase first,
@@ -3577,6 +3552,7 @@ private:
     uint32_t totalTokenCount{0};
     uint32_t expertIdsCnt{0};
     uint32_t tokenLength{0};
+    uint32_t dispatchUbBytes{0};
     bool useFullExpertIdsCopy_{false};  // 是否全量拷贝 expertIds
 
     // state info
@@ -3619,7 +3595,6 @@ private:
     uint32_t shareQuantCoreIdx{0};
     uint32_t aivStateGlobalCoreIdx{0};
     uint32_t aicStateGlobalCoreIdx{0};
-    uint32_t sendToMoeAivNum{0};
     uint32_t sendToShareAivNum{0};
     uint32_t roundRecvTokenNum{0};
 };

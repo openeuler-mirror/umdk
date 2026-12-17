@@ -131,12 +131,10 @@ public:
     }
 
     CATLASS_DEVICE
-    void ShmemCalRecv(int64_t ubOffset, GM_ADDR gmAllEpRecvCount, GM_ADDR gmAllExpertTokenNums)
+    void ShmemCalRecv()
     {
-        AscendC::LocalTensor<int32_t> allExpertTokenNumsTensor = resource.ubBuf.template GetBufferByByte<int32_t>(
-            ubOffset);
         AscendC::GlobalTensor<int32_t> allExpertTokenNumsGMTensor;
-        allExpertTokenNumsGMTensor.SetGlobalBuffer((__gm__ int32_t *)gmAllExpertTokenNums);
+        allExpertTokenNumsGMTensor.SetGlobalBuffer((__gm__ int32_t *)calcInfo.allExpertTokenNums_);
 
         AscendC::DataCopyExtParams dataCopyParams = {
             1U,
@@ -146,40 +144,31 @@ public:
             0U
         };
         const AscendC::DataCopyPadExtParams<int32_t> copyPadParams{false, 0U, 0U, 0U};
-        AscendC::DataCopyPad(allExpertTokenNumsTensor, allExpertTokenNumsGMTensor, dataCopyParams, copyPadParams);
+        AscendC::DataCopyPad(allEpRecvCountLocal_, allExpertTokenNumsGMTensor, dataCopyParams, copyPadParams);
         AscendC::PipeBarrier<PIPE_ALL>();
 
         AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(0);
 
-        // DataCopyPad requires its UB side to be 32B aligned and recvTokenLt is the source of the
-        // copy below. allExpertTokenNumsTensor ahead of it holds moeExpertNum * epWorldSize int32,
-        // which fills a whole number of 32B blocks only when that product is a multiple of 8, so
-        // round the gap up the way AlignUbOffset rounds every other buffer here.
-        constexpr size_t ubAlign = MoeDistributeCombineImpl::UB_ALIGN;
-        size_t recvTokenLtOffset = calcInfo.moeExpertNum_ * calcInfo.epWorldSize_ * sizeof(int32_t);
-        recvTokenLtOffset = (recvTokenLtOffset + ubAlign - 1) / ubAlign * ubAlign;
-        AscendC::LocalTensor<int32_t> recvTokenLt = resource.ubBuf.template GetBufferByByte<int32_t>(
-            ubOffset + recvTokenLtOffset);
         AscendC::GlobalTensor<int32_t> recvCountsGlobalTensor;
-        recvCountsGlobalTensor.SetGlobalBuffer((__gm__ int32_t *)gmAllEpRecvCount);
+        recvCountsGlobalTensor.SetGlobalBuffer((__gm__ int32_t *)calcInfo.allEpRecvCount_);
 
+        // Each count is consumed once. Reuse its aligned UB slot for the inclusive prefix.
         for (uint32_t srcRank = 0; srcRank < calcInfo.epWorldSize_; ++srcRank) {
             int32_t rankPrefixSum = 0;
             for (uint32_t expId = 0; expId < calcInfo.moeExpertNum_; ++expId) {
                 uint32_t index = srcRank * calcInfo.moeExpertNum_ + expId;
 
-                int32_t curCount = allExpertTokenNumsTensor.GetValue(index);
+                int32_t curCount = allEpRecvCountLocal_.GetValue(index);
                 rankPrefixSum += curCount;
-                recvTokenLt.SetValue(index, rankPrefixSum);
+                allEpRecvCountLocal_.SetValue(index, rankPrefixSum);
             }
         }
 
         AscendC::PipeBarrier<PIPE_ALL>();
 
-        AscendC::DataCopyExtParams copyParams{1, static_cast<uint32_t>(calcInfo.moeExpertNum_ *
-            calcInfo.epWorldSize_ * sizeof(int32_t)), 0, 0, 0};
-        AscendC::DataCopyPad(recvCountsGlobalTensor, recvTokenLt, copyParams);
+        // Combine reads its row from GM. GMM2 keeps using the full table in UB.
+        AscendC::DataCopyPad(recvCountsGlobalTensor, allEpRecvCountLocal_, dataCopyParams);
         AscendC::PipeBarrier<PIPE_ALL>();
     }
 
@@ -246,26 +235,10 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(eventMTE2S);
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(eventMTE2S);
 
-        AlignUbOffset();
-        ShmemCalRecv(ubOffset, calcInfo.allEpRecvCount_, calcInfo.allExpertTokenNums_);
-
-        AlignUbOffset();
         allEpRecvCountLocal_ = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
-        ubOffset += calcInfo.epWorldSize_ * calcInfo.moeExpertNum_ *sizeof(uint32_t);
+        ubOffset += calcInfo.epWorldSize_ * calcInfo.moeExpertNum_ * sizeof(int32_t);
         AlignUbOffset();
-        AscendC::GlobalTensor<int32_t> allEpRecvCountGM;
-        allEpRecvCountGM.SetGlobalBuffer((__gm__ int32_t *)calcInfo.allEpRecvCount_);
-        uint32_t allEpRecvCountSize = calcInfo.epWorldSize_ * calcInfo.moeExpertNum_;
-        AscendC::DataCopyExtParams allEpRecvCountParams = {
-            1U,
-            static_cast<uint32_t>(allEpRecvCountSize * sizeof(uint32_t)),
-            0U,
-            0U,
-            0U
-        };
-        AscendC::DataCopyPad(allEpRecvCountLocal_, allEpRecvCountGM, allEpRecvCountParams, copyPadParams);
-        AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(eventMTE2S);
-        AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(eventMTE2S);
+        ShmemCalRecv();
     }
 
     CATLASS_DEVICE
