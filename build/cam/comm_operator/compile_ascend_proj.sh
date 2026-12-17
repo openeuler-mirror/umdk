@@ -163,15 +163,32 @@ build_ascend_proj() {
     fi
 
     # Select catlass version per SOC generation:
-    #   ascend910_93 -> catlass         (submodule)
-    #   ascend950    -> catlass_v1.6.0 if present, else fall back to catlass
+    #   ascend910_93 -> catlass         (submodule, v1.5.0)
+    #   ascend950    -> catlass_master, else catlass_v1.6.0, else fall back to catlass
+    #
+    # ascend950 prefers master because fused_deep_moe_arch35's W4A8 path needs API
+    # that v1.6.0 does not ship: layout::Weight4BitnZ, the
+    # ElementPrologueB/LayoutPrologueB members on PackedMxA8W4TileCopyTla, and the
+    # Arch::Resource-based BlockPrologue. Set CAM_CATLASS_TREE to override the
+    # directory name (e.g. CAM_CATLASS_TREE=catlass_v1.6.0) when bisecting.
     # CATLASS_HOME_PATH drives the kernel -I include path (op_kernel/CMakeLists.txt + KERNEL_COMPILE_OPTS).
     local catlass_dir="${CAM_THIRD_PARTY_PATH}/catlass"
     if [[ "$soc_version" == "ascend950" ]]; then
-        if [[ -d "${CAM_THIRD_PARTY_PATH}/catlass_v1.6.0/include" ]]; then
+        if [[ -n "${CAM_CATLASS_TREE}" ]]; then
+            if [[ -d "${CAM_THIRD_PARTY_PATH}/${CAM_CATLASS_TREE}/include" ]]; then
+                catlass_dir="${CAM_THIRD_PARTY_PATH}/${CAM_CATLASS_TREE}"
+                echo "Using CAM_CATLASS_TREE override: ${CAM_CATLASS_TREE}"
+            else
+                echo "ERROR: CAM_CATLASS_TREE=${CAM_CATLASS_TREE} has no include/ under ${CAM_THIRD_PARTY_PATH}"
+                return 1
+            fi
+        elif [[ -d "${CAM_THIRD_PARTY_PATH}/catlass_master/include" ]]; then
+            catlass_dir="${CAM_THIRD_PARTY_PATH}/catlass_master"
+        elif [[ -d "${CAM_THIRD_PARTY_PATH}/catlass_v1.6.0/include" ]]; then
             catlass_dir="${CAM_THIRD_PARTY_PATH}/catlass_v1.6.0"
+            echo "WARN: catlass_master missing; using catlass_v1.6.0 for ascend950 (FusedDeepMoe W4A8 will NOT compile)"
         else
-            echo "WARN: catlass_v1.6.0 missing; using ${catlass_dir} for ascend950"
+            echo "WARN: catlass_master and catlass_v1.6.0 both missing; using ${catlass_dir} for ascend950"
         fi
     fi
     if [[ -d "${catlass_dir}/include" ]]; then
@@ -183,12 +200,13 @@ build_ascend_proj() {
         return 1
     fi
 
-    # ascend950 workaround: catlass v1.6.0 block_epilogue.hpp pulls in block_epilogue_dequant.hpp
+    # ascend950 workaround: catlass block_epilogue.hpp pulls in block_epilogue_dequant.hpp
     # inside the CATLASS_ARCH==3510 guard; comment it out for 950 only (idempotent).
+    # Applies to both the master and v1.6.0 trees (a5_umdk patches master the same way).
     if [[ "$soc_version" == "ascend950" ]]; then
         local epilogue_hpp="${CATLASS_HOME_PATH}/include/catlass/epilogue/block/block_epilogue.hpp"
         if [[ -f "$epilogue_hpp" ]] && grep -q '^#include "catlass/epilogue/block/block_epilogue_dequant.hpp"' "$epilogue_hpp"; then
-            echo "Patching catlass v1.6.0 block_epilogue.hpp (comment out block_epilogue_dequant) for ascend950"
+            echo "Patching catlass block_epilogue.hpp (comment out block_epilogue_dequant) for ascend950"
             sed -i 's|#include "catlass/epilogue/block/block_epilogue_dequant.hpp"|// #include "catlass/epilogue/block/block_epilogue_dequant.hpp"|g' "$epilogue_hpp"
         fi
     fi

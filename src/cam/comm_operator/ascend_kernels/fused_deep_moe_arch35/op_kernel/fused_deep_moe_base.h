@@ -11,10 +11,15 @@
 
 #include "op_kernel/moe_distribute_base.h"
 
+// WeightType is the routed-expert weight; SharedWeightType is the shared-expert one.
+// They are separate so that mixed precision (routed W4A8 + shared W8A8) is
+// representable: columns 8-9 of the op registration pair an FP4 routed weight with
+// an FP8 shared weight. For every other column the two are identical.
 #define TemplateMC2TypeClass                                                                      \
-        typename ExpandXType, typename WeightType, bool WEIGHT_NZ, typename ExpandIdxType, \
-        bool IsNeedReduceScatter, uint32_t EXEC_FLAG
-#define TemplateMC2TypeFunc ExpandXType, WeightType, WEIGHT_NZ, ExpandIdxType, IsNeedReduceScatter, EXEC_FLAG
+        typename ExpandXType, typename WeightType, typename SharedWeightType, bool WEIGHT_NZ, \
+        typename ExpandIdxType, bool IsNeedReduceScatter, uint32_t EXEC_FLAG
+#define TemplateMC2TypeFunc ExpandXType, WeightType, SharedWeightType, WEIGHT_NZ, ExpandIdxType, \
+        IsNeedReduceScatter, EXEC_FLAG
 
 #define TemplateDispatchTypeClass                                                                                  \
             typename XType, typename ExpandXOutType, bool StaticQuant, bool DynamicQuant, bool IsSmoothScaleExist, \

@@ -24,16 +24,16 @@
 
 namespace Catlass::Epilogue::Block {
 
-template <uint32_t EXEC_FLAG_, class ElementC_, class ElementD_, class TileShape_>
+template <uint32_t EXEC_FLAG_, bool SINGLE_SUB_CORE_, class ElementC_, class ElementD_, class TileShape_>
 class BlockEpilogue <
-    EpilogueAtlasA5CastCombine<EXEC_FLAG_>,
+    EpilogueAtlasA5CastCombine<EXEC_FLAG_, SINGLE_SUB_CORE_>,
     ElementC_,
     ElementD_,
     TileShape_
 > {
 public:
     // Type aliases
-    using DispatchPolicy = EpilogueAtlasA5CastCombine<EXEC_FLAG_>;
+    using DispatchPolicy = EpilogueAtlasA5CastCombine<EXEC_FLAG_, SINGLE_SUB_CORE_>;
     using ArchTag = typename DispatchPolicy::ArchTag;
     static constexpr uint32_t EXEC_FLAG = EXEC_FLAG_;
     using ElementC = ElementC_;
@@ -200,8 +200,12 @@ public:
         auto tileShape = MakeCoord(TileShape::ROW, TileShape::COLUMN);
         EpilogueTileSwizzle epilogueTileSwizzle(actualBlockShape, tileShape);
         uint32_t tileLoops = epilogueTileSwizzle.GetLoops();
-        uint32_t subblockIdx = expertIdx == UINT32_MAX ? 0 : AscendC::GetSubBlockIdx();
-        uint32_t subblockNum = expertIdx == UINT32_MAX ? 1 : AscendC::GetSubBlockNum();
+        // expertIdx == UINT32_MAX is the shared-expert block, already driven by a
+        // single AIV. SINGLE_SUB_CORE forces the same for the routed blocks under
+        // W4A8, where the partner V0 is busy casting fp4 weights.
+        bool singleSubCore = (expertIdx == UINT32_MAX) || DispatchPolicy::SINGLE_SUB_CORE;
+        uint32_t subblockIdx = singleSubCore ? 0 : AscendC::GetSubBlockIdx();
+        uint32_t subblockNum = singleSubCore ? 1 : AscendC::GetSubBlockNum();
         for (uint32_t loopIdx = subblockIdx; loopIdx < tileLoops; loopIdx += subblockNum) {
             auto tileCoord = epilogueTileSwizzle.GetTileCoord(loopIdx);
             auto actualTileShape = epilogueTileSwizzle.GetActualTileShape(tileCoord);

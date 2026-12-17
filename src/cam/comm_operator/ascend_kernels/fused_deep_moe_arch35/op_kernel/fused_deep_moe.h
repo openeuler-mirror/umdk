@@ -133,6 +133,136 @@ CATLASS_DEVICE void DispatchMxGmm1SwigluQuantFunc(
     kernel(params);
 }
 
+// FusedDeepMoe W4A8 (host: quant_mode==1, weight fp4): the same GMM1 dataflow,
+// but W1 stays packed fp4 in GM and is cast fp4->fp8 into the AIC's L1B by V0
+// (BlockPrologue). The mmad's B type is the L1 target fp8; the A8W4 tile copy
+// carries the fp4 prologue layout + the mx scales.
+template<TemplateMC2TypeClass, class ElementA_, class L1TileShape, class L0TileShape,
+    class EpilogueTileShape, class BlockScheduler, bool transB = false>
+CATLASS_DEVICE void DispatchMxGmm1SwigluQuantFuncW4A8(
+    // routed expert, grouped matmul
+    Catlass::GemmCoord routedProblemShape, uint32_t problemCount, GM_ADDR gmGroupList,
+    GM_ADDR gmA, GM_ADDR gmB, GM_ADDR gmAScale, GM_ADDR gmBScale, GM_ADDR gmSwapSpace, GM_ADDR gmSwigluOut, GM_ADDR gmD,
+        GM_ADDR gmDScale,
+    // shared expert, matmul
+    Catlass::GemmCoord sharedProblemShape,
+    GM_ADDR gmShareA, GM_ADDR gmShareB, GM_ADDR gmShareAScale, GM_ADDR gmShareBScale, GM_ADDR gmShareSwapSpace,
+        GM_ADDR gmShareSwigluOut, GM_ADDR gmShareD, GM_ADDR gmShareDScale,
+    // dispatch and quant
+    GM_ADDR gmX, GM_ADDR gmExpertIds, GM_ADDR xActiveMask, GM_ADDR gmMoeSmoothScales, GM_ADDR gmShareSmoothScales,
+        GM_ADDR gmExpandIdx, GM_ADDR gmEpSendCount, GM_ADDR gmExpertTokenNums,
+    const FusedDeepMoeInfo &fusedDeepMoeInfo)
+{
+    using ElementA = ElementA_;
+    using ElementPrologueB = float4_e2m1x2_t;   // packed fp4 in GM (Weight4BitnZ)
+    using ElementB = float8_e4m3_t;             // L1/L0 target after V0's cast
+    // Mixed precision: the shared expert keeps its own (fp8) weight type and reads
+    // B straight from GM, so it needs its own layout tag too -- the routed
+    // LayoutTagB below is the nZ *L1* target, not a GM layout at all.
+    //
+    // SharedWeightType is fp4 only on columns 6-7, which exist for "W4A8 without a
+    // shared expert" and where ENABLE_SHARED_EXPERT is false. The W8A8 mmad still
+    // has to *instantiate* for those columns (the kernel reads
+    // BlockMmadShared::ElementB unconditionally) and BlockMmadTla has no fp4
+    // specialisation, so degrade to fp8 there. Those instantiations are dead code.
+    static constexpr bool SHARED_IS_FP4 =
+        AscendC::Std::is_one_of_v<SharedWeightType, float4_e2m1x2_t, float4_e1m2x2_t>;
+    using ElementSharedB = std::conditional_t<SHARED_IS_FP4, float8_e4m3_t, SharedWeightType>;
+    uint32_t m = routedProblemShape.m();
+    uint32_t n = routedProblemShape.n();
+    uint32_t shareN = sharedProblemShape.n();
+    uint32_t k = routedProblemShape.k();
+    uint32_t groupCount = problemCount;
+    uint32_t mxScaleK = CeilDiv<Catlass::MX_SCALE_GROUP_NUM>(k);
+
+    using LayoutTagA = Catlass::layout::RowMajor;
+    using LayoutTagPrologueB = Catlass::layout::Weight4BitnZ;
+    using LayoutTagB = Catlass::layout::nZ;
+    // Shared B is a genuine GM tensor, so it uses the same tag the uniform W8A8
+    // Func picks.
+    using LayoutTagSharedB = std::conditional_t<transB, Catlass::layout::ColumnMajor,
+        std::conditional_t<WEIGHT_NZ, Catlass::layout::zN, Catlass::layout::RowMajor>>;
+    using LayoutTagMxScaleA = Catlass::layout::RowMajor;
+    // Both weight scales use contiguous [ceil(K / 64), N, 2] in GM.
+    using LayoutTagMxScaleB = Catlass::layout::RowMajor;
+    using LayoutTagC = Catlass::layout::RowMajor;
+
+    using ArchTag = Catlass::Arch::Ascend950;
+    constexpr bool enableUnitFlag = true;
+    static constexpr uint32_t L1_SCALE_FACTOR_K = 16;
+    static constexpr uint32_t L1A_STAGES = 2;
+    static constexpr uint32_t L1B_STAGES = 2;
+    static constexpr uint32_t L0A_STAGES = 2;
+    static constexpr uint32_t L0B_STAGES = 2;
+    static constexpr uint32_t L0C_STAGES = 1;
+
+    auto layoutA = tla::MakeLayout<ElementA, LayoutTagA>(m, k);
+    auto layoutPrologueB = tla::MakeLayout<ElementPrologueB, LayoutTagPrologueB>(k, n);
+    auto layoutSharePrologueB = tla::MakeLayout<ElementPrologueB, LayoutTagPrologueB>(k, shareN);
+    // Params carries the mmad's B type (fp8 nZ) but neither AIC nor the kernel
+    // reads B from GM in W4A8; V0's prologue re-interprets ptrB with the fp4
+    // Weight4BitnZ layout (layoutPrologueB) built in the kernel.
+    auto layoutB = tla::MakeLayout<ElementB, LayoutTagB>(k, n);
+    auto layoutShareB = tla::MakeLayout<ElementSharedB, LayoutTagSharedB>(k, shareN);
+    auto layoutMxScaleA = tla::MakeMxScaleLayout<ElementMxScale, LayoutTagMxScaleA, false>(m, mxScaleK);
+    auto layoutMxScaleB = tla::MakeMxScaleLayout<ElementMxScale, LayoutTagMxScaleB, true>(mxScaleK, n);
+    auto layoutShareMxScaleB = tla::MakeMxScaleLayout<ElementMxScale, LayoutTagMxScaleB, true>(mxScaleK, shareN);
+    auto layoutC = tla::MakeLayout<ElementC, LayoutTagC>(m, n);
+    auto layoutShareC = tla::MakeLayout<ElementC, LayoutTagC>(m, shareN);
+
+    using DispatchPolicyMmad = Catlass::Gemm::MmadA8W4MxWithCallback<
+        ArchTag, enableUnitFlag, false, L1_SCALE_FACTOR_K, L0C_STAGES, L1A_STAGES, L1B_STAGES, L0A_STAGES,
+        L0B_STAGES>;
+    using DispatchPolicyPrologue = Catlass::Gemm::MxA8W4PrologueLocal<ArchTag, L1B_STAGES>;
+
+    using TileCopy = Catlass::Gemm::Tile::PackedMxA8W4TileCopyTla<
+        ArchTag, ElementA, LayoutTagA, ElementPrologueB, LayoutTagPrologueB, ElementB, LayoutTagB, ElementMxScale,
+        decltype(layoutMxScaleA), ElementMxScale, decltype(layoutMxScaleB), ElementC, LayoutTagC, void, false,
+        Catlass::Gemm::Tile::ScaleGranularity::PER_TENSOR>;
+    using BlockMmad = Catlass::Gemm::Block::BlockMmadA8W4Mx<
+        DispatchPolicyMmad, L1TileShape, L0TileShape, ElementA, ElementB, ElementC, void, TileCopy>;
+    using PrologueSrcType = Catlass::Gemm::GemmType<ElementPrologueB, LayoutTagPrologueB>;
+    using PrologueDstType = Catlass::Gemm::GemmType<ElementB, LayoutTagB>;
+    using BlockPrologue = Catlass::Gemm::Block::BlockPrologue<DispatchPolicyPrologue, PrologueSrcType,
+        PrologueDstType, L1TileShape, TileCopy>;
+
+    // SINGLE_SUB_CORE=true: V0 of each pair is taken over by the fp4->fp8 cast,
+    // so the surviving V1 walks every epilogue tile of its block.
+    using EpilogueDispatchPolicy = Catlass::Epilogue::EpilogueAtlasA5SiluHalf<1, true>;
+    using BlockEpilogue = Epilogue::Block::BlockEpilogue<EpilogueDispatchPolicy, ElementC, ExpandXType, ElementC,
+        EpilogueTileShape>;
+
+    // Shared expert: ordinary W8A8 mmad plus a two-sub-core epilogue. By the time
+    // the shared epilogue runs, V0 has finished casting and is free again, so this
+    // one deliberately is NOT SINGLE_SUB_CORE.
+    using DispatchPolicyShared = Catlass::Gemm::MmadMxWithCallback<ArchTag, enableUnitFlag>;
+    using TileCopyShared = Catlass::Gemm::Tile::PackedMxTileCopyTla<
+        ArchTag, ElementA, LayoutTagA, ElementSharedB, LayoutTagSharedB, ElementMxScale,
+        decltype(layoutMxScaleA), ElementMxScale, decltype(layoutShareMxScaleB), ElementC, LayoutTagC, void>;
+    using BlockMmadShared = Catlass::Gemm::Block::BlockMmadTla<
+        DispatchPolicyShared, L1TileShape, L0TileShape, ElementA, ElementSharedB, ElementC, void, TileCopyShared>;
+    using EpilogueSharedDispatchPolicy = Catlass::Epilogue::EpilogueAtlasA5SiluHalf<1>;
+    using BlockEpilogueShared = Epilogue::Block::BlockEpilogue<EpilogueSharedDispatchPolicy, ElementC, ExpandXType,
+        ElementC, EpilogueTileShape>;
+
+    using MatmulKernel = Catlass::Gemm::Kernel::DispatchMxGmm1Swiglu<TemplateMC2TypeFunc, BlockMmad,
+            BlockEpilogue, BlockScheduler, ElementGroupList, BlockPrologue, BlockMmadShared, BlockEpilogueShared>;
+    typename MatmulKernel::Params params{routedProblemShape, groupCount, gmGroupList,
+        gmA, layoutA, gmB, layoutB, gmAScale, layoutMxScaleA, gmBScale, layoutMxScaleB, gmSwapSpace /* ptrC */, layoutC,
+            gmSwigluOut, gmD, gmDScale,
+        sharedProblemShape,
+        gmShareA, gmShareB, layoutShareB, gmShareAScale, gmShareBScale, layoutShareMxScaleB,
+            gmShareSwapSpace /* ptrShareC */, layoutShareC, gmShareSwigluOut, gmShareD, gmShareDScale,
+        gmX, gmExpertIds, xActiveMask, gmMoeSmoothScales, gmShareSmoothScales, gmExpandIdx, gmEpSendCount,
+            gmExpertTokenNums,
+        fusedDeepMoeInfo,
+        layoutPrologueB, layoutSharePrologueB
+    };
+
+    MatmulKernel kernel;
+    kernel(params);
+}
+
 // AIC GMM/MM:          A -> Swap
 // AIV Epilogue:        Swap -> D / IPC
 // AIV Combine Recv:    IPC -> output
@@ -202,6 +332,119 @@ CATLASS_DEVICE void MxGmm2CastCombineFunc(
         gmShareA, layoutShareA, gmShareB, layoutShareB, gmShareAScale, layoutShareMxScaleA, gmShareBScale,
             layoutShareMxScaleB, gmShareSwapSpace /* ptrShareC */, gmShareD,
         combiner
+    };
+
+    MatmulKernel kernel;
+    kernel(params);
+}
+
+// FusedDeepMoe W4A8 GMM2: same as MxGmm2CastCombineFunc but the fp4 W2 is cast
+// fp4->fp8 into the AIC's L1B by V0 before the matmul; mmad B type is fp8 nZ.
+template<TemplateMC2TypeClass, class ElementA_, class L1TileShape, class L0TileShape,
+    class EpilogueTileShape, class BlockScheduler, bool transB = false>
+CATLASS_DEVICE void MxGmm2CastCombineFuncW4A8(
+    // routed expert, grouped matmul
+    Catlass::GemmCoord routedProblemShape, uint32_t problemCount, GM_ADDR gmGroupList,
+    GM_ADDR gmA, GM_ADDR gmB, GM_ADDR gmAScale, GM_ADDR gmBScale, GM_ADDR gmSwapSpace, GM_ADDR gmD,
+    // shared expert, matmul
+    Catlass::GemmCoord sharedProblemShape,
+    GM_ADDR gmShareA, GM_ADDR gmShareB, GM_ADDR gmShareAScale, GM_ADDR gmShareBScale, GM_ADDR gmShareSwapSpace,
+        GM_ADDR gmShareD,
+    void *combiner)
+{
+    using ElementA = ElementA_;
+    using ElementPrologueB = float4_e2m1x2_t;   // packed fp4 in GM (Weight4BitnZ)
+    using ElementB = float8_e4m3_t;             // L1/L0 target after V0's cast
+    // Mixed precision: shared expert keeps its own fp8 weight read from GM.
+    // Degraded to fp8 on columns 6-7 (shared weight fp4, shared expert compiled
+    // out) so the W8A8 mmad can still instantiate there -- see the GMM1 Func.
+    static constexpr bool SHARED_IS_FP4 =
+        AscendC::Std::is_one_of_v<SharedWeightType, float4_e2m1x2_t, float4_e1m2x2_t>;
+    using ElementSharedB = std::conditional_t<SHARED_IS_FP4, float8_e4m3_t, SharedWeightType>;
+    uint32_t m = routedProblemShape.m();
+    uint32_t n = routedProblemShape.n();
+    uint32_t k = routedProblemShape.k();
+    uint32_t shareK = sharedProblemShape.k();
+    uint32_t groupCount = problemCount;
+    uint32_t mxScaleK = CeilDiv<Catlass::MX_SCALE_GROUP_NUM>(k);
+    uint32_t mxShareScaleK = CeilDiv<Catlass::MX_SCALE_GROUP_NUM>(shareK);
+
+    using LayoutTagA = Catlass::layout::RowMajor;
+    using LayoutTagPrologueB = Catlass::layout::Weight4BitnZ;
+    using LayoutTagB = Catlass::layout::nZ;
+    // Shared B is a genuine GM tensor; same tag the uniform W8A8 Func picks.
+    using LayoutTagSharedB = std::conditional_t<transB, Catlass::layout::ColumnMajor,
+        std::conditional_t<WEIGHT_NZ, Catlass::layout::zN, Catlass::layout::RowMajor>>;
+    using LayoutTagMxScaleA = Catlass::layout::RowMajor;
+    // Keep the same GM scale layout as GMM1 and the uniform W8A8 path.
+    using LayoutTagMxScaleB = Catlass::layout::RowMajor;
+    using LayoutTagC = Catlass::layout::RowMajor;
+
+    using ArchTag = Catlass::Arch::Ascend950;
+    constexpr bool enableUnitFlag = true;
+    static constexpr uint32_t L1_SCALE_FACTOR_K = 16;
+    static constexpr uint32_t L1A_STAGES = 2;
+    static constexpr uint32_t L1B_STAGES = 2;
+    static constexpr uint32_t L0A_STAGES = 2;
+    static constexpr uint32_t L0B_STAGES = 2;
+    static constexpr uint32_t L0C_STAGES = 1;
+
+    auto layoutA = tla::MakeLayout<ElementA, LayoutTagA>(m, k);
+    auto layoutShareA = tla::MakeLayout<ElementA, LayoutTagA>(m, shareK);
+    auto layoutPrologueB = tla::MakeLayout<ElementPrologueB, LayoutTagPrologueB>(k, n);
+    auto layoutSharedPrologueB = tla::MakeLayout<ElementPrologueB, LayoutTagPrologueB>(shareK, n);
+    // Params carries the mmad's B type (fp8 nZ); V0's prologue re-interprets
+    // ptrB with the fp4 Weight4BitnZ layout (layoutPrologueB).
+    auto layoutB = tla::MakeLayout<ElementB, LayoutTagB>(k, n);
+    auto layoutShareB = tla::MakeLayout<ElementSharedB, LayoutTagSharedB>(shareK, n);
+    auto layoutMxScaleA = tla::MakeMxScaleLayout<ElementMxScale, LayoutTagMxScaleA, false>(m, mxScaleK);
+    auto layoutShareMxScaleA = tla::MakeMxScaleLayout<ElementMxScale, LayoutTagMxScaleA, false>(m, mxShareScaleK);
+    auto layoutMxScaleB = tla::MakeMxScaleLayout<ElementMxScale, LayoutTagMxScaleB, true>(mxScaleK, n);
+    auto layoutShareMxScaleB = tla::MakeMxScaleLayout<ElementMxScale, LayoutTagMxScaleB, true>(mxShareScaleK, n);
+    auto layoutC = tla::MakeLayout<ElementC, LayoutTagC>(m, n);
+
+    using DispatchPolicyMmad = Catlass::Gemm::MmadA8W4MxWithCallback<
+        ArchTag, enableUnitFlag, false, L1_SCALE_FACTOR_K, L0C_STAGES, L1A_STAGES, L1B_STAGES, L0A_STAGES,
+        L0B_STAGES>;
+    using DispatchPolicyPrologue = Catlass::Gemm::MxA8W4PrologueLocal<ArchTag, L1B_STAGES>;
+
+    using TileCopy = Catlass::Gemm::Tile::PackedMxA8W4TileCopyTla<
+        ArchTag, ElementA, LayoutTagA, ElementPrologueB, LayoutTagPrologueB, ElementB, LayoutTagB, ElementMxScale,
+        decltype(layoutMxScaleA), ElementMxScale, decltype(layoutMxScaleB), ElementC, LayoutTagC, void, false,
+        Catlass::Gemm::Tile::ScaleGranularity::PER_TENSOR>;
+    using BlockMmad = Catlass::Gemm::Block::BlockMmadA8W4Mx<
+        DispatchPolicyMmad, L1TileShape, L0TileShape, ElementA, ElementB, ElementC, void, TileCopy>;
+    using PrologueSrcType = Catlass::Gemm::GemmType<ElementPrologueB, LayoutTagPrologueB>;
+    using PrologueDstType = Catlass::Gemm::GemmType<ElementB, LayoutTagB>;
+    using BlockPrologue = Catlass::Gemm::Block::BlockPrologue<DispatchPolicyPrologue, PrologueSrcType,
+        PrologueDstType, L1TileShape, TileCopy>;
+
+    // SINGLE_SUB_CORE=true: V0 of each pair is taken over by the fp4->fp8 cast,
+    // so the surviving V1 walks every epilogue tile of its block.
+    using EpilogueDispatchPolicy = Catlass::Epilogue::EpilogueAtlasA5CastCombine<EXEC_FLAG, true>;
+    using BlockEpilogue = Epilogue::Block::BlockEpilogue<EpilogueDispatchPolicy, ElementC, ExpandXType,
+        EpilogueTileShape>;
+
+    // Shared expert: ordinary W8A8 mmad. Unlike GMM1 the shared epilogue here
+    // already runs on V0 alone, so it reuses BlockEpilogue (SINGLE_SUB_CORE) as-is
+    // and only the mmad needs a distinct type.
+    using DispatchPolicyShared = Catlass::Gemm::MmadMxWithCallback<ArchTag, enableUnitFlag>;
+    using TileCopyShared = Catlass::Gemm::Tile::PackedMxTileCopyTla<
+        ArchTag, ElementA, LayoutTagA, ElementSharedB, LayoutTagSharedB, ElementMxScale,
+        decltype(layoutShareMxScaleA), ElementMxScale, decltype(layoutShareMxScaleB), ElementC, LayoutTagC, void>;
+    using BlockMmadShared = Catlass::Gemm::Block::BlockMmadTla<
+        DispatchPolicyShared, L1TileShape, L0TileShape, ElementA, ElementSharedB, ElementC, void, TileCopyShared>;
+
+    using MatmulKernel = Catlass::Gemm::Kernel::MxGmm2CastCombine<TemplateMC2TypeFunc, BlockMmad,
+            BlockEpilogue, BlockScheduler, ElementGroupList, BlockPrologue, BlockMmadShared>;
+    typename MatmulKernel::Params params{routedProblemShape, groupCount, gmGroupList,
+        gmA, layoutA, gmB, layoutB, gmAScale, layoutMxScaleA, gmBScale, layoutMxScaleB, gmSwapSpace /* ptrC */, layoutC,
+            gmD,
+        sharedProblemShape,
+        gmShareA, layoutShareA, gmShareB, layoutShareB, gmShareAScale, layoutShareMxScaleA, gmShareBScale,
+            layoutShareMxScaleB, gmShareSwapSpace /* ptrShareC */, gmShareD,
+        combiner,
+        layoutPrologueB, layoutSharedPrologueB
     };
 
     MatmulKernel kernel;
@@ -325,7 +568,12 @@ __aicore__ inline void FusedDeepMoe<TemplateMC2TypeFunc>::Init(
 template <TemplateMC2TypeClass>
 __aicore__ inline void FusedDeepMoe<TemplateMC2TypeFunc>::Process()
 {
-    using ElementA = WeightType;
+    // W4A8 (host: quant_mode==1 + fp4 weight): input tokens are quantized to fp8
+    // (the weight stays fp4, cast to fp8 in L1B by V0), so the run-time element
+    // type of A differs from B.
+    static constexpr bool IS_W4A8 = ((EXEC_FLAG & EXEC_FLAG_W4A8) != 0) &&
+        AscendC::Std::is_one_of_v<WeightType, float4_e2m1x2_t, float4_e1m2x2_t>;
+    using ElementA = std::conditional_t<IS_W4A8, float8_e4m3_t, WeightType>;
     using ElementB = WeightType;
     GemmCoord gmm1ProblemShape{maxTokenNum_, gmm1OutputDim_, tokenHiddenSize_};
     GemmCoord shareGmm1ProblemShape{bs_, shareGmm1OutputDim_, tokenHiddenSize_};
@@ -356,16 +604,29 @@ __aicore__ inline void FusedDeepMoe<TemplateMC2TypeFunc>::Process()
     GM_ADDR gmEpSendCount = workspaceGM_ + tilingData_->workSpaceOffset.epSendCountOffset;
     GM_ADDR gmReserved = workspaceGM_ + tilingData_->workSpaceOffset.reservedOffset;
 
-    DispatchMxGmm1SwigluQuantFunc<TemplateMC2TypeFunc, ElementA, ElementB, Gmm1L1TileShape, Gmm1L0TileShape,
-        Gmm1EpilogueTileShape, Gmm1BlockScheduler>(
-        gmm1ProblemShape, groupCount_, gmGroupList,
-        gmX1, gmWeight1_, gmX1Scale, gmScale1_, gmGmm1SwapSpace, gmSwigluOut, gmX2, gmX2Scale,
-        shareGmm1ProblemShape,
-        gmShareX1, gmShareWeight1_, gmShareX1Scale, gmShareWeight1Scale_, gmShareMm1SwapSpace, gmShareSwigluOut,
-            gmShareX2, gmShareX2Scale,
-        gmX_, gmexpertIds_, xActiveMask_, gmSmoothScales_, gmShareSmoothScales_, gmExpandIdx, gmEpSendCount,
-            gmExpertTokenNums_,
-        tilingData_->fusedDeepMoeInfo);
+    if constexpr (IS_W4A8) {
+        DispatchMxGmm1SwigluQuantFuncW4A8<TemplateMC2TypeFunc, ElementA, Gmm1L1TileShape, Gmm1L0TileShape,
+            Gmm1EpilogueTileShape, Gmm1BlockScheduler>(
+            gmm1ProblemShape, groupCount_, gmGroupList,
+            gmX1, gmWeight1_, gmX1Scale, gmScale1_, gmGmm1SwapSpace, gmSwigluOut, gmX2, gmX2Scale,
+            shareGmm1ProblemShape,
+            gmShareX1, gmShareWeight1_, gmShareX1Scale, gmShareWeight1Scale_, gmShareMm1SwapSpace, gmShareSwigluOut,
+                gmShareX2, gmShareX2Scale,
+            gmX_, gmexpertIds_, xActiveMask_, gmSmoothScales_, gmShareSmoothScales_, gmExpandIdx, gmEpSendCount,
+                gmExpertTokenNums_,
+            tilingData_->fusedDeepMoeInfo);
+    } else {
+        DispatchMxGmm1SwigluQuantFunc<TemplateMC2TypeFunc, ElementA, ElementB, Gmm1L1TileShape, Gmm1L0TileShape,
+            Gmm1EpilogueTileShape, Gmm1BlockScheduler>(
+            gmm1ProblemShape, groupCount_, gmGroupList,
+            gmX1, gmWeight1_, gmX1Scale, gmScale1_, gmGmm1SwapSpace, gmSwigluOut, gmX2, gmX2Scale,
+            shareGmm1ProblemShape,
+            gmShareX1, gmShareWeight1_, gmShareX1Scale, gmShareWeight1Scale_, gmShareMm1SwapSpace, gmShareSwigluOut,
+                gmShareX2, gmShareX2Scale,
+            gmX_, gmexpertIds_, xActiveMask_, gmSmoothScales_, gmShareSmoothScales_, gmExpandIdx, gmEpSendCount,
+                gmExpertTokenNums_,
+            tilingData_->fusedDeepMoeInfo);
+    }
     AscendC::PipeBarrier<PIPE_ALL>();
     Arch::CrossCoreFlag gmm1AivFinished{0};
     if constexpr (g_coreType == AscendC::AIV) {
@@ -379,12 +640,22 @@ __aicore__ inline void FusedDeepMoe<TemplateMC2TypeFunc>::Process()
         combiner.Init(gmGmm2DepOut, gmexpertIds_, gmExpandIdx, gmEpSendCount, nullptr, gmexpertScales_, xActiveMask_,
                       gmOutput_, nullptr, nullptr, tilingData_);
     }
-    MxGmm2CastCombineFunc<TemplateMC2TypeFunc, ElementA, ElementB, Gmm2L1TileShape, Gmm2L0TileShape,
-        Gmm2EpilogueTileShape, Gmm2BlockScheduler>(
-        gmm2ProblemShape, groupCount_, gmGroupList,
-        gmX2, gmWeight2_, gmX2Scale, gmScale2_, gmGmm2SwapSpace, gmGmm2DepOut,
-        shareGmm2ProblemShape,
-        gmShareX2, gmShareWeight2_, gmShareX2Scale, gmShareWeight2Scale_, gmShareMm2SwapSpace, gmShareOutput_,
-        &combiner);
+    if constexpr (IS_W4A8) {
+        MxGmm2CastCombineFuncW4A8<TemplateMC2TypeFunc, ElementA, Gmm2L1TileShape, Gmm2L0TileShape,
+            Gmm2EpilogueTileShape, Gmm2BlockScheduler>(
+            gmm2ProblemShape, groupCount_, gmGroupList,
+            gmX2, gmWeight2_, gmX2Scale, gmScale2_, gmGmm2SwapSpace, gmGmm2DepOut,
+            shareGmm2ProblemShape,
+            gmShareX2, gmShareWeight2_, gmShareX2Scale, gmShareWeight2Scale_, gmShareMm2SwapSpace, gmShareOutput_,
+            &combiner);
+    } else {
+        MxGmm2CastCombineFunc<TemplateMC2TypeFunc, ElementA, ElementB, Gmm2L1TileShape, Gmm2L0TileShape,
+            Gmm2EpilogueTileShape, Gmm2BlockScheduler>(
+            gmm2ProblemShape, groupCount_, gmGroupList,
+            gmX2, gmWeight2_, gmX2Scale, gmScale2_, gmGmm2SwapSpace, gmGmm2DepOut,
+            shareGmm2ProblemShape,
+            gmShareX2, gmShareWeight2_, gmShareX2Scale, gmShareWeight2Scale_, gmShareMm2SwapSpace, gmShareOutput_,
+            &combiner);
+    }
 }
 #endif  // FUSED_DEEP_MOE_H

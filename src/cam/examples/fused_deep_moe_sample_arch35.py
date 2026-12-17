@@ -7,6 +7,7 @@
 # Note:
 # History: 2026-08-04 create example file
 #          2026-07-31 adapt for umdk fused_deep_moe_arch35 + bias-arg alignment
+#          2026-11-28 W4A8: routed fp4, shared fp8
 #
 
 import gc
@@ -70,11 +71,70 @@ balance = False
 
 weight_dtype = torch.float8_e4m3fn
 act_dtype = torch.float8_e4m3fn
+share_weight_dtype = torch.float8_e4m3fn
 
 torch_origin_weight_dtype = weight_dtype
 torch_origin_act_dtype = act_dtype
+torch_origin_share_weight_dtype = share_weight_dtype
+
+# 0: weight dtype is the mmad dtype. 1: routed weights stay fp4 and are cast to
+# fp8 e4m3 in L1; activations and the shared expert are fp8 e4m3.
+quant_mode = 0
 
 round_mode_kwargs = {}
+
+def transpose_packed_fp4(weight):
+    """Convert packed [..., A, B/2] FP4 bytes to packed [..., B, A/2] on CPU."""
+    packed = weight.detach()
+    if packed.dtype != torch.uint8:
+        packed = packed.view(torch.uint8)
+    packed = packed.cpu()
+    low = packed & 0x0F
+    high = (packed >> 4) & 0x0F
+    unpacked = torch.stack((low, high), dim=-1).reshape(
+        *packed.shape[:-2], packed.shape[-2], packed.shape[-1] * 2)
+    transposed = unpacked.transpose(-2, -1).contiguous()
+    return (transposed[..., 0::2] | (transposed[..., 1::2] << 4)).contiguous()
+
+def fp4_weight_for_fused(weight):
+    """Store Weight4BitnZ bytes behind the fused op's FP4 ND shape [..., K, N/2]."""
+    packed = transpose_packed_fp4(weight)
+    n, packed_k = packed.shape[-2:]
+    fractal_n, fractal_k_bytes = 16, 16  # 16 output columns by 32 FP4 K elements
+    if n % fractal_n or packed_k % fractal_k_bytes:
+        raise ValueError("Weight4BitnZ requires N aligned to 16 and K aligned to 32")
+    tiled = packed.reshape(*packed.shape[:-2], n // fractal_n, fractal_n,
+                           packed_k // fractal_k_bytes, fractal_k_bytes)
+    # GM order: K tile, N tile, N within tile, packed K within tile.
+    nz_bytes = tiled.movedim(-2, -4).reshape(weight.shape)
+    return nz_bytes.to(weight.device).view(weight.dtype)
+
+def cast_fp4_nd_to_nz(weight):
+    """ND fp4 bytes -> FRACTAL_NZ. Shape is unchanged; only the byte order changes."""
+    torch_npu.npu.config.allow_internal_format = True
+    packed = weight.detach()
+    if packed.dtype != torch.uint8:
+        packed = packed.view(torch.uint8)
+    return torch_npu.npu_format_cast(
+        packed.contiguous(), torch_npu.Format.FRACTAL_NZ,
+        customize_dtype=torch.float8_e4m3fn,
+        input_dtype=torch_npu.float4_e2m1fn_x2)
+
+def fp4_weight_for_grouped_matmul(weight):
+    """ND [E, K, N/2] packed on N -> NZ [E, K/2, N] packed on K.
+
+    Grouped matmul only accepts fp8-activation x fp4-weight on the NZ kernel,
+    and its N axis is the last dimension. The fused op cannot take this tensor:
+    its fp4 columns are FLOAT4 + ND only.
+    """
+    packed = transpose_packed_fp4(weight).to(weight.device)
+    packed = cast_fp4_nd_to_nz(packed)
+    return packed.transpose(-1, -2)
+
+def fp4_scale_for_grouped_matmul(scale):
+    """Match the transpose of the FP4 NZ weight with an output-major scale view."""
+    packed = scale.view(torch.uint8).transpose(-3, -2).contiguous()
+    return packed.view(scale.dtype).transpose(-3, -2)
 
 def redirect_output(log_file_path):
     log_path = Path(LOG_NAME) / log_file_path
@@ -186,6 +246,17 @@ class SmallOps(DecodeMoeOps):
         self.enable_nz = False
         self._process_share_weights_after_loading(share_weight_datas)
         self._process_weights_after_loading(weight_datas)
+        if quant_mode == 1:
+            # Prepare the transposed NZ weights and their scales outside timing.
+            # Keep Parameter: nn.Module rejects a raw ByteTensor on this name.
+            self.gmm1_weight = torch.nn.Parameter(
+                fp4_weight_for_grouped_matmul(self.gmm1_weight), requires_grad=False)
+            self.gmm2_weight = torch.nn.Parameter(
+                fp4_weight_for_grouped_matmul(self.gmm2_weight), requires_grad=False)
+            self.gmm1_weight_scale = torch.nn.Parameter(
+                fp4_scale_for_grouped_matmul(self.gmm1_weight_scale), requires_grad=False)
+            self.gmm2_weight_scale = torch.nn.Parameter(
+                fp4_scale_for_grouped_matmul(self.gmm2_weight_scale), requires_grad=False)
 
     def share_compute(self, x):
         output_dtype = x.dtype
@@ -209,6 +280,35 @@ class SmallOps(DecodeMoeOps):
             # out tensor
             torch.save(y2_fp.cpu(), f"rank_{self.global_rank_id}_small_share_share_output.pt")
         return y2_fp
+
+    def _grouped_matmul(self, x, weight, weight_scale, per_token_scale, group_list, output_dtype):
+        # W4A8 follows DeepSeek V4.1 W4A8MxFp4MoEGMMMethod: MXFP8 activation,
+        # MXFP4 weight, e8m0 scales. W8A8 keeps the plain MX scale= path.
+        if quant_mode == 1:
+            return torch_npu.npu_grouped_matmul(
+                x=[x],
+                weight=[weight],
+                antiquant_scale=[weight_scale],
+                per_token_scale=[per_token_scale],
+                split_item=2,
+                group_list_type=1,
+                group_type=0,
+                group_list=group_list,
+                weight_dtype=torch_npu.float4_e2m1fn_x2,
+                per_token_scale_dtype=torch.float8_e8m0fnu,
+                output_dtype=output_dtype,
+            )[0]
+        return torch_npu.npu_grouped_matmul(
+            x=[x],
+            weight=[weight],
+            scale=[weight_scale],
+            per_token_scale=[per_token_scale],
+            split_item=2,
+            group_list_type=1,
+            group_type=0,
+            group_list=group_list,
+            output_dtype=output_dtype,
+        )[0]
     
     def _run_bs_leq_512_once(self, x, expert_ids, expert_scales, x_active_mask):
         outputs = torch_npu.npu_moe_distribute_dispatch_v2(
@@ -236,29 +336,16 @@ class SmallOps(DecodeMoeOps):
         output_dtype = x.dtype
         dynamic_scales = dynamic_scales.view(*(dynamic_scales.shape[:-1]), -1, 2).view(torch.float8_e8m0fnu)
 
-        y1_fp = torch_npu.npu_grouped_matmul(
-            x=[expand_x],
-            weight=[self.gmm1_weight],
-            scale=[self.gmm1_weight_scale],
-            per_token_scale=[dynamic_scales],
-            split_item=2,
-            group_list_type=1,  # Default 0 means prefix-sum form
-            group_type=0,  # 0 means grouping along the m axis
-            group_list=expert_token_nums,
-            output_dtype=output_dtype)[0]
+        y1_fp = self._grouped_matmul(
+            expand_x, self.gmm1_weight, self.gmm1_weight_scale, dynamic_scales,
+            expert_token_nums, output_dtype)
         swiglu_out = torch_npu.npu_swiglu(y1_fp)
         x2, x2_scale = torch_npu.npu_dynamic_mx_quant(swiglu_out, dst_type=act_dtype, **round_mode_kwargs)
         x2 = x2.view(torch_origin_act_dtype)
         x2_scale = x2_scale.view(torch.float8_e8m0fnu)
-        y2_fp = torch_npu.npu_grouped_matmul(x=[x2],
-                                          weight=[self.gmm2_weight],
-                                          scale=[self.gmm2_weight_scale],
-                                          per_token_scale=[x2_scale],
-                                          split_item=2,
-                                          group_list_type=1,
-                                          group_type=0,
-                                          group_list=expert_token_nums,
-                                          output_dtype=output_dtype)[0]
+        y2_fp = self._grouped_matmul(
+            x2, self.gmm2_weight, self.gmm2_weight_scale, x2_scale,
+            expert_token_nums, output_dtype)
         combine_output = torch_npu.npu_moe_distribute_combine_v2(
             expand_x=y2_fp,
             expert_ids=expert_ids,
@@ -404,29 +491,16 @@ class SmallOps(DecodeMoeOps):
         output_dtype = x.dtype
         dynamic_scales = dynamic_scales.view(*(dynamic_scales.shape[:-1]), -1, 2).view(torch.float8_e8m0fnu)
 
-        y1_fp = torch_npu.npu_grouped_matmul(
-            x=[expand_x],
-            weight=[self.gmm1_weight],
-            scale=[self.gmm1_weight_scale],
-            per_token_scale=[dynamic_scales],
-            split_item=2,
-            group_list_type=1,  # Default 0 means prefix-sum form
-            group_type=0,  # 0 means grouping along the m axis
-            group_list=expert_token_nums,
-            output_dtype=output_dtype)[0]
+        y1_fp = self._grouped_matmul(
+            expand_x, self.gmm1_weight, self.gmm1_weight_scale, dynamic_scales,
+            expert_token_nums, output_dtype)
         swiglu_out = torch_npu.npu_swiglu(y1_fp)
         x2, x2_scale = torch_npu.npu_dynamic_mx_quant(swiglu_out, dst_type=act_dtype, **round_mode_kwargs)
         x2 = x2.view(torch_origin_act_dtype)
         x2_scale = x2_scale.view(torch.float8_e8m0fnu)
-        y2_fp = torch_npu.npu_grouped_matmul(x=[x2],
-                                          weight=[self.gmm2_weight],
-                                          scale=[self.gmm2_weight_scale],
-                                          per_token_scale=[x2_scale],
-                                          split_item=2,
-                                          group_list_type=1,
-                                          group_type=0,
-                                          group_list=expert_token_nums,
-                                          output_dtype=output_dtype)[0]
+        y2_fp = self._grouped_matmul(
+            x2, self.gmm2_weight, self.gmm2_weight_scale, x2_scale,
+            expert_token_nums, output_dtype)
         combine_output = torch_npu.npu_moe_distribute_combine_v2(
             expand_x=y2_fp,
             expert_ids=expert_ids,
@@ -499,7 +573,7 @@ class FusionOp(DecodeMoeOps):
             ep_rank_size=self.ep_world_size,
             ep_rank_id=self.global_rank_id,
             moe_expert_num=self.moe_expert_num,
-            quant_mode=0,
+            quant_mode=quant_mode,
             global_bs=self.global_batch_size)
         if debug and (self.global_rank_id == 0 or True):
             torch.save(self.share_smooth_scales_fp32.cpu().view(torch.int8), f"rank_{self.global_rank_id}_fused_dfx_tensor.pt")
@@ -518,6 +592,9 @@ class FusionOp(DecodeMoeOps):
 
     def _process_weights_after_loading(self, weight_datas):
         gmm1_weight, gmm1_weight_scale, gmm2_weight, gmm2_weight_scale, smooth_scales = weight_datas
+        if quant_mode == 1:
+            gmm1_weight = fp4_weight_for_fused(gmm1_weight)
+            gmm2_weight = fp4_weight_for_fused(gmm2_weight)
         gmm1_weight = convert_tensor_into_parameter(gmm1_weight, trans_nz=self.enable_nz)
         gmm1_weight_scale = convert_tensor_into_parameter(gmm1_weight_scale)
         gmm2_weight = convert_tensor_into_parameter(gmm2_weight, trans_nz=self.enable_nz)
@@ -597,12 +674,14 @@ def generate_datas(batch_size,
         share_gmm2_input_dim = share_expert_intermediate_size if share_expert_intermediate_size is not None else moe_intermediate_size
         share_gmm1_output_dim = share_gmm2_input_dim * 2
         share_mm1_weight_bf16 = torch.rand([gmm1_input_dim, share_gmm1_output_dim]).bfloat16().npu() * 2 - 1
-        share_mm1_weight, share_mm1_weight_scale = torch_npu.npu_dynamic_mx_quant(share_mm1_weight_bf16, dst_type=weight_dtype, axis=0)
-        share_mm1_weight = share_mm1_weight.view(torch_origin_weight_dtype)
+        share_mm1_weight, share_mm1_weight_scale = torch_npu.npu_dynamic_mx_quant(
+            share_mm1_weight_bf16, dst_type=share_weight_dtype, axis=0)
+        share_mm1_weight = share_mm1_weight.view(torch_origin_share_weight_dtype)
         share_mm1_weight_scale = share_mm1_weight_scale.view(torch.float8_e8m0fnu)
         share_mm2_weight_bf16 = torch.rand([share_gmm2_input_dim, gmm2_output_dim]).bfloat16().npu() * 2 - 1
-        share_mm2_weight, share_mm2_weight_scale = torch_npu.npu_dynamic_mx_quant(share_mm2_weight_bf16, dst_type=weight_dtype, axis=0)
-        share_mm2_weight = share_mm2_weight.view(torch_origin_weight_dtype)
+        share_mm2_weight, share_mm2_weight_scale = torch_npu.npu_dynamic_mx_quant(
+            share_mm2_weight_bf16, dst_type=share_weight_dtype, axis=0)
+        share_mm2_weight = share_mm2_weight.view(torch_origin_share_weight_dtype)
         share_mm2_weight_scale = share_mm2_weight_scale.view(torch.float8_e8m0fnu)
 
     if test_bfloat16:
@@ -649,13 +728,29 @@ def run_once(local_rank_id,
              weight_dtype_str="fp8_e4m3",
              act_dtype_str="fp8_e4m3"):
     # Referenced by SmallOps/FusionOp methods in this process (they read globals directly)
-    global debug, once, balance
-    global weight_dtype, act_dtype, torch_origin_weight_dtype, torch_origin_act_dtype
+    global debug, once, balance, quant_mode
+    global weight_dtype, act_dtype, share_weight_dtype
+    global torch_origin_weight_dtype, torch_origin_act_dtype, torch_origin_share_weight_dtype
     debug = debug_arg
     once = once_arg
     balance = balance_arg
+    # W4A8 keeps the routed weight in fp4 and casts it to fp8 e4m3 at compute
+    # time. Activations and, when present, the shared expert stay fp8 e4m3.
+    if weight_dtype_str == "fp4_e2m1":
+        quant_mode = 1
+        act_dtype_str = "fp8_e4m3"
+        share_dtype_str = "fp8_e4m3"
+        if enable_nz:
+            print("W4A8 uses Weight4BitnZ bytes in an ND tensor; ignoring --enable_nz")
+            enable_nz = False
+        if moe_expert_num // ep_world_size <= 1:
+            raise ValueError("quant_mode==1 requires moe_expert_num / ep_world_size > 1")
+    else:
+        quant_mode = 0
+        share_dtype_str = weight_dtype_str
     weight_dtype, torch_origin_weight_dtype = DTYPE_MAP[weight_dtype_str]
     act_dtype, torch_origin_act_dtype = DTYPE_MAP[act_dtype_str]
+    share_weight_dtype, torch_origin_share_weight_dtype = DTYPE_MAP[share_dtype_str]
 
     # Configure log output file name
     log_file = redirect_output(f"local_rank_{local_rank_id}.log"
@@ -703,7 +798,6 @@ def run_once(local_rank_id,
     share_weight_datas = [
         data.npu() if data is not None else None for data in share_weight_datas
     ]
-    
     small_ops = SmallOps(ep_hcomm_info_small, meta_info, weight_datas, share_weight_datas).npu()  # type: ignore
     fused_ops = FusionOp(ep_hcomm_info_fused, meta_info, weight_datas, share_weight_datas).npu()  # type: ignore
     if test_graph:
@@ -741,8 +835,8 @@ def run_once(local_rank_id,
     dist.destroy_process_group()
     if log_file is not None:
         log_file.close()
+    compare_ok = True
     try:
-        ...
         print(f"routed compare begin, {valid_token_num= }")
         torch.testing.assert_close(small_op_token_output.cpu()[:valid_token_num],
                                 fused_op_token_output.cpu()[:valid_token_num],
@@ -751,19 +845,24 @@ def run_once(local_rank_id,
         torch.testing.assert_close(small_op_count_output.cpu(),
                                 fused_op_count_output.cpu())
         print("routed compare pass")
-        if with_share:
-            torch.testing.assert_close(small_op_share_output.cpu(),
-                                    fused_op_share_output.cpu(),
+    except Exception as e:
+        compare_ok = False
+        print(f"rank-{global_rank_id} routed compare failed, message is {e}")
+    if with_share:
+        try:
+            print(f"shared compare begin, {valid_token_num= }")
+            torch.testing.assert_close(small_op_share_output.cpu()[:valid_token_num],
+                                    fused_op_share_output.cpu()[:valid_token_num],
                                     atol=2.0,
                                     rtol=0.02)
             print("shared compare pass")
-    except Exception as e:
-        print(f"rank-{global_rank_id} Failed!, message is {e}")
-        
-    else:
+        except Exception as e:
+            compare_ok = False
+            print(f"rank-{global_rank_id} shared compare failed, message is {e}")
+    if compare_ok:
         print(f"rank-{global_rank_id} Passed!")
-    finally:
-        ...
+    else:
+        print(f"rank-{global_rank_id} Failed!")
     gc.collect()
     torch.npu.empty_cache()
     torch.npu.reset_peak_memory_stats()
@@ -822,7 +921,8 @@ if __name__ == "__main__":
                         help="Balanced mode: fixed seed, skip random perturbation")
     parser.add_argument("--wa_dtype", type=str, default="fp8_e4m3",
                         choices=list(DTYPE_MAP.keys()),
-                        help="Activation quant dtype: fp8_e4m3 / fp8_e5m2 / fp4_e2m1")
+                        help="Routed weight dtype. fp4_e2m1 selects W4A8 (quant_mode=1): "
+                             "activations and the shared expert stay fp8_e4m3")
     args = parser.parse_args()
     BASE_KWARGS["batch_size"] = args.batch_size
     BASE_KWARGS["token_hidden_size"] = args.token_hidden_size
@@ -844,6 +944,7 @@ if __name__ == "__main__":
     BASE_KWARGS["once"] = args.once
     BASE_KWARGS["balance"] = args.balance
     BASE_KWARGS["weight_dtype"] = args.wa_dtype
-    BASE_KWARGS["act_dtype"] = args.wa_dtype
+    # W4A8 quantizes activations to fp8 e4m3 inside the kernel.
+    BASE_KWARGS["act_dtype"] = "fp8_e4m3" if args.wa_dtype == "fp4_e2m1" else args.wa_dtype
     print(f"{BASE_KWARGS=}")
     test_fused_deep_moe_base()
