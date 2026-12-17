@@ -208,7 +208,7 @@ static inline void ums_host_msg_to_cdc(struct ums_cdc_msg *peer, struct ums_conn
 }
 
 static inline void ums_cdc_cursor_to_host(union ums_host_cursor *local, union ums_cdc_cursor *peer,
-	struct ums_connection *conn)
+	unsigned int size, struct ums_connection *conn)
 {
 	union ums_host_cursor temp, old;
 	union ums_cdc_cursor net;
@@ -217,6 +217,8 @@ static inline void ums_cdc_cursor_to_host(union ums_host_cursor *local, union um
 	ums_curs_copy_net(&net, peer, conn);
 	temp.count = ntohl(net.count);
 	temp.wrap = ntohs(net.wrap);
+	if (temp.count >= size)
+		return;
 	if (((old.wrap > temp.wrap) && (temp.wrap != 0)) ||
 		((old.wrap == temp.wrap) && (old.count > temp.count)))
 		return;
@@ -230,8 +232,8 @@ static inline void ums_cdc_msg_to_host(struct ums_host_cdc_msg *local, struct um
 	local->len = peer->len;
 	local->seqno = ntohs(peer->seqno);
 	local->token = ntohl(peer->token);
-	ums_cdc_cursor_to_host(&local->prod, &peer->prod, conn);
-	ums_cdc_cursor_to_host(&local->cons, &peer->cons, conn);
+	ums_cdc_cursor_to_host(&local->prod, &peer->prod, (unsigned int)conn->rmb_desc->len, conn);
+	ums_cdc_cursor_to_host(&local->cons, &peer->cons, (unsigned int)conn->peer_rmbe_size, conn);
 	local->prod_flags = peer->prod_flags;
 	local->conn_state_flags = peer->conn_state_flags;
 }
