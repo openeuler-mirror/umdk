@@ -16,6 +16,10 @@
 #define ENABLE_REUSE_MEMORY
 
 namespace Cam {
+// Deep fusion reserves one half of WindowIn per direction, including the destination rank skew.
+constexpr uint32_t FDM_WINDOW_PARTS = 2;
+constexpr uint32_t FDM_RANK_OFFSET = 512;
+
 struct WorkSpaceOffset {
     // MM1/GMM1-Swiglu input
     int64_t shareX1TokenOffset;

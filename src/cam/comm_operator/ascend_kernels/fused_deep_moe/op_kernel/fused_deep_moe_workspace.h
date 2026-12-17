@@ -30,4 +30,14 @@ constexpr uint64_t END_OFFSET = OUT_BASE + OUT_SLOTS * SLOT_BYTES;
 static_assert(FLAG_BASE % SLOT_BYTES == 0);
 static_assert(ACK_BASE == 472 * 1024 && OUT_BASE == 484 * 1024 && END_OFFSET == 508 * 1024);
 } // namespace FdmRecvState
+
+namespace FdmSendDone {
+// One 32B cell per consumer. The last producer also writes the currentM publish row.
+constexpr uint64_t TABLE_OFFSET = 992 * 1024;
+constexpr uint32_t CELLS_PER_ROW = FdmRecvState::MAX_CORES;
+constexpr uint32_t ROW_STRIDE = CELLS_PER_ROW * 32 / sizeof(int32_t);
+constexpr uint32_t PUBLISH_ROW_INDEX = FdmRecvState::MAX_CORES;
+constexpr uint32_t TABLE_INTS = (PUBLISH_ROW_INDEX + 1) * ROW_STRIDE;
+static_assert(TABLE_OFFSET + TABLE_INTS * sizeof(int32_t) <= 1024 * 1024);
+} // namespace FdmSendDone
 } // namespace Cam

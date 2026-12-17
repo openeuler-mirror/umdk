@@ -41,33 +41,9 @@ constexpr uint64_t STATE_WIN_OFFSET = 900 * 1024;
 constexpr uint64_t GROUP_TOKEN_NUM_OFFSET = 932 * 1024;
 constexpr uint64_t SOFT_SYNC_OFFSET = 964 * 1024;
 constexpr uint64_t SHARE_QUANT_SOFT_SYNC_OFFSET = 988 * 1024;
-// swiglu-done table (see NotifySendCoreDone/WaitSendCoresDone): 24 producer rows x 24
-// consumer columns of 32B float cells = 18KB at 992KB, plus the 25th publish row
-// (NOTIFY_PUBLISH_ROW_INDEX) for the ReducePermute-side currentM gate = 18.75KB total
-// (ends 1010.75KB, inside the 1MB windowsExp; the cell count must equal aiCoreGroupNum
-// = blockDim = 24 on 910_93). Producer p broadcasts its progress counter (integer-valued
-// float: shared dequant = 1, routed group g = g + 2) with ONE contiguous 768B MTE3 write
-// to row p, filling all 8 floats of every cell; the LAST producer doubles that copy to
-// 1536B so it also fills the publish row. Consumer c polls its PRIVATE column (24
-// strided 32B blocks, 768B period). Every cell has exactly one writer and one reader,
-// so no two cores ever contend
-// on a cache line. Float storage end to end: this arch has no int Sum/ReduceSum (the
-// register-form Compare for a possible GetCmpMask path also accepts half/float only), and
-// the counters are small exact integers, so the comparison stays exact. "How many
-// producers reached eventSeq" = clamp(v - (e-1) into {0,1}) + Sum; the Min cap makes each
-// producer contribute at most 1 no matter how far ahead it ran, and the +1 makes
-// equality count as reached (the plain "-target" version demanded strictly-greater and
-// deadlocked). Zeroed once per launch by recv core 0 at the top of RecvCoreFunc.
-constexpr uint64_t SEND_DONE_TABLE_OFFSET = 992 * 1024;
-constexpr uint32_t NOTIFY_TABLE_CELLS = 24;       // producers == consumers == aiCoreGroupNum
-constexpr uint32_t NOTIFY_TABLE_ROW_STRIDE = 192;  // int32 units: 24 cells x 32B per row
-// The 25th row (index 24) is the ReducePermute-side currentM row-publish channel: the
-// LAST send core - the currentM row writer, see CompCoreFunc - doubles its per-group
-// announce into ONE contiguous 1536B MTE3 copy covering its own row AND the publish row
-// behind it, so the per-group publish flag rides the same MTE3 FIFO order behind that
-// group's currentM row write as its swiglu-done announce does.
-constexpr uint32_t NOTIFY_TABLE_ROWS = 25;
-constexpr uint32_t NOTIFY_PUBLISH_ROW_INDEX = 24;
+// SEND_DONE_TABLE uses 24 producer rows of 24 private 32B consumer cells plus
+// the currentM publish row. HCCL supplies the initial zeros. GMM2 clears all
+// 25 rows after the final reader on each normal deep-fuse exit.
 // swiglu-done event sequence numbers (NotifySendCoreDone/WaitSendCoresDone): every producer
 // completes its events IN ORDER - the shared expert's dequant is event 1 and routed group g
 // is event g + 2 - so one per-producer counter covers every event, and a waiter for event e
@@ -76,8 +52,7 @@ constexpr uint32_t NOTIFY_EVENT_SEQ_SHARED_EXPERT = 1;
 constexpr uint32_t NOTIFY_EVENT_SEQ_ROUTED_GROUP_BASE = 2;
 // V_MTE3 event id that drains a V-pipe staging fill before its MTE3 copy reads it (the
 // swiglu-done announce staging in NotifySendCoreDone and the currentM row staging in
-// CompCoreFunc). Ids 0/2/3 of this direction are owned by the recv-side table zero and
-// BlockQuant (see post_swiglu_dynamic_quant.h), so it stays at 4.
+// CompCoreFunc). Keep it separate from BlockQuant's events 2 and 3.
 constexpr int32_t V_MTE3_STAGING_DRAIN_EVENT_ID = 4;
 // gmm2-moving-forward notify slots: one per expert group (+1 for the shared expert), the
 // int32 counter lives at field 0 of each 128B slot. Must match the constants in
@@ -288,7 +263,6 @@ constexpr int32_t BUFFER_NUM = 2;
 constexpr int32_t GATHER_SECOND_NUM = 2;
 constexpr int32_t MAX_OUT_BUFFER_NUM = 8;
 constexpr int32_t UB_SIZE = 184 * 1024;
-#define OPT_RANK_OFFSET 512
 
 #define CEIL_UP(x) ((x + UB_ALIGN - 1) / UB_ALIGN * UB_ALIGN)
 #define CEIL(x, y) (((x) + (y - 1)) / (y))
@@ -395,6 +369,7 @@ public:
         uint32_t topK;
         uint32_t tokenLen;
         uint32_t shareN;
+        uint64_t totalWinSize;
         // Methods
         CATLASS_DEVICE
         Params() {}
@@ -456,7 +431,8 @@ public:
               bs(fusedDeepMoeInfo.bs),
               topK(fusedDeepMoeInfo.k),
               tokenLen(fusedDeepMoeInfo.h),
-              shareN(fusedDeepMoeInfo.shareGmm1HLen)
+              shareN(fusedDeepMoeInfo.shareGmm1HLen),
+              totalWinSize(fusedDeepMoeInfo.totalWinSize)
         {}
     };
 
@@ -816,21 +792,10 @@ public:
     // compCoreIdx is index-aligned with the AIC cores, all send cores being done with the
     // group's dequant also implies all AIC cores are done with the group's MMADs (x1 fully
     // consumed).
-    // Channel design (WaitDispatch-style partitioned read/write, to avoid many cores
-    // hammering one shared counter line):
-    // - every send core owns ONE 128B slot holding its float event counter (events are
-    //   completed in order: shared dequant = 1, routed group g = g + 2). Notifying is a
-    //   single scalar write + DCCI flush of its OWN line - no atomics, no UB staging, no
-    //   pipe barriers, and no cross-core line thrash.
-    // - the consumer polls ALL slots in one strided MTE2 (32B block per slot) + GatherMask,
-    //   clamps counter-target into {0,1} and Sums - one poll checks every producer, and the
-    //   poll reads through L2 (MTE2) instead of per-line DCCI, so 24 waiters do not
-    //   invalidate each other's lines. SPIN_WAIT_CYCLES backs off between polls.
-    // - the slots are zeroed once per launch by recv core 0 at the top of RecvCoreFunc,
-    //   which strictly precedes the first possible producer write (any write needs the
-    //   AIC's group-0 MMADs, which need recv core 0's group-0 notify).
-    // - shallow fuse: every AIV runs CompCoreFunc with identical trip counts, so the consumer
-    //   side barriers with SyncAll (the notify side is a no-op).
+    // Deep fuse uses the per-producer counters in FdmSendDone. Clearing them at the
+    // previous launch's tail keeps shared-expert publishes and early polls safe.
+    // In shallow fuse every AIV runs CompCoreFunc with identical trip counts, so the consumer
+    // side barriers with SyncAll (the notify side is a no-op).
     CATLASS_DEVICE
     void NotifySendCoreDone(uint32_t eventSeq, int64_t notifyDoneUbOffset)
     {
@@ -850,22 +815,18 @@ public:
         AscendC::LocalTensor<float> notifyTensor =
             resource.ubBuf.template GetBufferByByte<float>(notifyDoneUbOffset);
         // The LAST send core doubles its staging and broadcast: one contiguous 1536B
-        // DataCopy covers its own swiglu-done row AND the 25th publish row behind it
-        // (row NOTIFY_PUBLISH_ROW_INDEX is adjacent, same 24 cells, same value), so the
-        // per-group currentM row-publish flag goes out on the same single MTE3 op - and
-        // the shared expert's event-1 announce merely parks a 1.0 there, which can never
-        // satisfy a routed group's target (g + 2 >= 2).
+        // DataCopy covers its own swiglu-done row and the adjacent currentM publish row.
+        // The shared expert's event 1 cannot satisfy a routed group's target (g + 2).
         const bool isPublishCore = (aiCoreGroupIdx == aiCoreGroupNum - 1);
-        const uint32_t publishCells = isPublishCore ? 2 : 1;
+        const uint32_t publishWords = (isPublishCore ? 2U : 1U) * Cam::FdmSendDone::ROW_STRIDE;
         AscendC::Duplicate<float>(notifyTensor, static_cast<float>(static_cast<int32_t>(eventSeq)),
-                                  publishCells * NOTIFY_TABLE_CELLS * INT32_COUNT_PER_BLOCK);
+                                  publishWords);
         AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(V_MTE3_STAGING_DRAIN_EVENT_ID);
         AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(V_MTE3_STAGING_DRAIN_EVENT_ID);
         AscendC::GlobalTensor<float> rowTensor;
-        rowTensor.SetGlobalBuffer((__gm__ float *)(statusDataSpaceGm + SEND_DONE_TABLE_OFFSET) +
-                                  static_cast<uint64_t>(aiCoreGroupIdx) * NOTIFY_TABLE_ROW_STRIDE);
-        AscendC::DataCopy(rowTensor, notifyTensor,
-                          publishCells * NOTIFY_TABLE_CELLS * INT32_COUNT_PER_BLOCK);
+        rowTensor.SetGlobalBuffer((__gm__ float *)(statusDataSpaceGm + Cam::FdmSendDone::TABLE_OFFSET) +
+                                  static_cast<uint64_t>(aiCoreGroupIdx) * Cam::FdmSendDone::ROW_STRIDE);
+        AscendC::DataCopy(rowTensor, notifyTensor, publishWords);
         AscendC::PipeBarrier<PIPE_MTE3>();
     }
 
@@ -922,7 +883,7 @@ public:
         scratch.sumTmpTensor = resource.ubBuf.template GetBufferByByte<uint8_t>(subUbOffset);
 
         scratch.gatherTmpTensor.SetValue(0, 1);
-        scratch.colTensor.SetGlobalBuffer((__gm__ float *)(statusDataSpaceGm + SEND_DONE_TABLE_OFFSET) +
+        scratch.colTensor.SetGlobalBuffer((__gm__ float *)(statusDataSpaceGm + Cam::FdmSendDone::TABLE_OFFSET) +
                                           static_cast<uint64_t>(aiCoreGroupIdx) * INT32_COUNT_PER_BLOCK);
     }
 
@@ -936,7 +897,7 @@ public:
         uint32_t coreCount = aiCoreGroupNum;
         // one 32B block per producer cell: blockLen = 1 block, 23 blocks of gap = 768B period
         AscendC::DataCopyParams intriParams{static_cast<uint16_t>(coreCount), 1,
-                                            NOTIFY_TABLE_ROW_STRIDE / INT32_COUNT_PER_BLOCK - 1, 0};
+                                            Cam::FdmSendDone::ROW_STRIDE / INT32_COUNT_PER_BLOCK - 1, 0};
         AscendC::SumParams sumParams{1, coreCount, coreCount};
         uint32_t mask = 1;
         uint64_t rsvdCnt = 0;
@@ -1055,20 +1016,14 @@ public:
         return (((epRankId == rankId)
                 ? ((GM_ADDR)(winContext_->localWindowsIn))
                 : ((GM_ADDR)(((HcclRankRelationResV2 *)(winContext_->remoteRes[rankId].nextDevicePtr))->windowsIn))) +
-            winDataSizeOffset + rankId * OPT_RANK_OFFSET);
+            rankId * FDM_RANK_OFFSET);
     }
 
-    // Base of THIS rank's own combine receive half -- the half the combiner's Init selects.
-    // GetWindAddrByRankId adds this core's winDataSizeOffset, which is the dispatch half read at
-    // startup, while the combiner reads the state word after UpdateAndCleanInfo inverted it and so
-    // lands on the other half. The delta is applied explicitly rather than adding a whole half on top
-    // of the wrong base. Same arithmetic the old whole-half priming used.
+    // Dispatch starts at zero. Prime sentinels at the same fixed split as the GMM2 writer and
+    // combine reader, even when the next launch uses a different globalBs.
     __aicore__ inline GM_ADDR GetCombineRecvBaseAddr()
     {
-        uint32_t combineDataState = (dataState == 0) ? 1 : 0;
-        uint64_t halfStride = static_cast<uint64_t>(epRankSize) * moeExpertNumPerRank * expertPerSizeOnWin;
-        int64_t halfDelta = static_cast<int64_t>(combineDataState) - static_cast<int64_t>(dataState);
-        return GetWindAddrByRankId(epRankId) + static_cast<int64_t>(halfDelta * halfStride);
+        return GetWindAddrByRankId(epRankId) + combineWinOffset;
     }
 
     template <>
@@ -1610,9 +1565,10 @@ public:
         if (startTokenId >= expertIdsCnt) {
             return;
         }
+        // Counts are indexed relative to startTokenId. Reserve only this core's slice to leave room for the send ring.
         AscendC::LocalTensor<int32_t> expertCountTensor = (resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset));
-        ubOffset += CEIL_UP(expertIdsCnt * sizeof(int32_t));
-        AscendC::Duplicate(expertCountTensor, (int32_t)0, expertIdsCnt);
+        ubOffset += CEIL_UP(sendTokenNum * sizeof(int32_t));
+        AscendC::Duplicate(expertCountTensor, (int32_t)0, sendTokenNum);
         AscendC::SetFlag<AscendC::HardEvent::V_S>(1);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(1);
 
@@ -2122,22 +2078,23 @@ public:
     void BuildExpertPrefixRecord(int64_t ubOffset)
     {
         const uint32_t group = recvCoreIdx;
-        auto statusTensor = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
         auto record = resource.ubBuf.template GetBufferByByte<int32_t>(ExpertPrefixRecordOffset(ubOffset));
-        // Prefix over the source ranks, on the vector pipe. Each count sits in its own 32B block, so
-        // shifting by d blocks is a d*32B shift -- always aligned, which is the whole reason the
-        // scalar loop existed. log2(epRankSize) block adds replace epRankSize serial reads, and at
-        // EP64 that is the difference between four adds and sixty-four scalar round trips.
-        auto scanBuf = resource.ubBuf.template GetBufferByByte<int32_t>(RECV_PREFIX_SCAN_OFFSET);
+        // The arrival check is done. Alternate its 32B bucket heads with the scan scratch
+        // so a shifted Add cannot overwrite input needed by a later repeat.
+        auto scanSrc = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
+        auto scanDst = resource.ubBuf.template GetBufferByByte<int32_t>(RECV_PREFIX_SCAN_OFFSET);
         auto prefixDense = resource.ubBuf.template GetBufferByByte<int32_t>(RECV_PREFIX_DENSE_OFFSET);
         auto countPattern = resource.ubBuf.template GetBufferByByte<uint32_t>(RECV_PREFIX_PATTERN_OFFSET);
-        AscendC::Adds(scanBuf, statusTensor, 0, epRankSize * INT32_COUNT_PER_BLOCK);
-        AscendC::PipeBarrier<PIPE_V>();
         for (uint32_t step = 1; step < epRankSize; step <<= 1) {
-            uint32_t shift = step * INT32_COUNT_PER_BLOCK;
-            AscendC::Add(scanBuf[shift], scanBuf[0], scanBuf[shift],
+            const uint32_t shift = step * INT32_COUNT_PER_BLOCK;
+            // Copy the unchanged leading blocks and add the remaining blocks.
+            AscendC::Adds(scanDst, scanSrc, 0, shift);
+            AscendC::Add(scanDst[shift], scanSrc, scanSrc[shift],
                          (epRankSize - step) * INT32_COUNT_PER_BLOCK);
             AscendC::PipeBarrier<PIPE_V>();
+            auto tmp = scanSrc;
+            scanSrc = scanDst;
+            scanDst = tmp;
         }
         // Pull word 1 of every block back into a dense run. GATHER_SECOND_NUM selects the second
         // element of each block, which is the count.
@@ -2145,7 +2102,7 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::S_V>(0);
         AscendC::WaitFlag<AscendC::HardEvent::S_V>(0);
         uint64_t prefixRsvd = 0;
-        AscendC::GatherMask(prefixDense, scanBuf, countPattern, true, static_cast<uint32_t>(GATHER_SECOND_NUM),
+        AscendC::GatherMask(prefixDense, scanSrc, countPattern, true, static_cast<uint32_t>(GATHER_SECOND_NUM),
                             {1, static_cast<uint16_t>(epRankSize), 1, 0}, prefixRsvd);
         AscendC::PipeBarrier<PIPE_V>();
         AscendC::Adds(record[RECV_PREFIX_DATA_INDEX], prefixDense, 0, epRankSize);
@@ -2635,36 +2592,9 @@ public:
         AscendC::PipeBarrier<PIPE_ALL>();
     }
 
-    // Deep fuse only, recv core 0 only: zero the swiglu-done table (with its 25th publish
-    // row) before anything can write it - the first producer write needs the AIC's group-0
-    // MMADs, which need recv core 0's group-0 notify, which is issued well after this point.
-    // Without this zero the table keeps the previous launch's counters and every
-    // WaitSendCoresDone passes instantly - the barrier goes inert and the quant races the
-    // dequant (reads in-flight swiglu rows, clobbers unconsumed x1/x1Scale).
-    CATLASS_DEVICE
-    void ZeroSendDoneTable()
-    {
-        if constexpr ((EXEC_FLAG & EXEC_FLAG_DEEP_FUSE) != 0) {
-            if (recvCoreIdx == 0) {
-                AscendC::LocalTensor<float> zeroTensor =
-                    resource.ubBuf.template GetBufferByByte<float>(0);
-                uint32_t zeroCount = NOTIFY_TABLE_ROWS * NOTIFY_TABLE_ROW_STRIDE;
-                AscendC::Duplicate<float>(zeroTensor, 0.0f, zeroCount);
-                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(0);
-                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(0);
-                AscendC::GlobalTensor<float> tableTensor;
-                tableTensor.SetGlobalBuffer(
-                    (__gm__ float *)(statusDataSpaceGm + SEND_DONE_TABLE_OFFSET));
-                AscendC::DataCopy(tableTensor, zeroTensor, zeroCount);
-                AscendC::PipeBarrier<PIPE_ALL>();
-            }
-        }
-    }
-
     CATLASS_DEVICE
     void RecvCoreFunc(GM_ADDR gmX1, GM_ADDR gmX1Scale, GM_ADDR gmEpSendCount)
     {
-        ZeroSendDoneTable();
         ubOffset = 0;
         // RecvCount's bucket heads and publish staging share this first block, so tokenPrefix starts
         // after both. The replicated staging grows with epRankSize; a record that does not fit in the
@@ -2787,8 +2717,7 @@ public:
             // a pending copy published one staging's content under the other's name.
             // 3.8KB total, inside the gap below the 140KB wait scratch.
             int64_t rowStagingUbOffset =
-                notifyUbOffset + 2 * NOTIFY_TABLE_CELLS * INT32_COUNT_PER_BLOCK *
-                                    static_cast<int64_t>(sizeof(int32_t));
+                notifyUbOffset + 2 * Cam::FdmSendDone::ROW_STRIDE * static_cast<int64_t>(sizeof(int32_t));
 
             uint32_t target = 1;
             uint32_t currentM = 0;
@@ -3198,7 +3127,8 @@ public:
         uint32_t maxAxisBs = params.globalBs / epRankSize;
 
         stateOffset = expertCntUp > MAX_EXPERTS_FULL_STATE_SLOT ? STATE_OFFSET >> 1 : STATE_OFFSET;
-        expertPerSizeOnWin = maxAxisBs * tokenLength * sizeof(XType);
+        expertPerSizeOnWin = static_cast<uint64_t>(maxAxisBs) * tokenLength * sizeof(XType);
+        combineWinOffset = params.totalWinSize / FDM_WINDOW_PARTS;
         gmReserved_ = params.gmReserved;
         // Same predicate as the cube side: the slot array and the fold's matmul shape are sized for
         // exactly this many cores, and the token count comes from the record only the split path writes.
@@ -3208,8 +3138,6 @@ public:
     CATLASS_DEVICE
     void AivInitState()
     {
-        // state of data sapce
-        winDataSizeOffset = dataState * epRankSize * expertPerSizeOnWin * moeExpertNumPerRank;
         GM_ADDR statusSpaceGm_ = GetWindStateAddrByRankId(epRankId);
         AscendC::GlobalTensor<int32_t> selfStatusTensor;
         selfStatusTensor.SetGlobalBuffer((__gm__ int32_t *)(statusSpaceGm_ + SELF_STATE_OFFSET));
@@ -3378,7 +3306,7 @@ private:
     GM_ADDR statusDataSpaceGm;
     uint32_t stateOffset{0};
     uint64_t expertPerSizeOnWin{0};
-    uint64_t winDataSizeOffset{0};
+    uint64_t combineWinOffset{0};
 
     int64_t ubOffset;
 

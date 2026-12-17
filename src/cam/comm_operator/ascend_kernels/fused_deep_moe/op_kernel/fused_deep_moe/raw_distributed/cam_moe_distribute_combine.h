@@ -8,7 +8,6 @@
  */
 #ifndef CAM_MOE_DISTRIBUTE_COMBINE_H
 #define CAM_MOE_DISTRIBUTE_COMBINE_H
-#define OPT_RANK_OFFSET 512
 
 #include "kernel_operator.h"
 #include "kernel_tiling/kernel_tiling.h"
@@ -140,13 +139,13 @@ private:
                                  ? epWinContext_->localWindowsIn
                                  : ((HcclRankRelationResV2 *)(epWinContext_->remoteRes[rankId].nextDevicePtr))
                                        ->windowsIn) +
-                   winDataSizeOffset_ + expertLocalId * expertPerSizeOnWin_ + rankId * OPT_RANK_OFFSET;
+                   winDataSizeOffset_ + expertLocalId * expertPerSizeOnWin_ + rankId * FDM_RANK_OFFSET;
         } else {
             return (GM_ADDR)((tpRankId_ == rankId)
                                  ? tpWinContext_->localWindowsIn
                                  : ((HcclRankRelationResV2 *)(tpWinContext_->remoteRes[rankId].nextDevicePtr))
                                        ->windowsIn) +
-                   winDataSizeOffset_ + rankId * OPT_RANK_OFFSET;
+                   winDataSizeOffset_ + rankId * FDM_RANK_OFFSET;
         }
     }
 
@@ -362,7 +361,12 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::Init(
     stateOffset_ = (moeSendNum_ > 512) ? (STATE_OFFSET / 2) : STATE_OFFSET;
     expertPerSizeOnWin_ =
         static_cast<uint64_t>(axisMaxBs_) * static_cast<uint64_t>(axisH_) * static_cast<uint64_t>(sizeof(ExpandXType));
-    winDataSizeOffset_ = static_cast<uint64_t>(dataState_) * static_cast<uint64_t>(moeSendNum_) * expertPerSizeOnWin_;
+    if constexpr (EXEC_FLAG & EXEC_FLAG_DEEP_FUSE) {
+        // Only the expert stride depends on globalBs. A peer may already be dispatching the next batch.
+        winDataSizeOffset_ = totalWinSize_ / FDM_WINDOW_PARTS;
+    } else {
+        winDataSizeOffset_ = static_cast<uint64_t>(dataState_) * moeSendNum_ * expertPerSizeOnWin_;
+    }
     epWindowGM_ = GetWinAddrByRankId(epRankId_, EP_DOMAIN);
     epStatusSpaceGm_ = GetWinStateAddrByRankId(epRankId_, EP_DOMAIN);
     epStatusSpaceGlobalTensor_.SetGlobalBuffer((__gm__ float *)epStatusSpaceGm_);
