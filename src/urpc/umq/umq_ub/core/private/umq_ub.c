@@ -259,6 +259,11 @@ uint32_t umq_ub_fill_seg_ctx(urma_target_seg_t *tseg, uint32_t mempool_id, uint3
         return 0;
     }
 
+    if (out_cap < UMQ_MEMPOOL_INFO_HDR_SIZE) {
+        UMQ_VLOG_ERR(VLOG_UMQ, "fill_seg_ctx out_cap %u too small, mempool_id: %u\n", out_cap, mempool_id);
+        return 0;
+    }
+
     urma_seg_t *seg = NULL;
     urma_user_tseg_t *utseg = &out->noimport_info.seg;
     uint32_t seg_size = out_cap - UMQ_MEMPOOL_INFO_HDR_SIZE;
@@ -3148,21 +3153,22 @@ void ub_fill_umq_imm_head(umq_imm_head_t *umq_imm_head, umq_buf_t *buffer)
     umq_imm_head->mem_interval = get_mem_interval(buffer->data_size);
 }
 
-uint32_t fill_big_data_ref_sge(ub_queue_t *queue, ub_ref_sge_t *ref_sge, umq_buf_t *buffer, mempool_info_ctx_t *ctx)
+int fill_big_data_ref_sge(ub_queue_t *queue, ub_ref_sge_t *ref_sge, umq_buf_t *buffer, mempool_info_ctx_t *ctx,
+                          uint32_t *written)
 {
+    *written = 0;
     if (buffer->mempool_id >= UMQ_MAX_TSEG_NUM) {
         UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "the buf mempool id [%u] invalid\n", buffer->mempool_id);
-        return 0;
+        return UMQ_FAIL;
     }
     ub_queue_cfg_t *qcfg = umq_ub_queue_cfg_get(queue);
     urma_target_seg_t *tseg = qcfg->dev_ctx->tseg_list[buffer->mempool_id];
     if (tseg == NULL) {
         UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "the buf mempool id [%u] tseg not exist\n", buffer->mempool_id);
-        return 0;
+        return UMQ_FAIL;
     }
     urma_seg_t *seg = &tseg->seg;
 
-    uint32_t written = 0;
     bool use_user_tseg = umq_ub_enable_user_tseg(qcfg->dev_ctx->feature);
     /* In user_tseg mode tseg_imported is NULL (no import registration); the
      * blob is always generated via urma_get_user_tseg. */
@@ -3170,12 +3176,13 @@ uint32_t fill_big_data_ref_sge(ub_queue_t *queue, ub_ref_sge_t *ref_sge, umq_buf
         !ctx->mempool_info_record[buffer->mempool_id]) {
         ctx->umq_imm_head->type = IMM_PROTOCAL_TYPE_IMPORT_MEM;
         uint32_t ver = qcfg->dev_ctx->mempool_version[buffer->mempool_id];
-        written = umq_ub_fill_seg_ctx(tseg, buffer->mempool_id, (uint32_t)tseg->user_ctx, ver,
-                                      ctx->mempool_info, ctx->mempool_info_cap, use_user_tseg);
-        if (written == 0) {
+        uint32_t bytes = umq_ub_fill_seg_ctx(tseg, buffer->mempool_id, (uint32_t)tseg->user_ctx, ver,
+                                             ctx->mempool_info, ctx->mempool_info_cap, use_user_tseg);
+        if (bytes == 0) {
             UMQ_LIMIT_VLOG_ERR(VLOG_UMQ, "fill_seg_ctx failed for mempool %u\n", buffer->mempool_id);
-            return 0;
+            return UMQ_FAIL;
         }
+        *written = bytes;
         ctx->umq_imm_head->mempool_num++;
         ctx->mempool_info_record[buffer->mempool_id] = true;
     }
@@ -3185,7 +3192,7 @@ uint32_t fill_big_data_ref_sge(ub_queue_t *queue, ub_ref_sge_t *ref_sge, umq_buf
     ref_sge->token_id = seg->token_id;
     ref_sge->mempool_id = buffer->mempool_id;
     ref_sge->token_value = tseg->user_ctx;
-    return written;
+    return UMQ_SUCCESS;
 }
 
 uint32_t umq_ub_ref_sge_cnt(umq_buf_t *buffer)
@@ -3296,12 +3303,13 @@ static int umq_ub_send_big_data(ub_queue_t *queue, umq_buf_t **buffer)
             goto FREE_BUF;
         }
 
-        uint32_t written = fill_big_data_ref_sge(queue, &ref_sge[buf_index], *buffer, &mempool_info_ctx);
-        if (written == 0) {
+        uint32_t written = 0;
+        if (fill_big_data_ref_sge(queue, &ref_sge[buf_index], *buffer, &mempool_info_ctx,
+                                  &written) != UMQ_SUCCESS) {
             goto FREE_BUF;
         }
         /* Advance the cursor for the next entry; entries that didn't append
-         * (mempool already recorded) return 0 and leave the cursor untouched. */
+         * (mempool already recorded) report written = 0 and leave the cursor untouched. */
         mempool_info_ctx.mempool_info =
             (ub_mempool_info_t *)((uint8_t *)mempool_info_ctx.mempool_info + written);
         used_mempool_info_size += written;
