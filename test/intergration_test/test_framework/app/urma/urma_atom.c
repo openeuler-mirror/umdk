@@ -188,7 +188,7 @@ void test_set_default_ctx_jfs(test_urma_ctx_t *ctx)
     for (int i = 0; i < ctx->l_ctx.num_jfs; i++) {
         ctx->l_ctx.jfs_cfg[i].depth = TEST_JETTY_DEPTH;
         ctx->l_ctx.jfs_cfg[i].trans_mode = ctx->tp_mode;
-        ctx->l_ctx.jfs_cfg[i].priority = 0;
+        ctx->l_ctx.jfs_cfg[i].priority = test_get_jetty_priority_by_tp_type(ctx);
         ctx->l_ctx.jfs_cfg[i].max_sge = ctx->dev_attr.dev_cap.max_jfs_sge;
         ctx->l_ctx.jfs_cfg[i].max_rsge = 0;
         ctx->l_ctx.jfs_cfg[i].max_inline_data = 0;
@@ -234,7 +234,7 @@ void test_set_default_ctx_jetty(test_urma_ctx_t *ctx)
             ctx->l_ctx.jetty_cfg[i].jfs_cfg.flag.bs.multi_path = 1;
         }
         ctx->l_ctx.jetty_cfg[i].jfs_cfg.trans_mode = ctx->tp_mode;
-        ctx->l_ctx.jetty_cfg[i].jfs_cfg.priority = 0; /* Highest priority */
+        ctx->l_ctx.jetty_cfg[i].jfs_cfg.priority = test_get_jetty_priority_by_tp_type(ctx);
         ctx->l_ctx.jetty_cfg[i].jfs_cfg.max_sge = ctx->dev_attr.dev_cap.max_jfs_sge;
         ctx->l_ctx.jetty_cfg[i].jfs_cfg.max_inline_data = 0;
         ctx->l_ctx.jetty_cfg[i].jfs_cfg.rnr_retry = URMA_TYPICAL_RNR_RETRY;
@@ -1102,4 +1102,67 @@ urma_jfr_wr_t *test_fill_jfr_wr(test_urma_ctx_t *ctx, uint64_t addr, uint32_t le
 EXIT:
     test_delete_jfr_wr(wr);
     return NULL;
+}
+
+static int test_get_jetty_priority_for_ctp(urma_device_attr_t *dev_attr)
+{
+    if (dev_attr == NULL) {
+        TEST_LOG_ERROR("test_get_jetty_priority_for_ctp failed, dev_attr is NULL!\n");
+        return -1;
+    }
+
+    for (int i = 0; i < URMA_MAX_PRIORITY_CNT; i++) {
+        if (dev_attr->dev_cap.priority_info[i].tp_type.bs.ctp != 0) {
+            return i;
+        }
+    }
+    TEST_LOG_ERROR("test_get_jetty_priority_for_ctp failed!\n");
+    return -1;
+}
+
+static int test_get_jetty_priority_for_rtp(urma_device_attr_t *dev_attr)
+{
+    if (dev_attr == NULL) {
+        TEST_LOG_ERROR("test_get_jetty_priority_for_rtp failed, dev_attr is NULL!\n");
+        return -1;
+    }
+
+    for (int i = 0; i < URMA_MAX_PRIORITY_CNT; i++) {
+        if (dev_attr->dev_cap.priority_info[i].tp_type.bs.rtp != 0) {
+            return i;
+        }
+    }
+    TEST_LOG_ERROR("test_get_jetty_priority_for_rtp failed!\n");
+    return -1;
+}
+
+static int test_get_jetty_priority_for_utp(urma_device_attr_t *dev_attr)
+{
+    if (dev_attr == NULL) {
+        TEST_LOG_ERROR("test_get_jetty_priority_for_utp failed, dev_attr is NULL!\n");
+        return -1;
+    }
+
+    for (int i = 0; i < URMA_MAX_PRIORITY_CNT; i++) {
+        if (dev_attr->dev_cap.priority_info[i].tp_type.bs.utp != 0) {
+            return i;
+        }
+    }
+    TEST_LOG_ERROR("test_get_jetty_priority_for_utp failed!\n");
+    return -1;
+}
+
+static int test_get_jetty_priority_by_tp_type(test_urma_ctx_t *ctx)
+{
+    TEST_LOG_DEBUG("test_get_jetty_priority_by_tp_type\n");
+    if (ctx == NULL) {
+        TEST_LOG_ERROR("test_get_jetty_priority_by_tp_type failed, ctx is NULL!\n");
+        return -1;
+    }
+    if (ctx->tp_kind == URMA_CTP) {
+        return test_get_jetty_priority_for_ctp(&ctx->dev_attr);
+    } else if (ctx->tp_kind == URMA_UTP) {
+        return test_get_jetty_priority_for_utp(&ctx->dev_attr);
+    }
+    return test_get_jetty_priority_for_rtp(&ctx->dev_attr);
 }

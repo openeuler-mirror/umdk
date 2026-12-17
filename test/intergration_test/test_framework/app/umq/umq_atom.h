@@ -198,8 +198,6 @@ static inline uint64_t get_timestamp_s(void)
 }
 
 int test_umq_str_to_eid(const char *buf, umq_eid_t *eid);
-void test_get_ubmm_cna(test_umq_ctx_t *ctx);
-void test_get_ubmm_eid(test_umq_ctx_t *ctx);
 test_umq_ctx_t *test_umq_ctx_init(int argc, char *argv[], int thread_num = 1);
 int test_umq_ctx_uninit(test_umq_ctx_t *ctx);
 int set_trans_dev_info(test_umq_ctx_t *ctx, umq_dev_assign_t *dev_info, umq_dev_assign_mode_t assign_mode);
@@ -239,7 +237,6 @@ void test_umq_flush(umqh_ops_t *umqh_ops, umq_io_direction_t direction = UMQ_IO_
 int test_umq_pro_func_req(test_data_args_t *data_args);
 int test_umq_pro_func_rsp(test_data_args_t *data_args);
 int get_used_ports(test_umq_ctx_t *ctx, umqh_ops_t *umqh_ops);
-void parse_priority_sl_tp_type_map(const char *input_str, char priority_list[MAX_PRIORITY_NUM][TP_TYPE_LEN]);
 uint8_t test_get_umq_normal_priority(test_umq_ctx_t *ctx);
 
 #endif

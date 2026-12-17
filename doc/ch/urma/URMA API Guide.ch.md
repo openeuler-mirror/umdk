@@ -4,6 +4,7 @@
 
 | 修订时间 | 修订章节 | 修订内容简介 | 修复问题单连接或问题背景 | 修订人员 |
 | --- | --- | --- | --- | --- |
+| 2026.6.25 | 2.3.1.5、2.3.1.6、2.3.2、2.4.4、2.5.2 | 对齐用户态API函数原型和缺失辅助接口，与当前代码保持一致 | | @Codex |
 | 2026.2.12 | ALL | 文档基线 | | @qianguoxin、@jerry_lilijun、@wuyuyan_98、@pinchen2025、@autoreconf、@heyu_1014、@wdmmsyf |
 
 ---
@@ -18,6 +19,9 @@
         - [1.2.1 trans_mode、tp_type、order_type 组合拦截总表](#121-trans_modetp_typeorder_type-组合拦截总表)
         - [1.2.2 校验规则说明](#122-校验规则说明)
         - [1.2.3 其他约束](#123-其他约束)
+    - [1.3 使用流程约束](#13-使用流程约束)
+        - [1.3.1 一般约束](#131-一般约束)
+        - [1.3.2 内核态用户约束](#132-内核态用户约束)
 
 - [2 URMA用户态API](#2-urma用户态api)
     - [2.1 编程示例](#21-编程示例)
@@ -108,14 +112,16 @@
                 - [2.3.1.6.12 urma_bind_jetty_ex](#231612-urma_bind_jetty_ex)
                 - [2.3.1.6.13 urma_unbind_jetty](#231613-urma_unbind_jetty)
                 - [2.3.1.6.14 urma_flush_jetty](#231614-urma_flush_jetty)
-                - [2.3.1.6.15 urma_import_jetty_async](#231615-urma_import_jetty_async)
-                - [2.3.1.6.16 urma_unimport_jetty_async](#231616-urma_unimport_jetty_async)
-                - [2.3.1.6.17 urma_bind_jetty_async](#231617-urma_bind_jetty_async)
-                - [2.3.1.6.18 urma_unbind_jetty_async](#231618-urma_unbind_jetty_async)
-                - [2.3.1.6.19 urma_create_notifier](#231619-urma_create_notifier)
-                - [2.3.1.6.20 urma_delete_notifier](#231620-urma_delete_notifier)
-                - [2.3.1.6.21 urma_wait_notify](#231621-urma_wait_notify)
-                - [2.3.1.6.22 urma_ack_notify](#231622-urma_ack_notify)
+                - [2.3.1.6.15 urma_get_rjetty](#231615-urma_get_rjetty)
+                - [2.3.1.6.16 urma_put_rjetty](#231616-urma_put_rjetty)
+                - [2.3.1.6.17 urma_import_jetty_async](#231617-urma_import_jetty_async)
+                - [2.3.1.6.18 urma_unimport_jetty_async](#231618-urma_unimport_jetty_async)
+                - [2.3.1.6.19 urma_bind_jetty_async](#231619-urma_bind_jetty_async)
+                - [2.3.1.6.20 urma_unbind_jetty_async](#231620-urma_unbind_jetty_async)
+                - [2.3.1.6.21 urma_create_notifier](#231621-urma_create_notifier)
+                - [2.3.1.6.22 urma_delete_notifier](#231622-urma_delete_notifier)
+                - [2.3.1.6.23 urma_wait_notify](#231623-urma_wait_notify)
+                - [2.3.1.6.24 urma_ack_notify](#231624-urma_ack_notify)
             - [2.3.1.7 Jetty Group](#2317-jetty-group)
                 - [2.3.1.7.1 urma_create_jetty_grp](#23171-urma_create_jetty_grp)
                 - [2.3.1.7.2 urma_delete_jetty_grp](#23172-urma_delete_jetty_grp)
@@ -132,6 +138,8 @@
             - [2.3.2.3 urma_import_seg](#2323-urma_import_seg)
                 - [2.3.2.3.1 urma_import_seg_flag_t](#23231-urma_import_seg_flag_t)
             - [2.3.2.4 urma_unimport_seg](#2324-urma_unimport_seg)
+            - [2.3.2.5 urma_get_seg_ctx](#2325-urma_get_seg_ctx)
+            - [2.3.2.6 urma_put_seg_ctx](#2326-urma_put_seg_ctx)
         - [2.3.3 TP Channel](#233-tp-channel)
             - [2.3.3.1 urma_get_tpn](#2331-urma_get_tpn)
             - [2.3.3.2 urma_modify_tp](#2332-urma_modify_tp)
@@ -732,6 +740,25 @@ URMA 在创建 JFS、JFR、Jetty 以及导入远端 Jetty 等资源时会校验 
 - UM 模式（`URMA_TM_UM`）下的 WR 不支持 fence、place_order 和 comp_order。
 - 完成乱序模式（`outorder_comp=1`）下的 WR 不支持 fence、place_order 和 comp_order。
 
+## 1.3 使用流程约束
+
+本节描述导入/解绑等控制面接口在使用流程上的约束。感知TP用户需通过 `get_tp_list` 或 `create_tpid` 获取可用TP列表后再调用带 `import_jfr_ex` 或 `import_jetty_ex` 的扩展接口完成建链；不感知TP的用户直接调用`import_jetty`接口即可。
+
+### 1.3.1 一般约束
+
+针对感知TP的用户态用户（通过 [2.3.3.3 urma_get_tp_list](#2333-urma_get_tp_list) 获取TP）, urma 因无法明确用户释放逻辑，会统一在unimport后释放tpid资源，并在get_tp_list中分配tp资源，因此不支持在unimport后直接调用import接口：
+
+- 感知用户在调用 [2.3.1.6.8 urma_unimport_jetty](#23168-urma_unimport_jetty)、[2.3.1.5.8 urma_unimport_jfr](#23158-urma_unimport_jfr)、[2.3.1.6.13 urma_unbind_jetty](#231613-urma_unbind_jetty) 之后，不能直接调用 [2.3.1.6.7 urma_import_jetty_ex](#23167-urma_import_jetty_ex)、[2.3.1.5.7 urma_import_jfr_ex](#23157-urma_import_jfr_ex)、[2.3.1.6.12 urma_bind_jetty_ex](#231612-urma_bind_jetty_ex)。
+- 必须重新调用 [2.3.3.3 urma_get_tp_list](#2333-urma_get_tp_list) -> [2.3.1.6.7 urma_import_jetty_ex](#23167-urma_import_jetty_ex) 的流程，否则可能因TP句柄失效导致建链异常。
+- 针对直接调用 [2.3.1.6.6 urma_import_jetty](#23166-urma_import_jetty) 接口的不感知用户没有该限制。
+
+### 1.3.2 内核态用户约束
+
+针对使用ubcore接口的内核态感知用户（通过 [3.13.2 ubcore_get_tp_list](#3132-ubcore_get_tp_list) 获取TP后，调用带 `active_tp_cfg` 的扩展接口）：
+
+- 必须完整调用 [3.13.2 ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.3.7 ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) / [3.4.4.8 ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) / [3.4.4.11 ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) -> [3.4.3.8 ubcore_unimport_jfr](#3438-ubcore_unimport_jfr) / [3.4.4.9 ubcore_unimport_jetty](#3449-ubcore_unimport_jetty) / [3.4.4.12 ubcore_unbind_jetty](#34412-ubcore_unbind_jetty) 的流程，否则会有tp资源残留。
+- 内核态不感知用户（直接调用 [3.4.3.6 ubcore_import_jfr](#3436-ubcore_import_jfr) / [3.4.4.7 ubcore_import_jetty](#3447-ubcore_import_jetty) / [3.4.4.10 ubcore_bind_jetty](#34410-ubcore_bind_jetty) 等接口）没有该约束。
+
 ---
 
 # 2 URMA用户态API
@@ -1097,7 +1124,7 @@ Return: 0 on success, other value on error.
 
 ##### 2.2.1.1.1 urma_init_attr_t
 
-定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
 ```c
 typedef struct urma_init_attr {
@@ -1136,7 +1163,7 @@ typedef int urma_status_t;
 
 [3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_uninit(void);
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
@@ -1162,7 +1189,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-urma_device_t **urma_get_device_list(int *num_devices);
+[urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) **urma_get_device_list(int *num_devices);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -1182,7 +1209,7 @@ Return: pointer array of urma_device; NULL means no device returned.
 
 Note: urma_free_device_list() needs to be called to free memory.
 
-7.  urma_device_t
+7.  [urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext)<a id="_ZH-CN_TOPIC_0000002521872497-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1197,7 +1224,7 @@ typedef struct urma_device {
 } urma_device_t;
 ```
 
-8.  urma_transport_type_t
+8.  [urma_transport_type_t](#_ZH-CN_TOPIC_0000002489912702-chtext)<a id="_ZH-CN_TOPIC_0000002489912702-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1209,14 +1236,14 @@ typedef enum urma_transport_type {
 } urma_transport_type_t;
 ```
 
-9.  urma_provider_ops_t
+9.  [urma_provider_ops_t](#_ZH-CN_TOPIC_0000002489752726-chtext)<a id="_ZH-CN_TOPIC_0000002489752726-chtext"></a>
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
 
 ```c
 typedef struct urma_provider_ops {
     const char *name;
-    urma_device_attr_t attr;
+    urma_provider_attr_t attr;
     urma_match_entry_t *match_table;
     urma_status_t (*init)(urma_init_attr_t *conf);
     urma_status_t (*uninit)(void);
@@ -1225,10 +1252,13 @@ typedef struct urma_provider_ops {
     urma_context_t *(*create_context)(urma_device_t *dev, uint32_t eid_index, int dev_fd);
     urma_status_t (*delete_context)(urma_context_t *ctx);
     urma_status_t (*get_uasid)(uint32_t *uasid); /* obsolete */
+    /* Log Ops */
+    urma_status_t (*register_log_func)(urma_log_cb_t func);
+    urma_status_t (*unregister_log_func)(void);
 } urma_provider_ops_t;
 ```
 
-10. urma_match_entry_t
+10. [urma_match_entry_t](#_ZH-CN_TOPIC_0000002496889932-chtext)<a id="_ZH-CN_TOPIC_0000002496889932-chtext"></a>
 
 定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
 
@@ -1239,7 +1269,7 @@ typedef struct urma_match_entry {
 } urma_match_entry_t;
 ```
 
-11. urma_sysfs_dev_t
+11. [urma_sysfs_dev_t](#_ZH-CN_TOPIC_0000002521992509-chtext)<a id="_ZH-CN_TOPIC_0000002521992509-chtext"></a>
 
 定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
 
@@ -1258,16 +1288,16 @@ typedef struct urma_sysfs_dev {
 截至 `dev_attr` 的字段构成 provider 可见前缀；`dev_attr` 之后的字段为
 liburma 私有字段。
 
-12. urma_driver_t
+12. [urma_driver_t](#_ZH-CN_TOPIC_0000002496570596-chtext)<a id="_ZH-CN_TOPIC_0000002496570596-chtext"></a>
 
 ```c
 typedef struct urma_driver {
-    struct urma_provider_ops_t *ops;
+    struct urma_provider_ops *ops;
     struct ub_list node; /* Add to driver list */
 } urma_driver_t;
 ```
 
-13. ub_list
+13. [ub_list](#_ZH-CN_TOPIC_0000002528650589-chtext)<a id="_ZH-CN_TOPIC_0000002528650589-chtext"></a>
 
 ```c
 struct ub_list {
@@ -1283,7 +1313,7 @@ struct ub_list {
 
 2.  原型
 
-void urma_free_device_list(urma_device_t **device_list);
+void urma_free_device_list([urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) **device_list);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -1311,7 +1341,7 @@ void
 
 2.  原型
 
-urma_device_t *urma_get_device_by_name(char *dev_name);
+[urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *urma_get_device_by_name(char *dev_name);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -1335,7 +1365,7 @@ Return: urma_device; NULL means no device returned;
 
 2.  原型
 
-urma_device_t *urma_get_device_by_eid(urma_eid_t eid, urma_transport_type_t type);
+[urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *urma_get_device_by_eid([urma_eid_t](#_ZH-CN_TOPIC_0000002521872509-chtext) eid, [urma_transport_type_t](#_ZH-CN_TOPIC_0000002489912702-chtext) type);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -1361,7 +1391,7 @@ Return: pointer of urma_device; NULL means no device returned.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_device(urma_device_t *dev, urma_device_attr_t *dev_attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_device([urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, [urma_device_attr_t](#_ZH-CN_TOPIC_0000002521872503-chtext) *dev_attr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -1379,7 +1409,7 @@ Return: pointer of urma_device; NULL means no device returned.
 
 Return: 0 on success, other value on error.
 
-6.  urma_device_attr_t
+6.  [urma_device_attr_t](#_ZH-CN_TOPIC_0000002521872503-chtext)<a id="_ZH-CN_TOPIC_0000002521872503-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1394,7 +1424,7 @@ typedef struct urma_device_attr {
 } urma_device_attr_t;
 ```
 
-7.  urma_guid_t
+7.  [urma_guid_t](#_ZH-CN_TOPIC_0000002489752730-chtext)<a id="_ZH-CN_TOPIC_0000002489752730-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1404,7 +1434,7 @@ typedef struct urma_guid {
 } urma_guid_t;
 ```
 
-8.  urma_device_cap_t
+8.  [urma_device_cap_t](#_ZH-CN_TOPIC_0000002521992515-chtext)<a id="_ZH-CN_TOPIC_0000002521992515-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1454,7 +1484,7 @@ typedef struct urma_device_cap {
 } urma_device_cap_t;
 ```
 
-9.  urma_device_feature_t
+9.  [urma_device_feature_t](#_ZH-CN_TOPIC_0000002489912708-chtext)<a id="_ZH-CN_TOPIC_0000002489912708-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1478,13 +1508,16 @@ typedef union urma_device_feature {
         uint32_t mn : 1; /* [Public] for user tp */
         uint32_t clan : 1; /* [Public] for user tp */
         uint32_t muti_seg_per_token_id : 1;
-        uint32_t reserved : 15;
+        uint32_t ipourma_en : 1;
+        uint32_t ctp_en : 1;
+        uint32_t uboe : 1;
+        uint32_t reserved : 12;
     } bs;
     uint32_t value;
 } urma_device_feature_t;
 ```
 
-10. urma_atomic_feature_t
+10. [urma_atomic_feature_t](#_ZH-CN_TOPIC_0000002489752732-chtext)<a id="_ZH-CN_TOPIC_0000002489752732-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1504,7 +1537,7 @@ typedef union urma_atomic_feature {
 } urma_atomic_feature_t;
 ```
 
-11. urma_sub_trans_mode_cap_t
+11. [urma_sub_trans_mode_cap_t](#_ZH-CN_TOPIC_0000002528411323-chtext)<a id="_ZH-CN_TOPIC_0000002528411323-chtext"></a>
 
 ```c
 typedef enum urma_sub_trans_mode_cap {
@@ -1514,7 +1547,7 @@ typedef enum urma_sub_trans_mode_cap {
 } urma_sub_trans_mode_cap_t;
 ```
 
-12. urma_congestion_ctrl_alg_t
+12. [urma_congestion_ctrl_alg_t](#_ZH-CN_TOPIC_0000002528409915-chtext)<a id="_ZH-CN_TOPIC_0000002528409915-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1532,7 +1565,7 @@ typedef enum urma_congestion_ctrl_alg {
 } urma_congestion_ctrl_alg_t;
 ```
 
-13. urma_order_type_cap_t
+13. [urma_order_type_cap_t](#_ZH-CN_TOPIC_0000002491667086-chtext)<a id="_ZH-CN_TOPIC_0000002491667086-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1549,7 +1582,7 @@ typedef union urma_order_type_cap {
 } urma_order_type_cap_t;
 ```
 
-14. urma_tp_type_cap_t
+14. [urma_tp_type_cap_t](#_ZH-CN_TOPIC_0000002491827052-chtext)<a id="_ZH-CN_TOPIC_0000002491827052-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1565,7 +1598,7 @@ typedef union urma_tp_type_cap {
 } urma_tp_type_cap_t;
 ```
 
-15. urma_tp_feature_t
+15. [urma_tp_feature_t](#_ZH-CN_TOPIC_0000002523906825-chtext)<a id="_ZH-CN_TOPIC_0000002523906825-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1580,7 +1613,7 @@ typedef union urma_tp_feature {
 } urma_tp_feature_t;
 ```
 
-16. urma_port_attr_t
+16. [urma_port_attr_t](#_ZH-CN_TOPIC_0000002521872505-chtext)<a id="_ZH-CN_TOPIC_0000002521872505-chtext"></a>
 
 一个URMA物理设备可包含一个或者多个port。active mtu不能超过max mtu之值。
 
@@ -1596,7 +1629,7 @@ typedef struct urma_port_attr {
 } urma_port_attr_t;
 ```
 
-17. urma_mtu_t
+17. [urma_mtu_t](#_ZH-CN_TOPIC_0000002521872507-chtext)<a id="_ZH-CN_TOPIC_0000002521872507-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1611,7 +1644,7 @@ typedef enum urma_mtu {
 } urma_mtu_t;
 ```
 
-18. urma_port_state_t
+18. [urma_port_state_t](#_ZH-CN_TOPIC_0000002521992517-chtext)<a id="_ZH-CN_TOPIC_0000002521992517-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1626,7 +1659,7 @@ typedef enum urma_port_state {
 } urma_port_state_t;
 ```
 
-19. urma_link_width_t
+19. [urma_link_width_t](#_ZH-CN_TOPIC_0000002489752734-chtext)<a id="_ZH-CN_TOPIC_0000002489752734-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1641,7 +1674,7 @@ typedef enum urma_link_width {
 } urma_link_width_t;
 ```
 
-20. urma_speed_t
+20. [urma_speed_t](#_ZH-CN_TOPIC_0000002489912710-chtext)<a id="_ZH-CN_TOPIC_0000002489912710-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1672,7 +1705,7 @@ typedef enum urma_speed {
 
 2.  原型
 
-[2.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_cached_device_attr(const urma_device_t *dev, const urma_device_attr_t **dev_attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_cached_device_attr(const [urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, const [urma_device_attr_t](#_ZH-CN_TOPIC_0000002521872503-chtext) **dev_attr);
 
 定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
 
@@ -1707,7 +1740,7 @@ Return: URMA_SUCCESS on success, URMA_EINVAL for invalid parameters, or URMA_FAI
 
 2.  原型
 
-int urma_cmd_query_device_attr(int dev_fd, struct urma_sysfs_dev *sysfs_dev);
+int urma_cmd_query_device_attr(int dev_fd, struct [urma_sysfs_dev](#_ZH-CN_TOPIC_0000002521992509-chtext) *sysfs_dev);
 
 定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
 
@@ -1741,7 +1774,7 @@ Return: 0 on success, URMA_EINVAL for invalid parameters, or another URMA error 
 
 2.  原型
 
-int urma_register_sysfs_dev(struct urma_sysfs_dev *dev);
+int urma_register_sysfs_dev(struct [urma_sysfs_dev](#_ZH-CN_TOPIC_0000002521992509-chtext) *dev);
 
 定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
 
@@ -1777,7 +1810,7 @@ Return: 0 on success, -1 on invalid input, allocation failure, unmatched driver,
 
 2.  原型
 
-urma_eid_info_t * urma_get_eid_list(urma_device_t *dev, uint32_t *cnt);
+[urma_eid_info_t](#_ZH-CN_TOPIC_0000002489912704-chtext) * urma_get_eid_list([urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, uint32_t *cnt);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -1799,7 +1832,7 @@ urma_eid_info_t * urma_get_eid_list(urma_device_t *dev, uint32_t *cnt);
 
 If it succeeds, it will return the eid_info array pointer. If it fails, it will return NULL.
 
-6.  urma_eid_info_t
+6.  [urma_eid_info_t](#_ZH-CN_TOPIC_0000002489912704-chtext)<a id="_ZH-CN_TOPIC_0000002489912704-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1810,7 +1843,7 @@ typedef struct urma_eid_info {
 } urma_eid_info_t;
 ```
 
-7.  urma_eid_t
+7.  [urma_eid_t](#_ZH-CN_TOPIC_0000002521872509-chtext)<a id="_ZH-CN_TOPIC_0000002521872509-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -1837,7 +1870,7 @@ typedef union urma_eid {
 
 2.  原型
 
-void urma_free_eid_list(urma_eid_info_t *eid_list);
+void urma_free_eid_list([urma_eid_info_t](#_ZH-CN_TOPIC_0000002489912704-chtext) *eid_list);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2003,7 +2036,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-urma_context_t *urma_create_context(urma_device_t *dev, uint32_t eid_index)
+[urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *urma_create_context([urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, uint32_t eid_index)
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2021,28 +2054,28 @@ urma_context_t *urma_create_context(urma_device_t *dev, uint32_t eid_index)
 
 Return: urma context pointer on success, NULL on error.
 
-6.  urma_context_t
+6.  [urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext)<a id="_ZH-CN_TOPIC_0000002489912714-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
 ```c
 typedef struct urma_context {
-    struct urma_device_t *dev; /* [Private] point to the corresponding urma device. */
-    struct urma_ops_t *ops; /* [Private] operation of urma device. */
+    struct urma_device *dev; /* [Private] point to the corresponding urma device. */
+    struct urma_ops *ops; /* [Private] operation of urma device. */
     int dev_fd; /* [Private] fd of urma device's sysfs file. */
     int async_fd; /* [Private] fd of urma device's async event file. */
     pthread_mutex_t mutex; /* [Private] mutex of urma context. */
     urma_eid_t eid; /* [Public] eid of urma device. */
     uint32_t eid_index;
     uint32_t uasid; /* [Public] uasid of current process. */
-    struct urma_ref_t ref; /* [Private] reference count of urma context. */
+    struct urma_ref ref; /* [Private] reference count of urma context. */
     urma_context_aggr_mode_t aggr_mode; /* [Public] aggregated mode of urma context. */
 } urma_context_t;
 ```
 
-7.  urma_ops_t
+7.  [urma_ops_t](#_ZH-CN_TOPIC_0000002524152197-chtext)<a id="_ZH-CN_TOPIC_0000002524152197-chtext"></a>
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
 
 ```c
 typedef struct urma_ops {
@@ -2143,10 +2176,14 @@ typedef struct urma_ops {
     urma_status_t (*delete_notifier)(urma_notifier_t *notifier);
     int (*wait_notify)(urma_notifier_t *notifier, uint32_t cnt, urma_notify_t *notify, int timeout);
     void (*ack_notify)(uint32_t cnt, urma_notify_t *notify);
+    urma_status_t (*get_eid_by_ip)(const urma_context_t *ctx, const urma_net_addr_t *net_addr, urma_eid_t *eid);
+    urma_status_t (*get_ip_by_eid)(const urma_context_t *ctx, const urma_eid_t *eid, urma_net_addr_t *net_addr);
+    urma_status_t (*get_smac)(const urma_context_t *ctx, uint8_t *mac);
+    urma_status_t (*get_dmac)(const urma_context_t *ctx, const urma_net_addr_t *net_addr, uint8_t *mac);
 } urma_ops_t;
 ```
 
-8.  urma_ref_t
+8.  [urma_ref_t](#_ZH-CN_TOPIC_0000002524072163-chtext)<a id="_ZH-CN_TOPIC_0000002524072163-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2160,7 +2197,7 @@ typedef struct urma_ref {
 } urma_ref_t;
 ```
 
-9.  urma_context_aggr_mode_t
+9.  [urma_context_aggr_mode_t](#_ZH-CN_TOPIC_0000002528412247-chtext)<a id="_ZH-CN_TOPIC_0000002528412247-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2180,7 +2217,7 @@ typedef enum urma_context_aggr_mode {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_context(urma_context_t *ctx);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_context([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2208,7 +2245,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_set_context_opt(urma_context_t *ctx, urma_opt_name_t opt_name, const void *opt_value, size_t opt_len);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_set_context_opt([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_opt_name_t](#_ZH-CN_TOPIC_0000002492112452-chtext) opt_name, const void *opt_value, size_t opt_len);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2230,7 +2267,7 @@ Return: 0 on success, other value on error.
 
 Return: 0 on success, other value on error.
 
-6.  urma_opt_name_t
+6.  [urma_opt_name_t](#_ZH-CN_TOPIC_0000002492112452-chtext)<a id="_ZH-CN_TOPIC_0000002492112452-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2250,7 +2287,7 @@ typedef enum urma_context_opt_name {
 
 2.  原型
 
-urma_net_addr_info_t *urma_get_net_addr_list(urma_context_t *ctx, uint32_t *cnt)
+[urma_net_addr_info_t](#_ZH-CN_TOPIC_0000002489752786-chtext) *urma_get_net_addr_list([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, uint32_t *cnt)
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2268,7 +2305,7 @@ urma_net_addr_info_t *urma_get_net_addr_list(urma_context_t *ctx, uint32_t *cnt)
 
 Return: pointer of net address list; NULL on error。
 
-6.  urma_net_addr_info_t
+6.  [urma_net_addr_info_t](#_ZH-CN_TOPIC_0000002489752786-chtext)<a id="_ZH-CN_TOPIC_0000002489752786-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2279,7 +2316,7 @@ typedef struct urma_net_addr_info {
 } urma_net_addr_info_t;
 ```
 
-7.  urma_net_addr_t
+7.  [urma_net_addr_t](#_ZH-CN_TOPIC_0000002489912762-chtext)<a id="_ZH-CN_TOPIC_0000002489912762-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2304,7 +2341,7 @@ typedef struct urma_net_addr {
 
 2.  原型
 
-void urma_free_net_addr_list(urma_net_addr_info_t *net_addr_list);
+void urma_free_net_addr_list([urma_net_addr_info_t](#_ZH-CN_TOPIC_0000002489752786-chtext) *net_addr_list);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2334,7 +2371,7 @@ void
 
 2.  原型
 
-[3.2.3.1.1](#22311-urma_token_id_t) [urma_token_id_t](#22311-urma_token_id_t) *urma_alloc_token_id(urma_context_t *ctx);
+[3.2.3.1.1](#22311-urma_token_id_t) [urma_token_id_t](#22311-urma_token_id_t) *urma_alloc_token_id([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
 
 3.  描述
 
@@ -2383,9 +2420,9 @@ typedef union urma_token_id_flag {
 
 2.  原型
 
-[3.2.3.1.1](#22311-urma_token_id_t) [urma_token_id_t](#22311-urma_token_id_t) *urma_alloc_token_id_ex(urma_context_t *ctx, [3.2.3.1.2](#22312-urma_token_id_flag_t) [urma_token_id_flag_t](#22312-urma_token_id_flag_t) flag);
+[3.2.3.1.1](#22311-urma_token_id_t) [urma_token_id_t](#22311-urma_token_id_t) *urma_alloc_token_id_ex([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.2.3.1.2](#22312-urma_token_id_flag_t) [urma_token_id_flag_t](#22312-urma_token_id_flag_t) flag);
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
@@ -2441,7 +2478,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-urma_jfc_t *urma_create_jfc(urma_context_t *ctx, urma_jfc_cfg_t *jfc_cfg);
+[urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *urma_create_jfc([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jfc_cfg_t](#_ZH-CN_TOPIC_0000002489912716-chtext) *jfc_cfg);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2457,13 +2494,13 @@ urma_jfc_t *urma_create_jfc(urma_context_t *ctx, urma_jfc_cfg_t *jfc_cfg);
 
 ![](figures/urma_caution.png)
 
-正常时，JFC的队列深度配置不足，可能会影响应用的正常运行。异常时，硬件可能构造错误CR通知应用Jetty或JFS的状态发生了变化，构造的错误CR类型包括URMA_CR_WR_FLUSH_ERR_DONE和URMA_CR_WR_SUSPEND_ERR_DONE，也应为JFC预留足够的空间来存放硬件构造的CR，否则JFC会发生溢出。故推荐按照JFC队列深度 \>= 关联jetty的队列深度总和 / 每多少个WR生成一个CR来配置（默认为1）+ 关联jetty数。
+正常时，JFC的队列深度配置不足，可能会影响应用的正常运行。异常时，硬件可能构造错误CR通知应用Jetty或JFS的状态发生了变化，构造的错误CR类型包括URMA_CR_WR_FLUSH_ERR_DONE和URMA_CR_WR_SUSPEND_DONE，也应为JFC预留足够的空间来存放硬件构造的CR，否则JFC会发生溢出。故推荐按照JFC队列深度 \>= 关联jetty的队列深度总和 / 每多少个WR生成一个CR来配置（默认为1）+ 关联jetty数。
 
 5.  返回值
 
 Return: the handle of created jfc, not NULL on success; NULL on error.
 
-6.  urma_jfc_cfg_t
+6.  [urma_jfc_cfg_t](#_ZH-CN_TOPIC_0000002489912716-chtext)<a id="_ZH-CN_TOPIC_0000002489912716-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2471,14 +2508,14 @@ Return: the handle of created jfc, not NULL on success; NULL on error.
 typedef struct urma_jfc_cfg {
     uint32_t depth; /* [Required] the depth of jfc, no greater than urma_device_cap_t-\>jfc_depth */
     urma_jfc_flag_t flag; /* [Optional] see urma_jfc_flag_t, set flag.value to be 0 by default */
-    uint32_t ceqn; /* [Optional] event queue id, no greater than urma_device_cap_t-\>ceq_cnt
+    uint32_t ceqn; /* [Optional] event queue id, less than urma_device_cap_t-\>ceq_cnt
     set to 0 by default */
     urma_jfce_t *jfce; /* [Required] the event of jfc */
     uint64_t user_ctx; /* [Optional] private data of jfc, set to NULL by default */
 } urma_jfc_cfg_t;
 ```
 
-7.  urma_jfc_flag_t
+7.  [urma_jfc_flag_t](#_ZH-CN_TOPIC_0000002489752740-chtext)<a id="_ZH-CN_TOPIC_0000002489752740-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2487,13 +2524,15 @@ typedef union urma_jfc_flag {
     struct {
         uint32_t lock_free : 1;
         uint32_t jfc_inline : 1;
-        uint32_t reserved : 30;
+        uint32_t non_blocking : 1;
+        uint32_t has_drv_ext : 1;
+        uint32_t reserved : 28;
     } bs;
     uint32_t value;
 } urma_jfc_flag_t;
 ```
 
-8.  urma_jfce_t
+8.  [urma_jfce_t](#_ZH-CN_TOPIC_0000002489752796-chtext)<a id="_ZH-CN_TOPIC_0000002489752796-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2505,7 +2544,7 @@ typedef struct urma_jfce {
 } urma_jfce_t;
 ```
 
-9.  urma_jfc_t
+9.  [urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext)<a id="_ZH-CN_TOPIC_0000002521872513-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2522,9 +2561,9 @@ typedef struct urma_jfc {
 } urma_jfc_t;
 ```
 
-10. urma_jfc_id_t
+10. [urma_jfc_id_t](#_ZH-CN_TOPIC_0000002521992525-chtext)<a id="_ZH-CN_TOPIC_0000002521992525-chtext"></a>
 
-typedef struct urma_jetty_id_t urma_jfc_id_t;
+typedef struct [urma_jetty_id](#_ZH-CN_TOPIC_0000002492112454-chtext) urma_jfc_id_t;
 
 ##### 2.3.1.1.2 urma_modify_jfc
 
@@ -2534,7 +2573,7 @@ typedef struct urma_jetty_id_t urma_jfc_id_t;
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jfc(urma_jfc_t *jfc, [3.3.1.1.2](#23112-urma_modify_jfc) [urma_modify_jfc](#23112-urma_modify_jfc) *attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc, urma_jfc_attr_t *attr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2585,7 +2624,7 @@ typedef enum urma_jfc_attr_mask {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfc(urma_jfc_t *jfc);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2617,7 +2656,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfc_batch(urma_jfc_t **jfc_arr, int jfc_num, urma_jfc_t **bad_jfc);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfc_batch([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) **jfc_arr, int jfc_num, urma_jfc_t **bad_jfc);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2815,7 +2854,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-urma_jfce_t *urma_create_jfce(urma_context_t *ctx);
+[urma_jfce_t](#_ZH-CN_TOPIC_0000002489752796-chtext) *urma_create_jfce([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2839,7 +2878,7 @@ Return: the address of created jfce, not NULL on success, NULL on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfce(urma_jfce_t *jfce);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfce([urma_jfce_t](#_ZH-CN_TOPIC_0000002489752796-chtext) *jfce);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2869,7 +2908,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_async_event(urma_context_t *ctx, urma_async_event_t *event);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_async_event([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_async_event_t](#_ZH-CN_TOPIC_0000002489752798-chtext) *event);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2887,7 +2926,7 @@ Return: 0 on success, other value on error
 
 Return: 0 on success and `event` is valid, `URMA_EAGAIN` when the provider reports that no asynchronous event is currently available, other value on error.
 
-6.  urma_async_event_t
+6.  [urma_async_event_t](#_ZH-CN_TOPIC_0000002489752798-chtext)<a id="_ZH-CN_TOPIC_0000002489752798-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -2909,7 +2948,7 @@ typedef struct urma_async_event {
 } urma_async_event_t;
 ```
 
-7.  urma_async_event_type_t
+7.  [urma_async_event_type_t](#_ZH-CN_TOPIC_0000002521872571-chtext)<a id="_ZH-CN_TOPIC_0000002521872571-chtext"></a>
 
 定义文件: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
 
@@ -2939,7 +2978,7 @@ typedef enum urma_async_event_type {
 
 2.  原型
 
-void urma_ack_async_event(urma_async_event_t *event);
+void urma_ack_async_event([urma_async_event_t](#_ZH-CN_TOPIC_0000002489752798-chtext) *event);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2969,7 +3008,7 @@ Return: void
 
 2.  原型
 
-urma_jfs_t *urma_create_jfs(urma_context_t *ctx, urma_jfs_cfg_t *jfs_cfg);
+[urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *urma_create_jfs([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jfs_cfg_t](#_ZH-CN_TOPIC_0000002521992529-chtext) *jfs_cfg);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -2987,7 +3026,7 @@ urma_jfs_t *urma_create_jfs(urma_context_t *ctx, urma_jfs_cfg_t *jfs_cfg);
 
 Return: the handle of created jfs, not NULL on success, NULL on error.
 
-6.  urma_jfs_cfg_t
+6.  [urma_jfs_cfg_t](#_ZH-CN_TOPIC_0000002521992529-chtext)<a id="_ZH-CN_TOPIC_0000002521992529-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3018,7 +3057,7 @@ typedef struct urma_jfs_cfg {
 
 err_timeout取值范围0\~31，实际超时值计算方法：Timeout=4.096us*（2^ err_timeout）
 
-7.  urma_jfs_flag_t
+7.  [urma_jfs_flag_t](#_ZH-CN_TOPIC_0000002489912722-chtext)<a id="_ZH-CN_TOPIC_0000002489912722-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3067,7 +3106,7 @@ typedef enum urma_order_type {
 } urma_order_type_t;
 ```
 
-9.  urma_jfs_t
+9.  [urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext)<a id="_ZH-CN_TOPIC_0000002489752746-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3083,9 +3122,11 @@ typedef struct urma_jfs {
 } urma_jfs_t;
 ```
 
-10. urma_jfs_id_t
+> 说明：上述结构体定义未列出 `urma_jfs_opt` 成员；当前实现会访问 `jfs->urma_jfs_opt.is_actived` 和 `jfs->urma_jfs_opt.jfs_opt_mask`。
 
-typedef struct urma_jetty_id_t urma_jfs_id_t;
+10. [urma_jfs_id_t](#_ZH-CN_TOPIC_0000002521872519-chtext)<a id="_ZH-CN_TOPIC_0000002521872519-chtext"></a>
+
+typedef struct [urma_jetty_id](#_ZH-CN_TOPIC_0000002492112454-chtext) urma_jfs_id_t;
 
 ##### 2.3.1.4.2 urma_modify_jfs
 
@@ -3095,7 +3136,7 @@ typedef struct urma_jetty_id_t urma_jfs_id_t;
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jfs(urma_jfs_t *jfs, urma_jfs_attr_t *attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_jfs_attr_t](#_ZH-CN_TOPIC_0000002489912724-chtext) *attr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3115,7 +3156,7 @@ typedef struct urma_jetty_id_t urma_jfs_id_t;
 
 Return: 0 on success, `URMA_FAIL` when a concurrent modification cannot obtain exclusive JFS access in the current UDMA provider, other value on error.
 
-6.  urma_jfs_attr_t
+6.  [urma_jfs_attr_t](#_ZH-CN_TOPIC_0000002489912724-chtext)<a id="_ZH-CN_TOPIC_0000002489912724-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3136,7 +3177,7 @@ typedef enum urma_jfs_attr_mask {
 } urma_jfs_attr_mask_t;
 ```
 
-8.  urma_jfs_state_t
+8.  [urma_jfs_state_t](#_ZH-CN_TOPIC_0000002521872521-chtext)<a id="_ZH-CN_TOPIC_0000002521872521-chtext"></a>
 
 typedef urma_jetty_state_t urma_jfs_state_t;
 
@@ -3148,7 +3189,7 @@ typedef urma_jetty_state_t urma_jfs_state_t;
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_jfs(urma_jfs_t *jfs, urma_jfs_cfg_t *cfg, urma_jfs_attr_t *attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_jfs_cfg_t](#_ZH-CN_TOPIC_0000002521992529-chtext) *cfg, [urma_jfs_attr_t](#_ZH-CN_TOPIC_0000002489912724-chtext) *attr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3176,7 +3217,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfs(urma_jfs_t *jfs);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3204,7 +3245,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfs_batch(urma_jfs_t **jfs_arr, int jfs_num, urma_jfs_t **bad_jfs);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfs_batch([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) **jfs_arr, int jfs_num, urma_jfs_t **bad_jfs);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3240,7 +3281,7 @@ Return: 0 on success, EINVAL on invalid parameter, other value on other batch de
 
 2.  原型
 
-int urma_flush_jfs(urma_jfs_t *jfs, int cr_cnt, [3.4.2.1.1](#24211-urma_cr_t) [urma_cr_t](#24211-urma_cr_t) *cr);
+int urma_flush_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, int cr_cnt, [3.4.2.1.1](#24211-urma_cr_t) [urma_cr_t](#24211-urma_cr_t) *cr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3282,7 +3323,7 @@ urma_status_t urma_alloc_jfs(urma_context_t *urma_ctx, urma_jfs_cfg_t *cfg, urma
 
 4.  参数
 
-@param[in] [Required] ctx: the urma context created before;
+@param[in] [Required] urma_ctx: the urma context created before;
 
 @param[in] [Required] cfg: configuration of jfs;
 
@@ -3434,7 +3475,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-urma_jfr_t *urma_create_jfr(urma_context_t *ctx, urma_jfr_cfg_t *jfr_cfg);
+[urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *urma_create_jfr([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jfr_cfg_t](#_ZH-CN_TOPIC_0000002489752752-chtext) *jfr_cfg);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3452,7 +3493,7 @@ urma_jfr_t *urma_create_jfr(urma_context_t *ctx, urma_jfr_cfg_t *jfr_cfg);
 
 Return: the handle of created jfr, not NULL on success, NULL on error.
 
-6.  urma_jfr_cfg_t
+6.  [urma_jfr_cfg_t](#_ZH-CN_TOPIC_0000002489752752-chtext)<a id="_ZH-CN_TOPIC_0000002489752752-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3508,7 +3549,7 @@ min_rnr_timer的值对应的时间定义如下：
 
 5'b01111 :1.92ms 5'b11111 :491.52ms
 
-7.  urma_jfr_flag_t
+7.  [urma_jfr_flag_t](#_ZH-CN_TOPIC_0000002521872525-chtext)<a id="_ZH-CN_TOPIC_0000002521872525-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3534,7 +3575,7 @@ typedef union urma_jfr_flag {
 } urma_jfr_flag_t;
 ```
 
-8.  urma_transport_mode_t
+8.  [urma_transport_mode_t](#_ZH-CN_TOPIC_0000002521992519-chtext)<a id="_ZH-CN_TOPIC_0000002521992519-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3546,7 +3587,7 @@ typedef enum urma_transport_mode {
 } urma_transport_mode_t;
 ```
 
-9.  urma_jfr_t
+9.  [urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext)<a id="_ZH-CN_TOPIC_0000002521992537-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3559,12 +3600,13 @@ typedef struct urma_jfr {
     pthread_mutex_t event_mutex;
     pthread_cond_t event_cond;
     uint32_t async_events_acked;
+    urma_jfr_opt_t urma_jfr_opt;
 } urma_jfr_t;
 ```
 
-10. urma_jfr_id_t
+10. [urma_jfr_id_t](#_ZH-CN_TOPIC_0000002489912730-chtext)<a id="_ZH-CN_TOPIC_0000002489912730-chtext"></a>
 
-typedef urma_jetty_id_t urma_jfr_id_t;
+typedef [urma_jetty_id_t](#_ZH-CN_TOPIC_0000002492112454-chtext) urma_jfr_id_t;
 
 ##### 2.3.1.5.2 urma_modify_jfr
 
@@ -3574,7 +3616,7 @@ typedef urma_jetty_id_t urma_jfr_id_t;
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jfr(urma_jfr_t *jfr, urma_jfr_attr_t *attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521872527-chtext) *attr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3594,7 +3636,7 @@ typedef urma_jetty_id_t urma_jfr_id_t;
 
 Return: 0 on success, `URMA_FAIL` when a concurrent modification cannot obtain exclusive JFR access in the current UDMA provider, other value on error.
 
-6.  urma_jfr_attr_t
+6.  [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521872527-chtext)<a id="_ZH-CN_TOPIC_0000002521872527-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3617,7 +3659,7 @@ typedef enum urma_jfr_attr_mask {
 } urma_jfr_attr_mask_t;
 ```
 
-8.  urma_jfr_state_t
+8.  [urma_jfr_state_t](#_ZH-CN_TOPIC_0000002489912732-chtext)<a id="_ZH-CN_TOPIC_0000002489912732-chtext"></a>
 
 定义文件: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
 
@@ -3637,7 +3679,7 @@ typedef enum urma_jfr_state {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_jfr(urma_jfr_t *jfr, urma_jfr_cfg_t *cfg, urma_jfr_attr_t *attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_cfg_t](#_ZH-CN_TOPIC_0000002489752752-chtext) *cfg, [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521872527-chtext) *attr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3665,7 +3707,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfr(urma_jfr_t *jfr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3695,7 +3737,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfr_batch(urma_jfr_t **jfr_arr, int jfr_num, urma_jfr_t **bad_jfr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfr_batch([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) **jfr_arr, int jfr_num, urma_jfr_t **bad_jfr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3731,7 +3773,7 @@ Return: 0 on success, EINVAL on invalid parameter, other value on other batch de
 
 2.  原型
 
-urma_target_jetty_t *urma_import_jfr(urma_context_t *ctx, urma_rjfr_t *rjfr, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value);
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jfr([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjfr_t](#_ZH-CN_TOPIC_0000002489752758-chtext) *rjfr, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3739,19 +3781,23 @@ urma_target_jetty_t *urma_import_jfr(urma_context_t *ctx, urma_rjfr_t *rjfr, [3.
 
 导入远端JFR信息，包括注册其token到本地。
 
+![](figures/urma_notice.png)
+
+多进程并发建链时，当前urma_import_jfr接口urma默认开启tp复用，如果进程unimport_jfr过快有可能导致复用失败；如果是复用失败，urma侧会返回-EAGAIN错误码，用户可以选择有限次重试，来尝试解决此问题，复用失败不会影响重试import的成功性。
+
 4.  参数
 
 @param[in] [Required] ctx: the urma context created before;
 
 @param[in] [Required] rjfr: the information of remote jfr to import into user node, trans_mode required, trans_mode same to create_jfr trans_mode;
 
-@param[in] [Required] token_value: token_valueto put into output jetty/protection table;
+@param[in] [Required] token_value: token to put into output jetty/protection table;
 
 5.  返回值
 
 Return: the address of target jfr, not NULL on success, NULL on error.
 
-6.  urma_rjfr_t
+6.  [urma_rjfr_t](#_ZH-CN_TOPIC_0000002489752758-chtext)<a id="_ZH-CN_TOPIC_0000002489752758-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3764,7 +3810,7 @@ typedef struct urma_rjfr {
 } urma_rjfr_t;
 ```
 
-7.  urma_import_jetty_flag_t
+7.  [urma_import_jetty_flag_t](#_ZH-CN_TOPIC_0000002491952470-chtext)<a id="_ZH-CN_TOPIC_0000002491952470-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3779,13 +3825,16 @@ typedef union urma_import_jetty_flag {
         /* (0x4): UNO, unreliable non ordering */
         uint32_t share_tp : 1; /* 1: shared tp; 0: non-shared tp. When rc mode is not ta dst ordering,
         this flag can only be set to 0. */
-        uint32_t reserved : 20;
+        uint32_t has_drv_ext : 1; /* Driver-defined behavior for import_jetty, such as affinity control. */
+        uint32_t has_user_info : 1; /* 0: no extension data.
+                                       1: extension data is appended after urma_rjetty_t. */
+        uint32_t reserved : 18;
     } bs;
     uint32_t value;
 } urma_import_jetty_flag_t;
 ```
 
-8.  urma_tp_type_t
+8.  [urma_tp_type_t](#_ZH-CN_TOPIC_0000002524152199-chtext)<a id="_ZH-CN_TOPIC_0000002524152199-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3797,7 +3846,7 @@ typedef enum urma_tp_type {
 } urma_tp_type_t;
 ```
 
-9.  urma_target_jetty_t
+9.  [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext)<a id="_ZH-CN_TOPIC_0000002521992545-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3815,7 +3864,7 @@ typedef struct urma_target_jetty {
 } urma_target_jetty_t;
 ```
 
-10. urma_jetty_id_t
+10. [urma_jetty_id_t](#_ZH-CN_TOPIC_0000002492112454-chtext)<a id="_ZH-CN_TOPIC_0000002492112454-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3827,7 +3876,7 @@ typedef struct urma_jetty_id {
 } urma_jetty_id_t;
 ```
 
-11. urma_tp_t
+11. [urma_tp_t](#_ZH-CN_TOPIC_0000002489912738-chtext)<a id="_ZH-CN_TOPIC_0000002489912738-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3837,7 +3886,7 @@ typedef struct urma_tp {
 } urma_tp_t;
 ```
 
-12. urma_target_type_t
+12. [urma_target_type_t](#_ZH-CN_TOPIC_0000002489752762-chtext)<a id="_ZH-CN_TOPIC_0000002489752762-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3849,7 +3898,7 @@ typedef enum urma_target_type {
 } urma_target_type_t;
 ```
 
-13. urma_jetty_grp_policy_t
+13. [urma_jetty_grp_policy_t](#_ZH-CN_TOPIC_0000002524072165-chtext)<a id="_ZH-CN_TOPIC_0000002524072165-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3868,13 +3917,19 @@ typedef enum urma_jetty_grp_policy {
 
 2.  原型
 
-urma_target_jetty_t *urma_import_jfr_ex(urma_context_t *ctx, urma_rjfr_t *rjfr, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, urma_import_jfr_ex_cfg_t *cfg);
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jfr_ex([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjfr_t](#_ZH-CN_TOPIC_0000002489752758-chtext) *rjfr, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, [urma_import_jfr_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872535-chtext) *cfg);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
 [3.3.1.5.6](#23156-urma_import_jfr) [urma_import_jfr](#23156-urma_import_jfr)()扩展接口，增加入参urma_import_jfr_ex_cfg_t *cfg。
+
+![](figures/urma_notice.png)
+
+使用流程约束：感知TP的用户在调用[3.3.1.5.8](#23158-urma_unimport_jfr) [urma_unimport_jfr](#23158-urma_unimport_jfr)之后，不能直接调用本接口，必须重新调用[3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jfr_ex](#23157-urma_import_jfr_ex)的流程，详见[1.3.1](#131-一般约束) [一般约束](#131-一般约束)。
+
+如果import_jfr_ex失败，urma并不清楚用户是否会重试，也会统一释放tp资源，防止资源泄露。因此，如果import_jfr_ex接口失败，仍需重新调用urma_get_tp_list接口获取tp资源，再执行import_jfr_ex接口。
 
 4.  参数
 
@@ -3890,11 +3945,11 @@ urma_target_jetty_t *urma_import_jfr_ex(urma_context_t *ctx, urma_rjfr_t *rjfr, 
 
 Return: the address of target jfr, not NULL on success, NULL on error
 
-6.  urma_import_jfr_ex_cfg_t
+6.  [urma_import_jfr_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872535-chtext)<a id="_ZH-CN_TOPIC_0000002521872535-chtext"></a>
 
-typedef struct urma_active_tp_cfg_t urma_import_jfr_ex_cfg_t;
+typedef struct [urma_active_tp_cfg_t](#_ZH-CN_TOPIC_0000002525470775-chtext) urma_import_jfr_ex_cfg_t;
 
-7.  urma_active_tp_cfg_t
+7.  [urma_active_tp_cfg_t](#_ZH-CN_TOPIC_0000002525470775-chtext)<a id="_ZH-CN_TOPIC_0000002525470775-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3907,7 +3962,7 @@ typedef struct urma_active_tp_cfg {
 } urma_active_tp_cfg_t;
 ```
 
-8.  urma_active_tp_attr_t
+8.  [urma_active_tp_attr_t](#_ZH-CN_TOPIC_0000002528696683-chtext)<a id="_ZH-CN_TOPIC_0000002528696683-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -3927,7 +3982,7 @@ typedef struct urma_active_tp_attr {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_jfr(urma_target_jetty_t *target_jfr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_jfr([urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *target_jfr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -3943,6 +3998,10 @@ unimport远端JFR。操作成功后，进程不可访问这个远端JFR。
 
 由调用者保证参数target_jfr来自[3.3.1.5.6](#23156-urma_import_jfr) [urma_import_jfr](#23156-urma_import_jfr)接口返回，参数内部指针等合法性由这些接口保证，本接口不再重复进行校验；否则可能导致调用者进程异常退出。
 
+![](figures/urma_notice.png)
+
+使用流程约束：感知TP的用户在调用本接口之后，不能直接调用[3.3.1.5.7](#23157-urma_import_jfr_ex) [urma_import_jfr_ex](#23157-urma_import_jfr_ex)，必须重新调用[3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jfr_ex](#23157-urma_import_jfr_ex)的流程，详见[1.3.1](#131-一般约束) [一般约束](#131-一般约束)。直接调用[urma_import_jfr](#23156-urma_import_jfr)的不感知用户没有该限制。
+
 5.  返回值
 
 Return: 0 on success, other value on error.
@@ -3955,13 +4014,13 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_advise_jfr(urma_jfs_t *jfs, urma_target_jetty_t *tjfr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_advise_jfr([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjfr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
-构造JFS与远端JFR之间的传输通道。
+构造JFS与远端JFR之间的传输通道。JFS和target JFR必须均为RM传输模式。对于UB传输设备，本接口不调用provider操作并返回URMA_SUCCESS。
 
 4.  参数
 
@@ -3971,7 +4030,7 @@ Return: 0 on success, other value on error.
 
 5.  返回值
 
-Return: 0 on success, URMA_EEXIST if the jfr has been advised, other value on error.
+Return: 0 on success, URMA_EEXIST if the jfr has been advised by the provider, URMA_EINVAL on invalid parameters or unsupported provider operation, other value on error.
 
 ##### 2.3.1.5.10 urma_advise_jfr_async
 
@@ -3981,13 +4040,13 @@ Return: 0 on success, URMA_EEXIST if the jfr has been advised, other value on er
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_advise_jfr_async(urma_jfs_t *jfs, urma_target_jetty_t *tjfr, urma_advise_async_cb_func cb_fun, void *cb_arg);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_advise_jfr_async([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjfr, urma_advise_async_cb_func cb_fun, void *cb_arg);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
-[3.3.1.5.9](#23159-urma_advise_jfr) [urma_advise_jfr](#23159-urma_advise_jfr)的异步版本，构造JFS与远端JFR之间的传输通道。
+[3.3.1.5.9](#23159-urma_advise_jfr) [urma_advise_jfr](#23159-urma_advise_jfr)的异步版本，构造JFS与远端JFR之间的传输通道。JFS和target JFR必须均为RM传输模式，并且属于同一个URMA context。对于UB传输设备，本接口不调用provider操作并返回URMA_SUCCESS。
 
 4.  参数
 
@@ -4001,11 +4060,11 @@ Return: 0 on success, URMA_EEXIST if the jfr has been advised, other value on er
 
 5.  返回值
 
-Return: 0 on success, URMA_EEXIST if the jfr has been advised, other value on error.
+Return: 0 on success, URMA_EEXIST if the jfr has been advised by the provider, URMA_EINVAL on invalid parameters or unsupported provider operation, other value on error.
 
 ![](figures/urma_notice.png)
 
-用户必须定义回调函数处理异步结果，异步响应会调用cb_fun并传入处理结果。
+用户必须定义非NULL的回调函数和回调参数处理异步结果，异步响应会调用cb_fun并传入处理结果。
 
 ##### 2.3.1.5.11 urma_unadvise_jfr
 
@@ -4015,13 +4074,13 @@ Return: 0 on success, URMA_EEXIST if the jfr has been advised, other value on er
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unadvise_jfr(urma_jfs_t *jfs, urma_target_jetty_t *tjfr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unadvise_jfr([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjfr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
-断开JFS与远端JFR之间的传输通道，可选优化接口。
+断开JFS与远端JFR之间的传输通道，可选优化接口。对于UB传输设备，本接口不调用provider操作并返回URMA_SUCCESS。
 
 4.  参数
 
@@ -4031,7 +4090,7 @@ Return: 0 on success, URMA_EEXIST if the jfr has been advised, other value on er
 
 5.  返回值
 
-Return: 0 on success, other value on error.
+Return: 0 on success, URMA_EINVAL on invalid parameters or unsupported provider operation, other value on error.
 
 ##### urma_alloc_jfr
 
@@ -4203,7 +4262,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-urma_jetty_t *urma_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cfg);
+[urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *urma_create_jetty([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jetty_cfg_t](#_ZH-CN_TOPIC_0000002489752766-chtext) *jetty_cfg);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4229,7 +4288,7 @@ urma_jetty_t *urma_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cfg
 
 Return: the handle of created jetty, not NULL on success, NULL on error.
 
-6.  urma_jetty_cfg_t
+6.  [urma_jetty_cfg_t](#_ZH-CN_TOPIC_0000002489752766-chtext)<a id="_ZH-CN_TOPIC_0000002489752766-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -4252,7 +4311,7 @@ typedef struct urma_jetty_cfg {
 } urma_jetty_cfg_t;
 ```
 
-7.  urma_jetty_flag_t
+7.  [urma_jetty_flag_t](#_ZH-CN_TOPIC_0000002521872541-chtext)<a id="_ZH-CN_TOPIC_0000002521872541-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -4271,7 +4330,7 @@ typedef union urma_jetty_flag {
 
 UB设备只支持share_jfr指定为URMA_SHARE \_JFR.
 
-8.  urma_jetty_grp_t
+8.  [urma_jetty_grp_t](#_ZH-CN_TOPIC_0000002524152201-chtext)<a id="_ZH-CN_TOPIC_0000002524152201-chtext"></a>
 
 ```c
 struct urma_jetty_grp {
@@ -4288,7 +4347,7 @@ struct urma_jetty_grp {
 };
 ```
 
-9.  urma_jetty_grp_cfg_t
+9.  [urma_jetty_grp_cfg_t](#_ZH-CN_TOPIC_0000002527065929-chtext)<a id="_ZH-CN_TOPIC_0000002527065929-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -4304,7 +4363,7 @@ typedef struct urma_jetty_grp_cfg {
 } urma_jetty_grp_cfg_t;
 ```
 
-10. urma_jetty_grp_flag_t
+10. [urma_jetty_grp_flag_t](#_ZH-CN_TOPIC_0000002521872565-chtext)<a id="_ZH-CN_TOPIC_0000002521872565-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -4322,21 +4381,21 @@ typedef union urma_jetty_grp_flag {
 } urma_jetty_grp_flag_t;
 ```
 
-11. urma_jetty_t
+11. [urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext)<a id="_ZH-CN_TOPIC_0000002489912746-chtext"></a>
 
 ```c
-struct urma_jetty_grp {
-    urma_context_t *urma_ctx;
-    urma_jetty_id_t jetty_grp_id;
-    urma_jetty_grp_cfg_t cfg;
-    uint32_t jetty_cnt;
-    urma_jetty_t **jetty_list;
-    pthread_mutex_t list_mutex;
-    uint64_t handle; /* use to quickly get uobj of jetty group in kernel module */
+typedef struct urma_jetty {
+    urma_context_t *urma_ctx;          /* [Private] point to urma context. */
+    urma_jetty_id_t jetty_id;          /* [Public] see urma_jetty_id. */
+    urma_target_jetty_t *remote_jetty; /* [Private] Only valid for connection mode Jetty.
+                                          After the bind succeeds, the pointer is not null. */
+    urma_jetty_cfg_t jetty_cfg;        /* [Public] storage jetty config. */
+    uint64_t handle;
     pthread_mutex_t event_mutex;
     pthread_cond_t event_cond;
     uint32_t async_events_acked;
-};
+    urma_jetty_opt_t urma_jetty_opt;
+} urma_jetty_t;
 ```
 
 ##### 2.3.1.6.2 urma_modify_jetty
@@ -4347,7 +4406,7 @@ struct urma_jetty_grp {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jetty(urma_jetty_t *jetty, urma_jetty_attr_t *attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_jetty_attr_t](#_ZH-CN_TOPIC_0000002521872543-chtext) *attr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4371,7 +4430,7 @@ UB设备的Jetty只支持使用共享JFR，不支持修改Jetty水线。
 
 Return: 0 on success, `URMA_FAIL` when a concurrent modification cannot obtain exclusive Jetty access in the current UDMA provider, other value on error.
 
-6.  urma_jetty_attr_t
+6.  [urma_jetty_attr_t](#_ZH-CN_TOPIC_0000002521872543-chtext)<a id="_ZH-CN_TOPIC_0000002521872543-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -4383,7 +4442,7 @@ typedef struct urma_jetty_attr {
 } urma_jetty_attr_t;
 ```
 
-7.  ?.2.urma_jetty_attr_mask_t
+7.  urma_jetty_attr_mask_t
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -4394,7 +4453,7 @@ typedef enum urma_jetty_attr_mask {
 } urma_jetty_attr_mask_t;
 ```
 
-8.  urma_jetty_state_t
+8.  [urma_jetty_state_t](#_ZH-CN_TOPIC_0000002489912748-chtext)<a id="_ZH-CN_TOPIC_0000002489912748-chtext"></a>
 
 定义文件: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
 
@@ -4415,7 +4474,7 @@ typedef enum urma_jetty_state {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_jetty(urma_jetty_t *jetty, urma_jetty_cfg_t *cfg, urma_jetty_attr_t *attr)
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_jetty_cfg_t](#_ZH-CN_TOPIC_0000002489752766-chtext) *cfg, [urma_jetty_attr_t](#_ZH-CN_TOPIC_0000002521872543-chtext) *attr)
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4447,7 +4506,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jetty(urma_jetty_t *jetty);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4471,7 +4530,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jetty_batch(urma_jetty_t **jetty_arr, int jetty_num, urma_jetty_t **bad_jetty);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jetty_batch([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) **jetty_arr, int jetty_num, urma_jetty_t **bad_jetty);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4507,7 +4566,7 @@ Return: 0 on success, EINVAL on invalid parameter, other value on other batch de
 
 2.  原型
 
-urma_target_jetty_t *urma_import_jetty(urma_context_t *ctx, urma_rjetty_t *rjetty, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value);
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jetty([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4518,6 +4577,10 @@ urma_target_jetty_t *urma_import_jetty(urma_context_t *ctx, urma_rjetty_t *rjett
 支持无连接类型的jetty和连接类型的jetty进行导入操作，导入操作不会和本地的某个jetty建立连接关系。
 
 支持多线程操作重入操作。
+
+![](figures/urma_notice.png)
+
+多进程并发建链时，当前urma_import_jetty接口urma默认开启tp复用，如果进程unimport_jetty过快有可能导致复用失败；如果是复用失败，urma侧会返回-EAGAIN错误码，用户可以选择有限次重试，来尝试解决此问题，复用失败不会影响重试import的成功性。
 
 4.  参数
 
@@ -4535,7 +4598,7 @@ Return: the address of target jetty, not NULL on success, NULL on error.
 
 ubcore等待UVS的最大响应时间为30s，如果import任务发送给UVS后30秒内得不到响应，就会返回import失败给用户。
 
-6.  urma_rjetty_t
+6.  [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext)<a id="_ZH-CN_TOPIC_0000002489912752-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -4558,13 +4621,17 @@ typedef struct urma_rjetty {
 
 2.  原型
 
-urma_target_jetty_t *urma_import_jetty_ex(urma_context_t *ctx, urma_rjetty_t *rjetty, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, urma_import_jetty_ex_cfg_t *cfg);
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jetty_ex([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, [urma_import_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872549-chtext) *cfg);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
-[3.3.1.6.6](#23166-urma_import_jetty) [urma_import_jetty](#23166-urma_import_jetty)的扩展接口，增加参数urma_import_jetty_ex_cfg_t *cfg。
+[3.3.1.6.6](#23166-urma_import_jetty) [urma_import_jetty](#23166-urma_import_jetty)的扩展接口，增加参数[urma_import_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872549-chtext) *cfg。
+
+![](figures/urma_notice.png)
+
+使用流程约束：感知TP的用户在调用[3.3.1.6.8](#23168-urma_unimport_jetty) [urma_unimport_jetty](#23168-urma_unimport_jetty)之后，不能直接调用本接口，必须重新调用[3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jetty_ex](#23167-urma_import_jetty_ex)的流程，详见[1.3.1](#131-一般约束) [一般约束](#131-一般约束)。
 
 4.  参数
 
@@ -4580,9 +4647,9 @@ urma_target_jetty_t *urma_import_jetty_ex(urma_context_t *ctx, urma_rjetty_t *rj
 
 Return: the address of target jetty, not NULL on success, NULL on error.
 
-6.  urma_import_jetty_ex_cfg_t
+6.  [urma_import_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872549-chtext)<a id="_ZH-CN_TOPIC_0000002521872549-chtext"></a>
 
-typedef struct urma_active_tp_cfg_t urma_import_jetty_ex_cfg_t;
+typedef struct [urma_active_tp_cfg](#_ZH-CN_TOPIC_0000002525470775-chtext) urma_import_jetty_ex_cfg_t;
 
 ##### 2.3.1.6.8 urma_unimport_jetty
 
@@ -4592,7 +4659,7 @@ typedef struct urma_active_tp_cfg_t urma_import_jetty_ex_cfg_t;
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_jetty(urma_target_jetty_t *tjetty);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_jetty([urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4608,6 +4675,12 @@ unimport远端Jetty信息。操作成功后，进程不可访问这个远端jett
 
 由调用者保证参数tjetty来自[3.3.1.6.6](#23166-urma_import_jetty) [urma_import_jetty](#23166-urma_import_jetty)接口返回，参数内部指针等合法性由这些接口保证，本接口不再重复进行校验；否则可能导致调用者进程异常退出。
 
+![](figures/urma_notice.png)
+
+使用流程约束：感知TP的用户在调用本接口之后，不能直接调用[3.3.1.6.7](#23167-urma_import_jetty_ex) [urma_import_jetty_ex](#23167-urma_import_jetty_ex)，必须重新调用[3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jetty_ex](#23167-urma_import_jetty_ex)的流程，详见[1.3.1](#131-一般约束) [一般约束](#131-一般约束)。直接调用[urma_import_jetty](#23166-urma_import_jetty)的不感知用户没有该限制。
+
+如果import_jetty_ex失败，urma并不清楚用户是否会重试，也会统一释放tp资源，防止资源泄露。因此，如果import_jetty_ex接口失败，仍需重新调用urma_get_tp_list接口获取tp资源，再执行import_jetty_ex接口。
+
 5.  返回值
 
 Return: 0 on success, other value on error.
@@ -4620,7 +4693,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_advise_jetty(urma_jetty_t *jetty, urma_target_jetty_t *tjetty);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_advise_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4650,7 +4723,7 @@ Return: 0 on success, URMA_EEXIST if the jetty has been advised, other value on 
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unadvise_jetty(urma_jetty_t *jetty, urma_target_jetty_t *tjetty);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unadvise_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4676,7 +4749,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_bind_jetty(urma_jetty_t *jetty, urma_target_jetty_t *tjetty)
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_bind_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty)
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4693,6 +4766,10 @@ Return: 0 on success, other value on error.
 3\. 连接成功后，从Jetty发出的所有消息将发送到tjetty指定的节点。
 
 4\. 支持多线程操作重入操作。
+
+![](figures/urma_notice.png)
+
+多进程并发建链时，当前urma_bind_jetty接口urma默认开启tp复用，如果进程unbind_jetty过快有可能导致复用失败；如果是复用失败，urma侧会返回-EAGAIN错误码，用户可以选择有限次重试，来尝试解决此问题，复用失败不会影响重试import的成功性。
 
 4.  参数
 
@@ -4720,13 +4797,19 @@ Return: 0 on success, URMA_EEXIST if the jetty has been binded, other value on e
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_bind_jetty_ex(urma_jetty_t *jetty, urma_target_jetty_t *tjetty, urma_bind_jetty_ex_cfg_t *cfg);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_bind_jetty_ex([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty, [urma_bind_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002524072167-chtext) *cfg);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
-[3.3.1.6.9](#231611-urma_bind_jetty) [urma_bind_jetty](#231611-urma_bind_jetty)扩展接口，增加参数urma_bind_jetty_ex_cfg_t *cfg。
+[3.3.1.6.11](#231611-urma_bind_jetty) [urma_bind_jetty](#231611-urma_bind_jetty)扩展接口，增加参数urma_bind_jetty_ex_cfg_t *cfg。
+
+![](figures/urma_notice.png)
+
+使用流程约束：感知TP的用户在调用[3.3.1.6.13](#231613-urma_unbind_jetty) [urma_unbind_jetty](#231613-urma_unbind_jetty)之后，不能直接调用本接口，必须重新调用[3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_bind_jetty_ex](#231612-urma_bind_jetty_ex)的流程，详见[1.3.1](#131-一般约束) [一般约束](#131-一般约束)。
+
+如果bind_jetty_ex失败，urma并不清楚用户是否会重试，也会统一释放tp资源，防止资源泄露。因此，如果bind_jetty_ex接口失败，仍需重新调用urma_get_tp_list接口获取tp资源，再执行bind_jetty_ex接口。
 
 4.  参数
 
@@ -4740,9 +4823,9 @@ Return: 0 on success, URMA_EEXIST if the jetty has been binded, other value on e
 
 Return: 0 on success, URMA_EEXIST if the jetty has been binded, other value on error.
 
-6.  urma_bind_jetty_ex_cfg_t
+6.  [urma_bind_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002524072167-chtext)<a id="_ZH-CN_TOPIC_0000002524072167-chtext"></a>
 
-typedef struct urma_active_tp_cfg_t urma_bind_jetty_ex_cfg_t;
+typedef struct [urma_active_tp_cfg](#_ZH-CN_TOPIC_0000002525470775-chtext) urma_bind_jetty_ex_cfg_t;
 
 ##### 2.3.1.6.13 urma_unbind_jetty
 
@@ -4752,7 +4835,7 @@ typedef struct urma_active_tp_cfg_t urma_bind_jetty_ex_cfg_t;
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unbind_jetty(urma_jetty_t *jetty)
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unbind_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty)
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4767,6 +4850,10 @@ typedef struct urma_active_tp_cfg_t urma_bind_jetty_ex_cfg_t;
 2\. 解绑定成功后，Jetty无法发送任何消息，需等待重新和某个target Jetty建立新的绑定关系，才可以通过该Jetty发送消息。
 
 3\. 支持多线程操作重入操作
+
+![](figures/urma_notice.png)
+
+使用流程约束：感知TP的用户在调用本接口之后，不能直接调用[3.3.1.6.12](#231612-urma_bind_jetty_ex) [urma_bind_jetty_ex](#231612-urma_bind_jetty_ex)，必须重新调用[3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_bind_jetty_ex](#231612-urma_bind_jetty_ex)的流程，详见[1.3.1](#131-一般约束) [一般约束](#131-一般约束)。直接调用[urma_bind_jetty](#231611-urma_bind_jetty)的不感知用户没有该限制。
 
 4.  参数
 
@@ -4784,7 +4871,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-int urma_flush_jetty(urma_jetty_t *jetty, int cr_cnt, [3.4.2.1.1](#24211-urma_cr_t) [urma_cr_t](#24211-urma_cr_t) *cr);
+int urma_flush_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, int cr_cnt, [3.4.2.1.1](#24211-urma_cr_t) [urma_cr_t](#24211-urma_cr_t) *cr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4808,7 +4895,7 @@ Return: the number of CR returned, 0 means no CR returned, -1 on error.
 
 若执行成功，则出参cr status为URMA_CR_WR_FLUSH_ERR。
 
-##### 2.3.1.6.15 urma_import_jetty_async
+##### 2.3.1.6.15 urma_get_rjetty
 
 1.  头文件
 
@@ -4816,7 +4903,63 @@ Return: the number of CR returned, 0 means no CR returned, -1 on error.
 
 2.  原型
 
-urma_target_jetty_t *urma_import_jetty_async(urma_notifier_t *notifier, const urma_rjetty_t *rjetty, const [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, uint64_t user_ctx, int timeout);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_rjetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) **rjetty, uint32_t *length);
+
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+
+3.  描述
+
+获取本端Jetty对应的远端Jetty上下文副本，用于与对端交换后执行Jetty导入或绑定。对于bonding设备，返回内容可能包含provider扩展数据。
+
+4.  参数
+
+@param[in] [Required] jetty: local Jetty used to build the remote Jetty context;
+
+@param[out] [Required] rjetty: address used to return the allocated remote Jetty context;
+
+@param[out] [Required] length: length of the returned remote Jetty context, including any extension data;
+
+5.  返回值
+
+Return: 0 on success, URMA_EINVAL on invalid parameters, URMA_ENOMEM on allocation failure, URMA_FAIL if the provider cannot return the context, other value on error.
+
+![](figures/urma_notice.png)
+
+rjetty返回的内存由本接口分配，调用者必须调用[urma_put_rjetty](#231616-urma_put_rjetty)释放。
+
+##### 2.3.1.6.16 urma_put_rjetty
+
+1.  头文件
+
+#include "urma_api.h"
+
+2.  原型
+
+void urma_put_rjetty([urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty);
+
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+
+3.  描述
+
+释放[urma_get_rjetty](#231615-urma_get_rjetty)返回的远端Jetty上下文。
+
+4.  参数
+
+@param[in] [Optional] rjetty: remote Jetty context returned by [urma_get_rjetty](#231615-urma_get_rjetty). If rjetty is NULL, this API returns directly.
+
+5.  返回值
+
+void
+
+##### 2.3.1.6.17 urma_import_jetty_async
+
+1.  头文件
+
+#include "urma_api.h"
+
+2.  原型
+
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jetty_async([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier, const [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty, const [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, uint64_t user_ctx, int timeout);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4840,7 +4983,7 @@ urma_target_jetty_t *urma_import_jetty_async(urma_notifier_t *notifier, const ur
 
 Return: the address of target jetty, not NULL on success, NULL on error.
 
-6.  urma_notifier_t
+6.  [urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext)<a id="_ZH-CN_TOPIC_0000002524152205-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -4852,7 +4995,7 @@ typedef struct urma_notifier {
 } urma_notifier_t;
 ```
 
-##### 2.3.1.6.16 urma_unimport_jetty_async
+##### 2.3.1.6.18 urma_unimport_jetty_async
 
 1.  头文件
 
@@ -4860,7 +5003,7 @@ typedef struct urma_notifier {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_jetty_async(urma_target_jetty_t *tjetty);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_jetty_async([urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4876,7 +5019,7 @@ typedef struct urma_notifier {
 
 Return: 0 on success, other value on error.
 
-##### 2.3.1.6.17 urma_bind_jetty_async
+##### 2.3.1.6.19 urma_bind_jetty_async
 
 1.  头文件
 
@@ -4884,13 +5027,13 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_bind_jetty_async(urma_notifier_t *notifier, urma_jetty_t *jetty, urma_target_jetty_t *tjetty, uint64_t user_ctx, int timeout);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_bind_jetty_async([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier, [urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty, uint64_t user_ctx, int timeout);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
-[3.3.1.6.9](#231611-urma_bind_jetty) [urma_bind_jetty](#231611-urma_bind_jetty)的异步版本。
+[3.3.1.6.11](#231611-urma_bind_jetty) [urma_bind_jetty](#231611-urma_bind_jetty)的异步版本。
 
 4.  参数
 
@@ -4908,7 +5051,7 @@ Return: 0 on success, other value on error.
 
 Return: 0 on success, URMA_EEXIST if the jetty has been binded, other value on error.
 
-##### 2.3.1.6.18 urma_unbind_jetty_async
+##### 2.3.1.6.20 urma_unbind_jetty_async
 
 1.  头文件
 
@@ -4916,7 +5059,7 @@ Return: 0 on success, URMA_EEXIST if the jetty has been binded, other value on e
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unbind_jetty_async(urma_jetty_t *jetty)；
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unbind_jetty_async([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty)；
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4942,9 +5085,9 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-由调用者保证参数jetty来自[3.3.1.6.1](#23161-urma_create_jetty) [urma_create_jetty](#23161-urma_create_jetty)接口返回，tjetty来自[3.3.1.6.16](#231618-urma_unbind_jetty_async) [urma_unbind_jetty_async](#231618-urma_unbind_jetty_async)接口返回，参数内部指针等合法性由这些接口保证，本接口不再重复进行校验；否则可能导致调用者进程异常退出。
+本接口会校验参数jetty及jetty->remote_jetty是否为空；任一为空时返回URMA_EINVAL。
 
-##### 2.3.1.6.19 urma_create_notifier
+##### 2.3.1.6.21 urma_create_notifier
 
 1.  头文件
 
@@ -4952,7 +5095,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-urma_notifier_t *urma_create_notifier(urma_context_t *ctx);
+[urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *urma_create_notifier([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4968,7 +5111,7 @@ urma_notifier_t *urma_create_notifier(urma_context_t *ctx);
 
 Return: the address of urma notifier, not NULL on success, NULL on error.
 
-##### 2.3.1.6.20 urma_delete_notifier
+##### 2.3.1.6.22 urma_delete_notifier
 
 1.  头文件
 
@@ -4976,7 +5119,7 @@ Return: the address of urma notifier, not NULL on success, NULL on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_notifier(urma_notifier_t *notifier);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_notifier([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -4990,13 +5133,13 @@ Return: the address of urma notifier, not NULL on success, NULL on error.
 
 ![](figures/urma_notice.png)
 
-由调用者保证参数jetty来自[3.3.1.6.17](#231619-urma_create_notifier) [urma_create_notifier](#231619-urma_create_notifier)接口返回，参数内部指针等合法性由这些接口保证，本接口不再重复进行校验；否则可能导致调用者进程异常退出。
+由调用者保证参数notifier来自[3.3.1.6.21](#231621-urma_create_notifier) [urma_create_notifier](#231621-urma_create_notifier)接口返回，参数内部指针等合法性由该接口保证，本接口不再重复进行校验；否则可能导致调用者进程异常退出。
 
 5.  返回值
 
 Return: 0 on success, other value on error.
 
-##### 2.3.1.6.21 urma_wait_notify
+##### 2.3.1.6.23 urma_wait_notify
 
 1.  头文件
 
@@ -5004,7 +5147,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-int urma_wait_notify(urma_notifier_t *notifier, uint32_t cnt, urma_notify_t *notify, int timeout);
+int urma_wait_notify([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier, uint32_t cnt, [urma_notify_t](#_ZH-CN_TOPIC_0000002492112460-chtext) *notify, int timeout);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -5026,7 +5169,7 @@ int urma_wait_notify(urma_notifier_t *notifier, uint32_t cnt, urma_notify_t *not
 
 Return: the number of target jetty returned, 0 means no target jetty returned, -1 on error.
 
-6.  urma_notify_t
+6.  [urma_notify_t](#_ZH-CN_TOPIC_0000002492112460-chtext)<a id="_ZH-CN_TOPIC_0000002492112460-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -5042,7 +5185,7 @@ typedef struct urma_notify {
 } urma_notify_t;
 ```
 
-7.  urma_notify_type_t
+7.  [urma_notify_type_t](#_ZH-CN_TOPIC_0000002524072171-chtext)<a id="_ZH-CN_TOPIC_0000002524072171-chtext"></a>
 
 定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
 
@@ -5053,7 +5196,7 @@ typedef enum urma_notify_type {
 } urma_notify_type_t;
 ```
 
-##### 2.3.1.6.22 urma_ack_notify
+##### 2.3.1.6.24 urma_ack_notify
 
 1.  头文件
 
@@ -5061,7 +5204,7 @@ typedef enum urma_notify_type {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_ack_notify(urma_context_t *ctx, uint32_t cnt, urma_notify_t *notify);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_ack_notify([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, uint32_t cnt, [urma_notify_t](#_ZH-CN_TOPIC_0000002492112460-chtext) *notify);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -5101,7 +5244,7 @@ urma_status_t urma_alloc_jetty(urma_context_t *urma_ctx, urma_jetty_cfg_t *cfg, 
 
 4.  参数
 
-@param[in] [Required] ctx: the urma context created before;
+@param[in] [Required] urma_ctx: the urma context created before;
 
 @param[in] [Required] cfg: configuration of jetty;
 
@@ -5259,7 +5402,7 @@ Jetty group管理API包括创建、删除Jetty group等API。
 
 2.  原型
 
-urma_jetty_grp_t *urma_create_jetty_grp(urma_context_t *ctx, urma_jetty_grp_cfg_t *cfg)；
+[urma_jetty_grp_t](#_ZH-CN_TOPIC_0000002524152201-chtext) *urma_create_jetty_grp([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jetty_grp_cfg_t](#_ZH-CN_TOPIC_0000002527065929-chtext) *cfg);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -5285,7 +5428,7 @@ Return: 若创建成功，返回非空的urma_jetty_grp_t指针；若同名的Je
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jetty_grp(urma_jetty_grp_t *jetty_grp);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jetty_grp([urma_jetty_grp_t](#_ZH-CN_TOPIC_0000002524152201-chtext) *jetty_grp);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -5317,7 +5460,7 @@ segment API包括注册和反注册segment，导入和反导入segment等API。
 
 2.  原型
 
-[3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *urma_register_seg(urma_context_t *ctx, [3.3.2.1.1](#23211-urma_seg_cfg_t) [urma_seg_cfg_t](#23211-urma_seg_cfg_t) *seg_cfg);
+[3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *urma_register_seg([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.3.2.1.1](#23211-urma_seg_cfg_t) [urma_seg_cfg_t](#23211-urma_seg_cfg_t) *seg_cfg);
 
 3.  描述
 
@@ -5455,18 +5598,19 @@ typedef union urma_seg_attr {
         uint32_t cacheable : 1; /* 0: URMA_NON_CACHEABLE.
         1: URMA_CACHEABLE. */
         uint32_t dsva : 1;
-        uint32_t access : 6; /* (0x1): URMA_ACCESS_LOCAL_WRITE.
-        (0x1 << 1): URMA_ACCESS_REMOTE_READ.
-        (0x1 << 2): URMA_ACCESS_REMOTE_WRITE.
-        (0x1 << 3): URMA_ACCESS_REMOTE_ATOMIC.
-        (0x1 << 4): URMA_ACCESS_REMOTE_INVALIDATE. */
+        uint32_t access : 6; /* (0x1): URMA_ACCESS_LOCAL_ONLY.
+        (0x1 << 1): URMA_ACCESS_READ.
+        (0x1 << 2): URMA_ACCESS_WRITE.
+        (0x1 << 3): URMA_ACCESS_ATOMIC. */
         uint32_t non_pin : 1; /* 0: segment pages pinned.
         1: segment pages non-pinned. */
         uint32_t user_iova : 1; /* 0: segment without user iova addr.
         1: segment with user iova addr. */
         uint32_t user_token_id : 1; /* 0: token_id is allocated and should be freed by urma.
         1: token_id is allocated by user in urma_seg_cfg. */
-        uint32_t reserved : 18;
+        uint32_t has_user_info : 1; /* 0: no extension data.
+        1: extension data appended after urma_seg_t. */
+        uint32_t reserved : 17;
     } bs;
     uint32_t value;
 } urma_seg_attr_t;
@@ -5492,7 +5636,7 @@ typedef struct urma_token {
 
 [3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unregister_seg([3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *target_seg)
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
@@ -5518,7 +5662,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *urma_import_seg(urma_context_t *ctx, [3.3.2.1.4](#23214-urma_seg_t) [urma_seg_t](#23214-urma_seg_t) *seg, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, uint64_t addr, [3.3.2.3.1](#23231-urma_import_seg_flag_t) [urma_import_seg_flag_t](#23231-urma_import_seg_flag_t) flag);
+[3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *urma_import_seg([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.3.2.1.4](#23214-urma_seg_t) [urma_seg_t](#23214-urma_seg_t) *seg, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, uint64_t addr, [3.3.2.3.1](#23231-urma_import_seg_flag_t) [urma_import_seg_flag_t](#23231-urma_import_seg_flag_t) flag);
 
 3.  描述
 
@@ -5561,11 +5705,10 @@ typedef union urma_import_seg_flag {
     struct {
         uint32_t cacheable : 1; /* 0: URMA_NON_CACHEABLE.
         1: URMA_CACHEABLE. */
-        uint32_t access : 6; /* (0x1): URMA_ACCESS_LOCAL_WRITE.
-        (0x1 << 1): URMA_ACCESS_REMOTE_READ.
-        (0x1 << 2): URMA_ACCESS_REMOTE_WRITE.
-        (0x1 << 3): URMA_ACCESS_REMOTE_ATOMIC.
-        (0x1 << 4)：URMA_ACCESS_REMOTE_INVALIDATE.
+        uint32_t access : 6; /* (0x1): URMA_ACCESS_LOCAL_ONLY.
+        (0x1 << 1): URMA_ACCESS_READ.
+        (0x1 << 2): URMA_ACCESS_WRITE.
+        (0x1 << 3): URMA_ACCESS_ATOMIC.
         */
         uint32_t mapping : 1; /* 0: URMA_SEG_NOMAP/
         1: URMA_SEG_MAPPED. */
@@ -5585,7 +5728,7 @@ typedef union urma_import_seg_flag {
 
 [3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_seg([3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *tseg);
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
@@ -5607,6 +5750,62 @@ Return: 0 on success, other value on error.
 
 由调用者保证参数tseg来自[3.3.2.3](#2323-urma_import_seg) [urma_import_seg](#2323-urma_import_seg)接口返回，参数内部指针等合法性由这些接口保证，本接口不再重复进行校验；否则可能导致调用者进程异常退出。
 
+#### 2.3.2.5 urma_get_seg_ctx
+
+1.  头文件
+
+#include "urma_api.h"
+
+2.  原型
+
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_seg_ctx([3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *tseg, [3.3.2.1.4](#23214-urma_seg_t) [urma_seg_t](#23214-urma_seg_t) **seg, uint32_t *size);
+
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+
+3.  描述
+
+从target segment获取segment上下文副本。对于bonding设备，返回内容可能包含provider扩展数据。
+
+4.  参数
+
+@param[in] [Required] tseg: target segment returned by [urma_register_seg](#2321-urma_register_seg) or [urma_import_seg](#2323-urma_import_seg);
+
+@param[out] [Required] seg: address used to return the allocated segment context;
+
+@param[out] [Required] size: length of the returned segment context, including any extension data;
+
+5.  返回值
+
+Return: 0 on success, URMA_EINVAL on invalid parameters, URMA_ENOMEM on allocation failure, URMA_FAIL if the provider cannot return the context, other value on error.
+
+![](figures/urma_notice.png)
+
+seg返回的内存由本接口分配，调用者必须调用[urma_put_seg_ctx](#2326-urma_put_seg_ctx)释放。
+
+#### 2.3.2.6 urma_put_seg_ctx
+
+1.  头文件
+
+#include "urma_api.h"
+
+2.  原型
+
+void urma_put_seg_ctx([3.3.2.1.4](#23214-urma_seg_t) [urma_seg_t](#23214-urma_seg_t) *seg);
+
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+
+3.  描述
+
+释放[urma_get_seg_ctx](#2325-urma_get_seg_ctx)返回的segment上下文。
+
+4.  参数
+
+@param[in] [Required] seg: segment context returned by [urma_get_seg_ctx](#2325-urma_get_seg_ctx).
+
+5.  返回值
+
+void
+
 ### 2.3.3 TP Channel
 
 TP层传输通道资源TP Channel相关接口。
@@ -5619,7 +5818,7 @@ TP层传输通道资源TP Channel相关接口。
 
 2.  原型
 
-int urma_get_tpn(urma_jetty_t *jetty);
+int urma_get_tpn([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty);
 
 3.  描述
 
@@ -5645,7 +5844,7 @@ Return: \>= 0 on success, return as tpn; < 0 on error。
 
 2.  原型
 
-int urma_modify_tp(urma_context_t *ctx, uint32_t tpn, [3.3.3.2.1](#23321-urma_tp_cfg_t) [urma_tp_cfg_t](#23321-urma_tp_cfg_t) *cfg, [3.3.3.2.3](#23323-urma_tp_attr_t) [urma_tp_attr_t](#23323-urma_tp_attr_t) *attr, [3.3.3.2.6](#23326-urma_tp_attr_mask_t) [urma_tp_attr_mask_t](#23326-urma_tp_attr_mask_t) mask);
+int urma_modify_tp([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, uint32_t tpn, [3.3.3.2.1](#23321-urma_tp_cfg_t) [urma_tp_cfg_t](#23321-urma_tp_cfg_t) *cfg, [3.3.3.2.3](#23323-urma_tp_attr_t) [urma_tp_attr_t](#23323-urma_tp_attr_t) *attr, [3.3.3.2.6](#23326-urma_tp_attr_mask_t) [urma_tp_attr_mask_t](#23326-urma_tp_attr_mask_t) mask);
 
 3.  描述
 
@@ -5807,9 +6006,9 @@ typedef union urma_tp_attr_mask {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_tp_list(urma_context_t *ctx, [3.3.3.3.1](#23331-urma_get_tp_cfg_t) [urma_get_tp_cfg_t](#23331-urma_get_tp_cfg_t) *cfg, uint32_t *tp_cnt, [3.3.3.3.3](#23333-urma_tp_info_t) [urma_tp_info_t](#23333-urma_tp_info_t) *tp_list);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_tp_list([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.3.3.3.1](#23331-urma_get_tp_cfg_t) [urma_get_tp_cfg_t](#23331-urma_get_tp_cfg_t) *cfg, uint32_t *tp_cnt, [3.3.3.3.3](#23333-urma_tp_info_t) [urma_tp_info_t](#23333-urma_tp_info_t) *tp_list);
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
@@ -5885,7 +6084,7 @@ typedef struct urma_tp_info {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_tp_attr(const urma_context_t *ctx, const uint64_t tp_handle, uint8_t *tp_attr_cnt, uint32_t *tp_attr_bitmap, [3.3.3.4.1](#23341-urma_tp_attr_value_t) [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) *tp_attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_tp_attr(const [urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, const uint64_t tp_handle, uint8_t *tp_attr_cnt, uint32_t *tp_attr_bitmap, [3.3.3.4.1](#23341-urma_tp_attr_value_t) [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) *tp_attr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -5965,7 +6164,7 @@ typedef struct urma_tp_attr_value {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_set_tp_attr(const urma_context_t *ctx, const uint64_t tp_handle, const uint8_t tp_attr_cnt, const uint32_t tp_attr_bitmap, const [3.3.3.4.1](#23341-urma_tp_attr_value_t) [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) *tp_attr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_set_tp_attr(const [urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, const uint64_t tp_handle, const uint8_t tp_attr_cnt, const uint32_t tp_attr_bitmap, const [3.3.3.4.1](#23341-urma_tp_attr_value_t) [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) *tp_attr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -5976,7 +6175,7 @@ typedef struct urma_tp_attr_value {
 ![](figures/urma_info.png)
 
 约束说明：
-- 对于 CTP 类型 TP，不允许通过本接口设置 `sl` 属性。CTP 的 sl 由设备的 `priority_info` 表根据 priority 反查得出（参见 urma_admin dev set 命令配置 SL 与 priority 的映射关系）。
+- 对于 CTP 类型 TP，不允许通过本接口设置 `sl` 属性。CTP 的 sl 由设备的 `priority_info` 表根据 priority 反查得出（参见 [urma_admin dev set](#) 命令配置 SL 与 priority 的映射关系）。
 - 对于 RTP/UTP 类型 TP（含 UBoe 模式），可通过本接口显式设置 `sl` 属性。
 
 4.  参数
@@ -6007,7 +6206,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jfs_wr(urma_jfs_t *jfs, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) *wr, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) **bad_wr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jfs_wr([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) *wr, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) **bad_wr);
 
 3.  描述
 
@@ -6123,7 +6322,7 @@ typedef struct urma_faa_wr {
 
 ##### 2.4.1.1.6 urma_opcode_t
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
 
 ```c
 typedef enum urma_opcode {
@@ -6143,6 +6342,7 @@ typedef enum urma_opcode {
     URMA_OPC_SEND_INVALIDATE = 0x42, // remote JFR/jetty ID and seg token id
     URMA_OPC_NOP = 0x51,
     URMA_OPC_WRITE_ATOMIC = 0x60, // Non-standard definition of OPCODE
+    URMA_OPC_FLUSH_DMA = 0x80,
     URMA_OPC_LAST
 } urma_opcode_t;
 ```
@@ -6157,7 +6357,7 @@ typedef union urma_jfs_wr_flag {
         uint32_t place_order : 2; /* 0: There is no order with other WR
         1: relax order
         2: strong order
-        3: reserve */ /* see urma_order_type_t */
+        3: reserve */ /* see urma_place_order_t */
         uint32_t comp_order : 1; /* 0: There is no completion order with othwe WR.
         1: Completion order with previous WR. */
         uint32_t fence : 1; /* 0: There is not fence.
@@ -6169,8 +6369,9 @@ typedef union urma_jfs_wr_flag {
         uint32_t inline_flag : 1; /* 0: not inline.
         1: inline data. */
         uint32_t db_bypass : 1;
+        uint32_t udf : 1;
         uint32_t has_drv_ext : 1;
-        uint32_t reserved : 23;
+        uint32_t reserved : 22;
     } bs;
     uint32_t value;
 } urma_jfs_wr_flag_t;
@@ -6233,7 +6434,7 @@ typedef struct urma_sg {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jfr_wr(urma_jfr_t *jfr, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t) *wr, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t) **bad_wr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jfr_wr([urma_jfr_t](#_ZH-CN_TOPIC_0000002489752766-chtext) *jfr, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t) *wr, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t) **bad_wr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -6285,7 +6486,7 @@ IB场景下urma_jfr_wr中src包含len为0的sge时对应的行为由网卡驱动
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jetty_send_wr(urma_jetty_t *jetty, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) *wr, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) **bad_wr);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jetty_send_wr([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) *wr, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) **bad_wr);
 
 定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
@@ -6323,7 +6524,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jetty_recv_wr(urma_jetty_t *jetty, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t) *wr, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t)**bad_wr)
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jetty_recv_wr([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t) *wr, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t)**bad_wr)
 
 3.  描述
 
@@ -6359,7 +6560,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-int urma_poll_jfc(urma_jfc_t *jfc, int cr_cnt, [3.4.2.1.1](#24211-urma_cr_t) [urma_cr_t](#24211-urma_cr_t) *cr)
+int urma_poll_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc, int cr_cnt, [3.4.2.1.1](#24211-urma_cr_t) [urma_cr_t](#24211-urma_cr_t) *cr)
 
 3.  描述
 
@@ -6448,6 +6649,7 @@ typedef enum urma_cr_opcode {
     URMA_CR_OPC_SEND_WITH_IMM,
     URMA_CR_OPC_SEND_WITH_INV,
     URMA_CR_OPC_WRITE_WITH_IMM,
+    URMA_CR_OPC_FLUSH_WRITE,
 } urma_cr_opcode_t;
 ```
 
@@ -6487,9 +6689,9 @@ typedef struct urma_cr_token {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_rearm_jfc(urma_jfc_t *jfc, bool solicited_only)
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_rearm_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc, bool solicited_only)
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
@@ -6517,7 +6719,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-int urma_wait_jfc(urma_jfce_t *jfce, uint32_t jfc_cnt, int time_out, urma_jfc_t *jfc[])
+int urma_wait_jfc([urma_jfce_t](#_ZH-CN_TOPIC_0000002489752796-chtext) *jfce, uint32_t jfc_cnt, int time_out, [urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc[])
 
 3.  描述
 
@@ -6561,7 +6763,7 @@ Repeatedly calling this API without calling [urma_poll_jfc] may lead to number o
 
 2.  原型
 
-void urma_ack_jfc(urma_jfc_t *jfc[], uint32_t nevents[], uint32_t jfc_cnt)
+void urma_ack_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc[], uint32_t nevents[], uint32_t jfc_cnt)
 
 3.  描述
 
@@ -6595,7 +6797,7 @@ Return: void
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_write(urma_jfs_t *jfs, urma_target_jetty_t*target_jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *dst_tseg, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t)*src_tseg, uint64_t dst, uint64_t src, uint32_t len, [3.4.1.1.7](#24117-urma_jfs_wr_flag_t) [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_write([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext)*target_jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *dst_tseg, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t)*src_tseg, uint64_t dst, uint64_t src, uint32_t len, [3.4.1.1.7](#24117-urma_jfs_wr_flag_t) [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
 
 3.  描述
 
@@ -6631,7 +6833,7 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-由调用者保证参数jfs来自[3.3.1.4.1](#23141-urma_create_jfs) [urma_create_jfs](#23141-urma_create_jfs)接口返回，dst_tseg来自[3.3.2.1](#2321-urma_register_seg) [urma_register_seg](#2321-urma_register_seg)接口返回，src_tseg来自[3.3.2.3](#2323-urma_import_seg) [urma_import_seg](#2323-urma_import_seg)接口返回，否则可能导致调用者进程异常退出。参数内部指针等合法性已由这些接口保证，本接口不再重复进行校验。
+由调用者保证参数jfs来自[3.3.1.4.1](#23141-urma_create_jfs) [urma_create_jfs](#23141-urma_create_jfs)接口返回，dst_tseg来自[3.3.2.3](#2323-urma_import_seg) [urma_import_seg](#2323-urma_import_seg)接口返回，src_tseg来自[3.3.2.1](#2321-urma_register_seg) [urma_register_seg](#2321-urma_register_seg)接口返回，否则可能导致调用者进程异常退出。参数内部指针等合法性已由这些接口保证，本接口不再重复进行校验。
 
 #### 2.4.3.2 urma_read
 
@@ -6641,7 +6843,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_read(urma_jfs_t *jfs, urma_target_jetty_t*target_jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *dst_tseg, urma_target_seg_t *src_tseg, uint64_t dst, uint64_t src, uint32_t len, [3.4.1.1.7](#24117-urma_jfs_wr_flag_t) [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_read([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext)*target_jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *dst_tseg, urma_target_seg_t *src_tseg, uint64_t dst, uint64_t src, uint32_t len, [3.4.1.1.7](#24117-urma_jfs_wr_flag_t) [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
 
 3.  描述
 
@@ -6689,7 +6891,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t)urma_send(urma_jfs_t *jfs, urma_target_jetty_t *target_jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *src_tseg, uint64_t src, uint32_t len, [3.4.1.1.7](#24117-urma_jfs_wr_flag_t) [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_send([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *target_jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *src_tseg, uint64_t src, uint32_t len, [3.4.1.1.7](#24117-urma_jfs_wr_flag_t) [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
 
 3.  描述
 
@@ -6733,7 +6935,7 @@ Return: 0 on success, other value on error.
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_recv(urma_jfr_t *jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *recv_tseg, uint64_t buf, uint32_t len, uint64_t user_ctx)
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_recv([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *recv_tseg, uint64_t buf, uint32_t len, uint64_t user_ctx)
 
 3.  描述
 
@@ -6773,7 +6975,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_user_ctl(urma_context_t *ctx, [3.5.1.1.1](#25111-urma_user_ctl_in_t) [urma_user_ctl_in_t](#25111-urma_user_ctl_in_t) *in, [3.5.1.1.2](#25112-urma_user_ctl_out_t) [urma_user_ctl_out_t](#25112-urma_user_ctl_out_t) *out)
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_user_ctl([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.5.1.1.1](#25111-urma_user_ctl_in_t) [urma_user_ctl_in_t](#25111-urma_user_ctl_in_t) *in, [3.5.1.1.2](#25112-urma_user_ctl_out_t) [urma_user_ctl_out_t](#25112-urma_user_ctl_out_t) *out)
 
 3.  描述
 
@@ -6948,7 +7150,7 @@ balance 模式下的端口自动避障一次性开关，opcode 定义在 [urma_u
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) bondp_modify_jfr(urma_jfr_t *jfr, urma_jfr_attr_t *attr, bondp_wr_hint_t *hint);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) bondp_modify_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *attr, bondp_wr_hint_t *hint);
 
 定义文件: [urma_ubagg.h](../../../src/urma/lib/urma/bond/include/urma_ubagg.h)
 
@@ -7000,7 +7202,7 @@ status = bondp_modify_jfr(v_jfr, &attr, &hint);
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) bondp_get_async_event(urma_context_t *ctx, urma_async_event_t *event, bondp_port_id_t *port_id);
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) bondp_get_async_event([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_async_event_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *event, bondp_port_id_t *port_id);
 
 定义文件: [urma_ubagg.h](../../../src/urma/lib/urma/bond/include/urma_ubagg.h)
 
@@ -7054,9 +7256,9 @@ if (status == URMA_SUCCESS) {
 
 2.  原型
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t)urma_register_log_func([3.5.2.1.1](#25211-urma_log_cb_t) [urma_log_cb_t](#25211-urma_log_cb_t) func)
+[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_register_log_func([3.5.2.1.1](#25211-urma_log_cb_t) [urma_log_cb_t](#25211-urma_log_cb_t) func);
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
@@ -7112,7 +7314,7 @@ Return: 0 on success, other value on error
 
 [3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unregister_log_func(void)
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
@@ -7174,9 +7376,9 @@ typedef enum urma_vlog_level {
 
 2.  原型
 
-void urma_log_set_level([3.5.2.3.1](#25241-urma_vlog_level_t) [urma_vlog_level_t](#25241-urma_vlog_level_t) level)
+void urma_log_set_level([3.5.2.4.1](#25241-urma_vlog_level_t) [urma_vlog_level_t](#25241-urma_vlog_level_t) level)
 
-定义文件: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+定义文件: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
 
 3.  描述
 
@@ -10667,6 +10869,10 @@ int ubcore_delete_jfr_batch([4.4.3.1.3](#34313-ubcore_jfr) [ubcore_jfr](#34313-u
 
 导入RM类型的JFR隐含与远端节点建链功能。导入UM类型的JFR隐含创建unreliable tp（其实是远端地址句柄）功能，记录在target jetty的tp中。
 
+![](figures/urma_notice.png)
+
+多进程并发建链时，当前urma_import_jfr/ubcore_import_jfr接口urma默认开启tp复用，如果进程unimport_jfr过快有可能导致复用失败；如果是复用失败，urma侧会返回-EAGAIN错误码，用户可以选择有限次重试，来尝试解决此问题，复用失败不会影响重试import的成功性。
+
 4.  参数
 
 @param[in] [Required] dev：ubcore_device指针;
@@ -10858,6 +11064,12 @@ ubcore_udata *udata);
 
 导入RM类型的JFR隐含与远端节点建链功能。导入UM类型的JFR隐含创建unreliable tp（其实是远端地址句柄）功能，记录在target jetty的tp中。
 
+![](figures/urma_notice.png)
+
+一般约束：感知TP的用户态用户在调用[3.4.3.8](#3438-ubcore_unimport_jfr) [ubcore_unimport_jfr](#3438-ubcore_unimport_jfr)之后，不能直接调用本接口，必须重新调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex)的流程。
+
+内核态用户约束：针对使用ubcore接口的内核态感知用户，必须完整调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.3.7](#3437-ubcore_import_jfr_ex) [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) -> [3.4.3.8](#3438-ubcore_unimport_jfr) [ubcore_unimport_jfr](#3438-ubcore_unimport_jfr)的流程，否则会有tp资源残留。内核态不感知用户（直接调用[3.4.3.6](#3436-ubcore_import_jfr) [ubcore_import_jfr](#3436-ubcore_import_jfr)）没有该约束，详见[1.3.2](#132-内核态用户约束) [内核态用户约束](#132-内核态用户约束)。
+
 4.  参数
 
 @param[in] dev: the ubcore device handle;
@@ -10908,6 +11120,12 @@ int ubcore_unimport_jfr([4.4.3.6.5](#34365-ubcore_tjetty) [ubcore_tjetty](#34365
 反导入远端JFR。unimport JFR时，隐含：减少tp的引用计数，减到零时触发拆链流程。
 
 反导入target jetty将会释放tjfr结构体，应用需要保证已经使用target JFR发起的请求都已经poll JFC得到完成记录（包括错误）。
+
+![](figures/urma_notice.png)
+
+一般约束：感知TP的用户态用户在调用本接口之后，不能直接调用[3.4.3.7](#3437-ubcore_import_jfr_ex) [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex)，必须重新调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex)的流程。
+
+内核态用户约束：针对使用ubcore接口的内核态感知用户，必须完整调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.3.7](#3437-ubcore_import_jfr_ex) [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) -> [3.4.3.8](#3438-ubcore_unimport_jfr) [ubcore_unimport_jfr](#3438-ubcore_unimport_jfr)的流程，否则会有tp资源残留。内核态不感知用户没有该约束，详见[1.3.2](#132-内核态用户约束) [内核态用户约束](#132-内核态用户约束)。
 
 4.  参数
 
@@ -11130,7 +11348,7 @@ Return: 0 on success, other value on error
 
 2.  原型
 
-int ubcore_delete_jetty_batch([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) **jetty_arr, int jetty_num, int *bad_jetty_index);
+int ubcore_delete_jetty_batch([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) **jetty_arr, int jetty_num, [4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) **bad_jetty);
 
 3.  描述
 
@@ -11142,7 +11360,7 @@ int ubcore_delete_jetty_batch([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#3
 
 @param[in] jetty_num: jetty array length;
 
-@param[out] bad_jetty_index: when error, return error jetty index in the array;
+@param[out] bad_jetty: when error, return the address of the first failed jetty pointer;
 
 5.  返回值
 
@@ -11196,6 +11414,10 @@ Return: the number of completion record returned, 0 means no completion record r
 
 当导入jetty_group，只支持导入RM和UM类型的jetty group。如果导入RM模式的jetty，如果尚未与对端建链，隐含与对端建链，创建的tp指针保存在target jetty指针中。如果导入UM类的数据结构，将会创建目的地址句柄。支持多次导入相同配置的jetty group。应用需要保证jetty group配置真实有效，否则数据面无法将数据通过tjetty发送到对端。
 
+![](figures/urma_notice.png)
+
+多进程并发建链时，当前urma_import_jetty/ubcore_import_jetty接口urma默认开启tp复用，如果进程unimport_jetty过快有可能导致复用失败；如果是复用失败，urma侧会返回-EAGAIN错误码，用户可以选择有限次重试，来尝试解决此问题，复用失败不会影响重试import的成功性。
+
 4.  参数
 
 @param[in] [Required] dev：the ubcore device handle;
@@ -11228,6 +11450,12 @@ ubcore_udata *udata);
 
 当导入jetty_group，只支持导入RM和UM类型的jetty group。如果导入RM模式的jetty，如果尚未与对端建链，隐含与对端建链，创建的tp指针保存在target jetty指针中。如果导入UM类的数据结构，将会创建目的地址句柄。支持多次导入相同配置的jetty group。应用需要保证jetty group配置真实有效，否则数据面无法将数据通过tjetty发送到对端。
 
+![](figures/urma_notice.png)
+
+一般约束：感知TP的用户态用户在调用[3.4.4.9](#3449-ubcore_unimport_jetty) [ubcore_unimport_jetty](#3449-ubcore_unimport_jetty)之后，不能直接调用本接口，必须重新调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex)的流程。
+
+内核态用户约束：针对使用ubcore接口的内核态感知用户，必须完整调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.4.8](#3448-ubcore_import_jetty_ex) [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) -> [3.4.4.9](#3449-ubcore_unimport_jetty) [ubcore_unimport_jetty](#3449-ubcore_unimport_jetty)的流程，否则会有tp资源残留。内核态不感知用户（直接调用[3.4.4.7](#3447-ubcore_import_jetty) [ubcore_import_jetty](#3447-ubcore_import_jetty)）没有该约束，详见[1.3.2](#132-内核态用户约束) [内核态用户约束](#132-内核态用户约束)。
+
 4.  参数
 
 @param[in] dev: the ubcore device handle;
@@ -11258,6 +11486,12 @@ int ubcore_unimport_jetty([4.4.3.6.5](#34365-ubcore_tjetty) [ubcore_tjetty](#343
 
 反导入target jetty将会释放tjetty结构体，应用需要保证已经使用target jetty发起的请求都已经poll JFC得到完成记录（包括错误）。
 
+![](figures/urma_notice.png)
+
+一般约束：感知TP的用户态用户在调用本接口之后，不能直接调用[3.4.4.8](#3448-ubcore_import_jetty_ex) [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex)，必须重新调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex)的流程。
+
+内核态用户约束：针对使用ubcore接口的内核态感知用户，必须完整调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.4.8](#3448-ubcore_import_jetty_ex) [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) -> [3.4.4.9](#3449-ubcore_unimport_jetty) [ubcore_unimport_jetty](#3449-ubcore_unimport_jetty)的流程，否则会有tp资源残留。内核态不感知用户没有该约束，详见[1.3.2](#132-内核态用户约束) [内核态用户约束](#132-内核态用户约束)。
+
 4.  参数
 
 @param[in] [Required] tjetty: the target jetty to unimport;
@@ -11281,6 +11515,10 @@ int ubcore_bind_jetty(struct [4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34
 bind接口针对RC类型的jetty，将本端RC类型jetty指针与已经导入的RC类型target jetty指针，进行一对一绑定。
 
 bind可以一方单独完成，不依赖对端已经导入jetty，也不要求对端同时调用bind jetty接口。bind功能还隐含创建RC类型TP，保存在tjetty中。主动调用bind完成者才具有发送和接收功能。被动响应bind请求的一方，底层会创建RC类型的TP与jetty关联，能接收消息、但不能发送消息。
+
+![](figures/urma_notice.png)
+
+多进程并发建链时，当前urma_bind_jetty/ubcore_bind_jetty接口urma默认开启tp复用，如果进程unbind_jetty过快有可能导致复用失败；如果是复用失败，urma侧会返回-EAGAIN错误码，用户可以选择有限次重试，来尝试解决此问题，复用失败不会影响重试import的成功性。
 
 4.  参数
 
@@ -11317,6 +11555,12 @@ ubcore_active_tp_cfg *active_tp_cfg, ubcore_udata *udata);
 
 bind可以一方单独完成，不依赖对端已经导入jetty，也不要求对端同时调用bind jetty接口。bind功能还隐含创建RC类型TP，保存在tjetty中。主动调用bind完成者才具有发送和接收功能。被动响应bind请求的一方，底层会创建RC类型的TP与jetty关联，能接收消息、但不能发送消息。
 
+![](figures/urma_notice.png)
+
+一般约束：感知TP的用户态用户在调用[3.4.4.12](#34412-ubcore_unbind_jetty) [ubcore_unbind_jetty](#34412-ubcore_unbind_jetty)之后，不能直接调用本接口，必须重新调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex)的流程。
+
+内核态用户约束：针对使用ubcore接口的内核态感知用户，必须完整调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.4.11](#34411-ubcore_bind_jetty_ex) [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) -> [3.4.4.12](#34412-ubcore_unbind_jetty) [ubcore_unbind_jetty](#34412-ubcore_unbind_jetty)的流程，否则会有tp资源残留。内核态不感知用户（直接调用[3.4.4.10](#34410-ubcore_bind_jetty) [ubcore_bind_jetty](#34410-ubcore_bind_jetty)）没有该约束，详见[1.3.2](#132-内核态用户约束) [内核态用户约束](#132-内核态用户约束)。
+
 4.  参数
 
 @param[in] jetty: local jetty to bind;
@@ -11348,6 +11592,12 @@ int ubcore_unbind_jetty([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-u
 3.  描述
 
 解除本地jetty与远端jetty的绑定关系。通信的双方必须各自调用该接口，解除已经建立的绑定关系。隐含销毁jetty关联的RC TP（保存在tjetty中），但不销毁对端的RC TP。
+
+![](figures/urma_notice.png)
+
+一般约束：感知TP的用户态用户在调用本接口之后，不能直接调用[3.4.4.11](#34411-ubcore_bind_jetty_ex) [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex)，必须重新调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex)的流程。
+
+内核态用户约束：针对使用ubcore接口的内核态感知用户，必须完整调用[3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.4.11](#34411-ubcore_bind_jetty_ex) [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) -> [3.4.4.12](#34412-ubcore_unbind_jetty) [ubcore_unbind_jetty](#34412-ubcore_unbind_jetty)的流程，否则会有tp资源残留。内核态不感知用户没有该约束，详见[1.3.2](#132-内核态用户约束) [内核态用户约束](#132-内核态用户约束)。
 
 4.  参数
 
