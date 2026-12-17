@@ -815,11 +815,14 @@ typedef struct mempool_info_ctx {
  * Fill ref_sge for one buffer; if this mempool is being imported for the first
  * time on the peer, also append a mempool info entry (ub_import_mempool_info_t
  * or ub_noimport_mempool_info_t per the queue's user_tseg feature, via
- * umq_ub_fill_seg_ctx) at ctx->mempool_info and advance that cursor.
- * Returns the bytes appended to the mempool-info area (0 if none / on failure).
+ * umq_ub_fill_seg_ctx) at ctx->mempool_info; the caller advances that cursor
+ * by *written bytes.
+ * Returns UMQ_SUCCESS with *written set to the bytes appended to the
+ * mempool-info area (0 when the mempool was already recorded in this message),
+ * or UMQ_FAIL without touching ref_sge on error.
  */
-uint32_t fill_big_data_ref_sge(ub_queue_t *queue, ub_ref_sge_t *ref_sge, umq_buf_t *buffer,
-                               mempool_info_ctx_t *ctx);
+int fill_big_data_ref_sge(ub_queue_t *queue, ub_ref_sge_t *ref_sge, umq_buf_t *buffer,
+                          mempool_info_ctx_t *ctx, uint32_t *written);
 void umq_ub_fill_rx_buffer(ub_queue_t *queue, int rx_cnt);
 int umq_ub_dequeue_with_poll_rx(ub_queue_t *queue, urma_cr_t *cr, umq_buf_t **buf);
 int umq_ub_dequeue_plus_with_poll_rx(uint64_t umqh_tp, urma_cr_t *cr, umq_buf_t **buf);
