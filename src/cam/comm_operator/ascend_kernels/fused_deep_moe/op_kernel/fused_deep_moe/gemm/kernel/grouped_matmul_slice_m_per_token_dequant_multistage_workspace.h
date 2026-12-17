@@ -46,15 +46,6 @@ namespace GMM2 {
     constexpr uint32_t GMM2_GROUP_M_ROW_STRIDE = 576;  // int32 units: 72 cells x 32B = 2304B per group
     constexpr uint32_t GMM2_GROUP_M_AIV_COL_BASE = 24; // AIV columns start right after the AIC ones
     constexpr uint32_t GROUP_LIST_REGION_ALIGN = 512;  // bytes; matches the host's GM_ALIGN_SIZE
-    // gmm1's swiglu-done table geometry (that file owns the authoritative copy): the
-    // LAST send core - the currentM row writer - doubles its per-group announce into one
-    // contiguous 1536B copy covering its own row and the 25th publish row, so the
-    // ReducePermute side can gate each group's currentM read on its private cell of the
-    // publish row (WaitRowPublished). The table is zeroed each launch by recv core 0.
-    constexpr uint64_t SEND_DONE_TABLE_OFFSET = 992 * 1024;
-    constexpr uint32_t NOTIFY_TABLE_CELLS = 24;
-    constexpr uint32_t NOTIFY_TABLE_ROW_STRIDE = 192;  // int32 units: 24 cells x 32B per row
-    constexpr uint32_t NOTIFY_PUBLISH_ROW_INDEX = 24;
     // Shared 32B polling scratch (CheckSyncFlag / GetGroupMAiv / WaitRowPublished), one live
     // copy at a time, above every ubBuf region this kernel lays out from offset 0: the
     // BlockEpilogue's static_assert bounds its single-stage footprint (~120KB at the 32x256
@@ -276,8 +267,8 @@ public:
         uint32_t consumerIdx = AscendC::GetBlockIdx() / AscendC::GetSubBlockNum();
         AscendC::GlobalTensor<float> cellTensor;
         cellTensor.SetGlobalBuffer(
-            (__gm__ float *)(syncGmAddr + GMM2::SEND_DONE_TABLE_OFFSET) +
-            static_cast<uint64_t>(GMM2::NOTIFY_PUBLISH_ROW_INDEX) * GMM2::NOTIFY_TABLE_ROW_STRIDE +
+            (__gm__ float *)(syncGmAddr + FdmSendDone::TABLE_OFFSET) +
+            static_cast<uint64_t>(FdmSendDone::PUBLISH_ROW_INDEX) * FdmSendDone::ROW_STRIDE +
             static_cast<uint64_t>(consumerIdx) * GMM2::INT32_COUNT_PER_BLOCK);
         // GetGroupMAiv's cell scratch (GMM2::TOP_UB_SCRATCH_OFFSET), reused after this
         // wait returns.
@@ -428,9 +419,6 @@ public:
         }
         // own core's gmm1 AIC->AIV block-counter slot (subblock 0, as before)
         if (AscendC::GetSubBlockIdx() == 0) {
-            // The ReducePermute-side publish row needs no clean here: it is the swiglu-done
-            // table's 25th row, zeroed each launch by gmm1's recv core 0 together with the
-            // rest of the table (see WaitRowPublished).
             AscendC::GlobalTensor<int32_t> softSyncTensor;
             softSyncTensor.SetGlobalBuffer((__gm__ int32_t *)(syncGmAddr + GMM2::GMM1_SOFT_SYNC_OFFSET));
             AscendC::DataCopy(
@@ -490,6 +478,13 @@ public:
                               notifySlotCount * GMM2::NOTIFY_GMM2_SLOT_STRIDE);
         }
         if constexpr (EXEC_FLAG & EXEC_FLAG_DEEP_FUSE) {
+            // WaitEpiloguesDone covers both the quant workers and WaitRowPublished.
+            // Clear all producer rows and the publish row even on the legacy receive path.
+            static_assert(FdmSendDone::TABLE_INTS <= GMM2::CLEAN_CHUNK_INTS);
+            AscendC::GlobalTensor<int32_t> sendDoneTable;
+            sendDoneTable.SetGlobalBuffer((__gm__ int32_t *)(syncGmAddr + FdmSendDone::TABLE_OFFSET));
+            AscendC::DataCopy(sendDoneTable, tmpZeroLocalTensor, FdmSendDone::TABLE_INTS);
+
             // Legacy RecvCount never publishes a prefix flag or private group-0 ACK.
             if (FdmRecvState::UseSplit(localExpertNum, AscendC::GetBlockNum(), params.epRankSize)) {
                 CleanLateRecvFlagRegions(localExpertNum, tmpZeroLocalTensor);

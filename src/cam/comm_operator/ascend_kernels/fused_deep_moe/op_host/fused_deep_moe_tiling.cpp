@@ -95,7 +95,6 @@ constexpr uint32_t TENSOR_HIDDEN_INDEX = 1;
 constexpr uint32_t SINGLE_HIDDEN_INDEX = 2;
 constexpr uint32_t MAX_TENSOR_COUNT = 256;
 constexpr uint32_t MB_SIZE = 1024 * 1024;
-constexpr uint32_t DOUBLE_BUFFER = 2;
 // bf16 elements in one gmm2 N tile, i.e. one 512B block of the combine receive region.
 constexpr uint32_t COMBINE_BLOCK_ELEMS = 256;
 }  // namespace
@@ -695,21 +694,21 @@ static void SetHcommCfg(const gert::TilingContext &context, FusedDeepMoeTilingDa
     mc2CcTilingConfig.GetTiling(tiling.mc2CcTiling);
 }
 
-static ge::graphStatus CheckHcclBufferSize(const char *nodeName, const FusedDeepMoeTilingData &tilingData)
+static ge::graphStatus CheckHcclBufferSize(const char *nodeName, FusedDeepMoeTilingData &tilingData)
 {
-    uint32_t moeExpertNumPerRank = tilingData.fusedDeepMoeInfo.moeExpertNumPerRank;
-    uint32_t globalBatchSize = tilingData.fusedDeepMoeInfo.globalBs;
-    uint32_t h = tilingData.fusedDeepMoeInfo.h;
-    uint64_t bufferDemand =
-        static_cast<uint64_t>(moeExpertNumPerRank) * globalBatchSize * h * TOKEN_DTYPE_BYTE_SIZE * DOUBLE_BUFFER;
-    uint64_t maxWindowSize = Mc2TilingUtils::GetMaxWindowSize();
-    OPS_ERR_IF(bufferDemand > maxWindowSize,
-        OPS_LOG_E(nodeName,
-            "HCCL_BUFFSIZE is too SMALL, globalBatchSize = %u, h = %u, moeExpertNumPerRank = %u,"
-            " NEEDED_HCCL_BUFFSIZE(moeExpertNumPerRank * globalBatchSize * h *"
-            " TOKEN_DTYPE_BYTE_SIZE * doubleBuffer) B=%luMB, HCCL_BUFFSIZE=%luMB.",
-            globalBatchSize, h, moeExpertNumPerRank, (bufferDemand + MB_SIZE - 1) / MB_SIZE,
-            maxWindowSize / MB_SIZE),
+    auto &info = tilingData.fusedDeepMoeInfo;
+    info.totalWinSize = Mc2TilingUtils::GetMaxWindowSize();
+    const uint64_t dataBytes = static_cast<uint64_t>(info.moeExpertNumPerRank) * info.globalBs * info.h *
+                               TOKEN_DTYPE_BYTE_SIZE;
+    // Every rank must agree on the split and fit even the last destination's offset in each half.
+    const uint64_t rankSkew = info.moeExpertNumPerRank != 1 ?
+        static_cast<uint64_t>(info.epRankSize - 1) * FDM_RANK_OFFSET : 0;
+    const uint64_t bufferDemand = (dataBytes + rankSkew) * FDM_WINDOW_PARTS;
+    OPS_ERR_IF(bufferDemand > info.totalWinSize,
+        OPS_LOG_E(nodeName, "HCCL_BUFFSIZE is too small, globalBs=%u, h=%u, moeExpertNumPerRank=%u, "
+            "rank offset=%lu bytes, required=%luMB, HCCL_BUFFSIZE=%luMB.",
+            info.globalBs, info.h, info.moeExpertNumPerRank, rankSkew, (bufferDemand + MB_SIZE - 1) / MB_SIZE,
+            info.totalWinSize / MB_SIZE),
         return ge::GRAPH_FAILED);
     return ge::GRAPH_SUCCESS;
 }
