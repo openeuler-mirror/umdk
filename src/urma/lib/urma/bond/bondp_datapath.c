@@ -173,7 +173,9 @@ static urma_status_t comp_post_recv(bondp_comp_t *comp, uint32_t recv_idx, urma_
 
 static uint32_t bondp_get_max_recv_sge(const bondp_comp_t *bdp_comp)
 {
-    if (bdp_comp->comp_type == BONDP_COMP_JETTY) {
+    /* The shared-JFR contract is guaranteed by the caller/core; only the NULL
+     * case is guarded here so the fallback below stays defined. */
+    if (bdp_comp->comp_type == BONDP_COMP_JETTY && bdp_comp->v_jetty.jetty_cfg.shared.jfr != NULL) {
         bondp_comp_t *bdp_jfr = CONTAINER_OF_FIELD(bdp_comp->v_jetty.jetty_cfg.shared.jfr, bondp_comp_t, v_jfr);
         return bdp_jfr->max_recv_sge;
     }
@@ -549,8 +551,9 @@ static void failback_rebuild_vacated_pjetty(bondp_comp_t *bdp_comp, uint32_t mov
                              bdp_comp->v_jetty.jetty_id.id, idx, ret);
             continue;
         }
-        URMA_LOG_DEBUG("Failback vacated backup path, schedule pjetty rebuild, vjetty_id=%u, "
-                       "local_idx=%u\n", bdp_comp->v_jetty.jetty_id.id, idx);
+        URMA_LOG_DEBUG_RL("Failback vacated backup path, schedule pjetty rebuild, vjetty_id=%u, "
+                          "local_idx=%u\n",
+                          bdp_comp->v_jetty.jetty_id.id, idx);
     }
 }
 

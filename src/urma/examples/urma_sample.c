@@ -34,7 +34,7 @@
 #define SLEEP_TIME (100 * 1000) /* Sleep for 100 ms */
 #define TIMEOUT (-1) /* infinity */
 #define MSG_SIZE 160
-#define DEFAULT_PORT 13857
+#define DEFAULT_PORT 18515
 #define PROC_FILE_NAME 32
 /* At most 8 outstanding WQEs can be posted in JFR with size of 256 */
 #define RECV_BATCH_CNT 8

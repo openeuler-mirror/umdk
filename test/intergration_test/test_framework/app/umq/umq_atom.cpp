@@ -86,22 +86,6 @@ static uint16_t hexStringToUint16(const char *hexString)
     return (uint16_t)result;
 }
 
-void test_get_ubmm_cna(test_umq_ctx_t *ctx)
-{
-    char cmd_cna[MAX_LINE_LENGTH];
-    exec_cmd(cmd_cna, MAX_LINE_LENGTH, "cat /sys/bus/ub/devices/00001/primary_cna");
-    ctx->cna = static_cast<uint32_t>(hexStringToUint16(cmd_cna));
-    TEST_LOG_INFO("this host cna=%u\n", ctx->cna);
-}
-
-void test_get_ubmm_eid(test_umq_ctx_t *ctx)
-{
-    char cmd_eid[MAX_LINE_LENGTH];
-    exec_cmd(cmd_eid, MAX_LINE_LENGTH, "cat /sys/bus/ub/devices/00001/eid");
-    ctx->eid = static_cast<uint32_t>(atoi(cmd_eid));
-    TEST_LOG_INFO("this host eid=%u\n", ctx->eid);
-}
-
 test_umq_ctx_t *test_umq_ctx_init(int argc, char * argv[], int thread_num)
 {
     (void)memset(&g_test_umq_ctx, 0, sizeof(test_umq_ctx_t));
@@ -217,12 +201,6 @@ int set_umq_init_cfg(test_umq_ctx_t *ctx, umq_dev_assign_mode_t assign_mode, umq
     ctx->cfg.trans_info_num = 1;
     ctx->cfg.trans_info[0].trans_mode = trans_mode;
 
-    if (trans_mode == UMQ_TRANS_MODE_UBMM_PLUS) {
-        test_get_ubmm_cna(ctx);
-        ctx->cfg.cna = ctx->cna;
-        test_get_ubmm_eid(ctx);
-        ctx->cfg.ubmm_eid = ctx->eid;
-    }
     return set_trans_dev_info(ctx, &ctx->cfg.trans_info[0].dev_info, assign_mode);
 }
 
@@ -257,62 +235,73 @@ void test_umq_uninit(test_umq_ctx_t *ctx)
     ctx->ctx_flag &= ~CTX_FLAG_UMQ_INIT;
 }
 
-void parse_priority_sl_tp_type_map(const char *input_str, char priority_list[MAX_PRIORITY_NUM][TP_TYPE_LEN])
-{
-    memset(priority_list, 0, sizeof(priority_list));
-    const char *tp_type_start = strstr(input_str, "tp_type");
-    if (tp_type_start == NULL) {
-        TEST_LOG_ERROR("错误：未找到tp_type行\n");
-        return;
+static const char *get_tp_type_str(umq_tp_type_t tp_type) {
+    if (tp_type == UMQ_TP_TYPE_RTP) {
+        return "  RTP";
+    } else if (tp_type == UMQ_TP_TYPE_CTP) {
+        return "  CTP";
+    } else if (tp_type == UMQ_TP_TYPE_UTP) {
+        return "  UTP";
     }
-
-    while (*tp_type_start != '\0' && !(*tp_type_start == 'R' || *tp_type_start == 'C')) {
-        tp_type_start++;
-    }
-
-    char buffer[TP_TYPE_LEN];
-    int idx = 0;
-    while (*tp_type_start != '\0' && idx < MAX_PRIORITY_NUM) {
-        while (*tp_type_start != '\0' && isspace((unsigned char)*tp_type_start)) {
-            tp_type_start++;
-        }
-        if (*tp_type_start == '\0')
-            break;
-        strncpy(buffer, tp_type_start, 3);
-        buffer[3] = '\0';
-
-        if (strcmp(buffer, "RTP") == 0 || strcmp(buffer, "CTP") == 0) {
-            strcpy(priority_list[idx], buffer);
-            idx++;
-        }
-        tp_type_start += 3;
-    }
-
-    for (int i = idx; i < MAX_PRIORITY_NUM; i++) {
-        strcpy(priority_list[i], "");
-    }
-
+    return NULL;
 }
 
 uint8_t test_get_umq_normal_priority(test_umq_ctx_t *ctx)
 {
     char buf[PRIORITY_BUF_LEN];
-    char priority_list[MAX_PRIORITY_NUM][TP_TYPE_LEN] = {0};
     exec_cmd(buf, PRIORITY_BUF_LEN, "urma_admin show --whole -d %s", ctx->ctx->device_name);
-    parse_priority_sl_tp_type_map(buf, priority_list);
-    for (uint8_t i = 0; i < MAX_PRIORITY_NUM; i++) {
-        if (ctx->tp_type == UMQ_TP_TYPE_RTP) {
-            if (strncmp(priority_list[i], "RTP", 3) == 0) {
-                return i;
+
+    const char *tp_type_line = strstr(buf, "tp_type");
+    if (tp_type_line == NULL) {
+        return 0;
+    }
+    const char *colon = strchr(tp_type_line, ':');
+    if (colon == NULL) {
+        return 0;
+    }
+
+    const char *line_start = colon + 1;
+    const char *target = get_tp_type_str(ctx->tp_type);
+    if (target == NULL) {
+        return 0;
+    }
+    
+    bool is_first_line = true;
+
+    while (line_start != NULL && *line_start != '\0') {
+        const char *physical_devs = strstr(line_start,"physical_devs");
+        const char *line_end = strchr(line_start, '\n');
+
+        if (physical_devs != NULL && (line_end == NULL || physical_devs < line_end)) {
+            break;
+        }
+
+        const char *line_limit = (line_end != NULL) ? line_end : line_start + strlen(line_start);
+
+        int line_len = line_limit - line_start;
+        for (int priority = 0; priority < MAX_PRIORITY_NUM; priority++) {
+            int pos;
+            if (is_first_line) {
+                pos = priority * 5;
+            } else {
+                pos = 11 + priority * 5;
             }
-        } else if (ctx->tp_type == UMQ_TP_TYPE_CTP) {
-            if (strncmp(priority_list[i], "CTP", 3) == 0) {
-                return i;
+
+            if (pos >= line_len) {
+                break;
+            }
+
+            if (strncmp(line_start + pos, target, strlen(target)) == 0) {
+                return (uint8_t)priority;
             }
         }
+
+        is_first_line = false;
+        if (line_end == NULL)
+            break;
+        line_start = line_end + 1;
     }
     return 0;
-
 }
 
 int print_route_list(umqh_ops_t *umqh_ops, const umq_route_key_t *route_key, umq_route_list_t *route_list)
@@ -863,17 +852,7 @@ EXIT:
 uint64_t get_buf_alloc_umqh(umqh_ops_t *umqh_ops, uint32_t data_size)
 {
     uint64_t umqh = 0;
-    if (g_test_umq_ctx.trans_mode == UMQ_TRANS_MODE_UBMM_PLUS) {
-        if (data_size <= UMQ_QBUF_BLOCK_SIZE) {
-            umqh = umqh_ops->qh;
-        } else {
-            umqh = 0;
-        }
-    } else if (g_test_umq_ctx.trans_mode == UMQ_TRANS_MODE_IPC) {
-        umqh = umqh_ops->qh;
-    } else {
-        umqh = 0;
-    }
+    umqh = 0;
     return umqh;
 }
 
@@ -978,7 +957,7 @@ int test_umq_post_rx_buf(umqh_ops_t *umqh_ops, uint32_t depth, uint32_t size, ui
     io_option.flag = UMQ_IO_OPTION_FLAG_DIRECTION;
     umq_cfg_get(umqh_ops->qh, &cfg);
     uint32_t rx_depth = (depth == 0) ? cfg.rx_depth * cfg.rqe_post_factor : depth;
-    uint32_t buf_size = (size == 0) ? cfg.rx_buf_size : size;
+    uint32_t buf_size = (size == 0) ? cfg.rx_buf_size - TEST_DATA_HEADER_SIZE : size;
 
     for (int i = 0; i <rx_depth; i++) {
         umq_buf_t *buf = umq_buf_alloc(buf_size, 1, 0, nullptr);

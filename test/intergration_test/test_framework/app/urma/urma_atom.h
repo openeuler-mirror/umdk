@@ -228,4 +228,9 @@ urma_jfs_wr_t *test_fill_jfs_wr_send(test_urma_ctx_t *ctx, uint64_t addr, uint32
 void test_delete_jfr_wr(urma_jfr_wr_t *wr);
 urma_jfr_wr_t *test_fill_jfr_wr(test_urma_ctx_t *ctx, uint64_t addr, uint32_t length, urma_target_seg_t *tseg);
 void test_get_async_event_list(test_urma_ctx_t *ctx, async_event_info_t *ae_info, int timeout);
+
+static int test_get_jetty_priority_for_ctp(urma_device_attr_t *dev_attr);
+static int test_get_jetty_priority_for_rtp(urma_device_attr_t *dev_attr);
+static int test_get_jetty_priority_for_utp(urma_device_attr_t *dev_attr);
+static int test_get_jetty_priority_by_tp_type(test_urma_ctx_t *ctx);
 #endif

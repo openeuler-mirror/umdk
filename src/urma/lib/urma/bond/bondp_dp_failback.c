@@ -482,7 +482,8 @@ restore_and_del:
     if (fb_task->backup_rebuild && fb_task->pjetty_idx < URMA_UBAGG_DEV_MAX_NUM &&
         bondp_fb_restore_path(bdp_jetty, fb_task->pjetty_idx)) {
         URMA_LOG_DEBUG("Backup path republished after failed rebuild, vjetty_id=%u, "
-                       "local_idx=%u\n", fb_task->vjetty_id, fb_task->pjetty_idx);
+                       "local_idx=%u\n",
+                       fb_task->vjetty_id, fb_task->pjetty_idx);
     }
 del_task:
     (void)fb_task_del(fb_ctx, &arg_typed->key);
