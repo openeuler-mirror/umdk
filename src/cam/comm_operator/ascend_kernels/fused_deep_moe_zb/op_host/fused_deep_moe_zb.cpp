@@ -323,6 +323,7 @@ public:
         this->Attr("ext_info").Int();
         this->Attr("shmem_workspace").Int();
         this->Attr("shmem_workspace_size").Int();
+        this->Attr("buffer_max_bs").AttrType(OPTIONAL).Int(0);
 
         this->AICore().AddConfig("ascend910_93");
     }

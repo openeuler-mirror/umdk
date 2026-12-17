@@ -26,11 +26,10 @@ constexpr const char *OPS_UTILS_LOG_SUB_MOD_NAME = "FUSED_DEEP_MOE_ZB";
 constexpr const char *OPS_UTILS_LOG_PACKAGE_TYPE = "CAM_OPS";
 constexpr uint32_t OP_TYPE_ALL_TO_ALL = 8;
 constexpr uint32_t SYSTEM_NEED_WORKSPACE = 16 * 1024 * 1024;
-constexpr uint32_t GM_ALIGN_SIZE = 512;
+constexpr uint32_t GM_ALIGN_SIZE = Cam::GM_ALIGN_BYTE;
 constexpr uint32_t TOKEN_DTYPE_BYTE_SIZE = 2;
 constexpr uint32_t RESERVED_WORKSPACE_SIZE = 256 * 1024;
 constexpr uint32_t ROUND_INFO_WORKSPACE_SIZE = 16 * 1024;
-constexpr uint32_t TOKEN_FLAG_SLOT_SIZE = 4;
 constexpr uint32_t SHMEM_WORKSPACE_SAFETY_MARGIN = 16 * 1024 * 1024;
 constexpr uint32_t ROUND_RECV_TOKEN_ALIGN = GMM1_EPIM;
 constexpr uint32_t SMALL_BATCH_SIZE = 1024;
@@ -74,6 +73,7 @@ constexpr uint32_t ATTR_GLOBAL_BS_INDEX = 5;
 constexpr uint32_t ATTR_EXT_INFO_INDEX = 6;
 constexpr uint32_t ATTR_SHMEM_WORKSPACE_INDEX = 7;
 constexpr uint32_t ATTR_SHMEM_WORKSPACE_SIZE_INDEX = 8;
+constexpr uint32_t ATTR_BUFFER_MAX_BS_INDEX = 9;
 
 constexpr uint32_t MIN_BATCH_SIZE = 0;
 constexpr uint32_t ZB_MAX_BATCH_SIZE = 40960;
@@ -768,6 +768,17 @@ static ge::graphStatus CheckAttrValues(const char *nodeName, int64_t epRankSize,
     return ge::GRAPH_SUCCESS;
 }
 
+static uint64_t TargetRoundTokens(uint32_t maxBs, uint32_t topK)
+{
+    // Allow 2x load for small batches. Cap that allowance so capacity never drops at the
+    // crossover and the original 4/3 target takes over at 1.5x SMALL_BATCH_SIZE.
+    const uint64_t avgRecvTokens = static_cast<uint64_t>(maxBs) * topK;
+    const uint64_t smallBatchTokens = 2ULL * std::min(maxBs, SMALL_BATCH_SIZE) * topK;
+    return CeilUp(
+        std::max<uint64_t>({ROUND_RECV_TOKEN_ALIGN, smallBatchTokens, (avgRecvTokens * 4 + 2) / 3}),
+        ROUND_RECV_TOKEN_ALIGN);
+}
+
 static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &context, const char *nodeName,
                                                FusedDeepMoeZbTilingData &tilingData, std::string &groupEp,
                                                uint64_t &shmemWorkspaceSize)
@@ -821,6 +832,18 @@ static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &contex
         OPS_LOG_E(nodeName, "shmemWorkspaceSize must be positive."), return ge::GRAPH_FAILED);
     tilingData.disGmmDeqSwigluQuantGmmDeqComInfo.shmemWorkspacePtr = static_cast<uint64_t>(*shmemWorkspacePtr);
     shmemWorkspaceSize = static_cast<uint64_t>(*shmemWorkspaceSizePtr);
+
+    // Legacy ACLNN callers supply no capacity. Use the operator limit for their entire buffer lifetime.
+    const auto *capacity = attrs->GetAttrPointer<int64_t>(ATTR_BUFFER_MAX_BS_INDEX);
+    const int64_t bufferMaxBs = (capacity == nullptr || *capacity == 0) ? ZB_MAX_BATCH_SIZE : *capacity;
+    auto &info = tilingData.disGmmDeqSwigluQuantGmmDeqComInfo;
+    OPS_ERR_IF(bufferMaxBs < info.globalBs / epRankSize,
+        OPS_LOG_E(nodeName, "buffer_max_bs=%ld is smaller than the requested batch size %u.",
+            bufferMaxBs, info.globalBs / epRankSize), return ge::GRAPH_FAILED);
+    // Both BS and topK may change between replays. Bound all possible round targets once per layout.
+    const uint32_t maxBs = static_cast<uint32_t>(std::min<int64_t>(bufferMaxBs, ZB_MAX_BATCH_SIZE));
+    const uint64_t flagTokens = TargetRoundTokens(maxBs, SUPPORT_TOP_K);
+    info.tokenFlagBytes = static_cast<uint32_t>(CeilUp(flagTokens * sizeof(int32_t), GM_ALIGN_SIZE));
     return ge::GRAPH_SUCCESS;
 }
 
@@ -835,8 +858,8 @@ static ge::graphStatus SetRoundRecvTokenNum(const char *nodeName, FusedDeepMoeZb
     const uint64_t fixedWorkspaceSize = CeilUp(allExpertTokenNumsSize, GM_ALIGN_SIZE) +
         CeilUp(combineSendSize, GM_ALIGN_SIZE) +
         CeilUp(static_cast<uint64_t>(ROUND_INFO_WORKSPACE_SIZE), GM_ALIGN_SIZE) +
-        SHMEM_WORKSPACE_SAFETY_MARGIN;
-    const uint64_t alignmentSlack = 3 * (GM_ALIGN_SIZE - 1);
+        info.tokenFlagBytes + SHMEM_WORKSPACE_SAFETY_MARGIN;
+    const uint64_t alignmentSlack = 2 * (GM_ALIGN_SIZE - 1);
     const uint64_t fixedSize = fixedWorkspaceSize + alignmentSlack;
 
     OPS_ERR_IF(shmemWorkspaceSize < fixedSize,
@@ -845,7 +868,7 @@ static ge::graphStatus SetRoundRecvTokenNum(const char *nodeName, FusedDeepMoeZb
         return ge::GRAPH_FAILED);
 
     const uint64_t perTokenSize = std::max<uint64_t>(info.h, gmm2InputDim) * sizeof(int8_t) +
-        sizeof(float) + TOKEN_FLAG_SLOT_SIZE;
+        sizeof(float);
     uint64_t shmemRoundTokens = (shmemWorkspaceSize - fixedSize) / perTokenSize;
     shmemRoundTokens = shmemRoundTokens / ROUND_RECV_TOKEN_ALIGN * ROUND_RECV_TOKEN_ALIGN;
     OPS_ERR_IF(shmemRoundTokens < ROUND_RECV_TOKEN_ALIGN,
@@ -859,13 +882,7 @@ static ge::graphStatus SetRoundRecvTokenNum(const char *nodeName, FusedDeepMoeZb
     const uint64_t recvTokens = static_cast<uint64_t>(info.globalBs) * maxLocalRoutesPerToken;
     const uint64_t recvRoundTokens = CeilUp(std::max<uint64_t>(recvTokens, ROUND_RECV_TOKEN_ALIGN),
                                             ROUND_RECV_TOKEN_ALIGN);
-    // Allow 2x load for small batches. Cap that allowance so capacity never drops at the
-    // crossover and the original 4/3 target takes over at 1.5x SMALL_BATCH_SIZE.
-    const uint64_t avgRecvTokens = static_cast<uint64_t>(maxBs) * info.k;
-    const uint64_t smallBatchTokens = 2ULL * std::min(maxBs, SMALL_BATCH_SIZE) * info.k;
-    const uint64_t targetRoundTokens = CeilUp(
-        std::max<uint64_t>({ROUND_RECV_TOKEN_ALIGN, smallBatchTokens, (avgRecvTokens * 4 + 2) / 3}),
-        ROUND_RECV_TOKEN_ALIGN);
+    const uint64_t targetRoundTokens = TargetRoundTokens(maxBs, info.k);
     const uint64_t roundRecvTokenNum = std::min({shmemRoundTokens, recvRoundTokens, targetRoundTokens});
     info.roundRecvTokenNum = static_cast<int32_t>(roundRecvTokenNum);
     const uint64_t reservedSize = fixedSize + roundRecvTokenNum * perTokenSize;

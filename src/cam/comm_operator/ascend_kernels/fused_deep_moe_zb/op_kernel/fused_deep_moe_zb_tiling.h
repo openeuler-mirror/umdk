@@ -28,6 +28,7 @@ struct FusedDeepMoeZbInfo {
     uint32_t aivNum;               // aivNum
     uint32_t combineTokenChunk;     // largest token chunk that fits combine UB
     int32_t roundRecvTokenNum;
+    uint32_t tokenFlagBytes;      // fixed for the lifetime of the SHMEM buffer
     uint64_t totalUbSize;
     uint64_t totalWinSize;
     uint64_t gmm1HLen;
