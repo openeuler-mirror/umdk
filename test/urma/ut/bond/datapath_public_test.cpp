@@ -217,7 +217,7 @@ TEST(UrmaBondTest, DatapathPollJfcConvertsSingleDeviceSendCr)
 
 TEST(UrmaBondTest, DatapathFlushJettyConvertsFakeCrAndPropagatesProviderError)
 {
-    BondPathFixture fixture;
+    BondPublicApiFixture fixture;
     urma_jetty_t physicalJetty = {};
     urma_cr_t outCr = {};
     urma_jetty_id_t physicalJettyId = MakeJettyId(0x99);
@@ -228,15 +228,15 @@ TEST(UrmaBondTest, DatapathFlushJettyConvertsFakeCrAndPropagatesProviderError)
     fixture.ctx.p_ctxs[0] = &fixture.phyCtx;
     fixture.phyCtx.eid = physicalJettyId.eid;
     fixture.phyOps.flush_jetty = MockFlushOneCr;
-    fixture.comp.comp_type = BONDP_COMP_JETTY;
-    fixture.comp.v_jetty.urma_ctx = &fixture.ctx.v_ctx;
-    fixture.comp.v_jetty.jetty_id.id = 0x330;
+    fixture.jetty.comp_type = BONDP_COMP_JETTY;
+    fixture.jetty.v_jetty.urma_ctx = &fixture.ctx.v_ctx;
+    fixture.jetty.v_jetty.jetty_id.id = 0x330;
     physicalJetty.urma_ctx = &fixture.phyCtx;
     physicalJetty.jetty_id = physicalJettyId;
     physicalJetty.jetty_cfg.jfs_cfg.depth = 1;
-    fixture.comp.p_jetty[0] = &physicalJetty;
+    fixture.jetty.p_jetty[0] = &physicalJetty;
     ASSERT_EQ(0, bdp_p_vjetty_id_table_add_without_lock(
-        &fixture.ctx.p_vjetty_id_table, physicalJettyId, JETTY, fixture.comp.v_jetty.jetty_id.id, &fixture.comp));
+        &fixture.ctx.p_vjetty_id_table, physicalJettyId, JETTY, fixture.jetty.v_jetty.jetty_id.id, &fixture.jetty));
 
     g_mockDatapathCr = {};
     g_mockDatapathCrCount = 1;
@@ -244,11 +244,11 @@ TEST(UrmaBondTest, DatapathFlushJettyConvertsFakeCrAndPropagatesProviderError)
     g_mockDatapathCr.local_id = physicalJettyId.id;
     g_mockDatapathCr.flag.bs.jetty = 1;
 
-    EXPECT_EQ(1, bondp_flush_jetty(&fixture.comp.v_jetty, 1, &outCr));
-    EXPECT_EQ(fixture.comp.v_jetty.jetty_id.id, outCr.local_id);
+    EXPECT_EQ(1, bondp_flush_jetty(&fixture.jetty.v_jetty, 1, &outCr));
+    EXPECT_EQ(fixture.jetty.v_jetty.jetty_id.id, outCr.local_id);
 
     fixture.phyOps.flush_jetty = [](urma_jetty_t *, int, urma_cr_t *) -> int { return -EIO; };
-    EXPECT_EQ(-EIO, bondp_flush_jetty(&fixture.comp.v_jetty, 1, &outCr));
+    EXPECT_EQ(-EIO, bondp_flush_jetty(&fixture.jetty.v_jetty, 1, &outCr));
 
     EXPECT_EQ(0, bdp_p_vjetty_id_table_destroy(&fixture.ctx.p_vjetty_id_table));
 }
