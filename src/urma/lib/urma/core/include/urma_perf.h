@@ -73,6 +73,7 @@ urma_status_t urma_start_perf(void);
 /**
  * Stop performance monitoring for urma devices.
  * Pair with start; only the last stop disables sampling.
+ * If no references remain, stop succeeds without changing state.
  * Return: 0 on success, other value on error
  */
 urma_status_t urma_stop_perf(void);
