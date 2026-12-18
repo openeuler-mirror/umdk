@@ -11,7 +11,6 @@
 #ifndef URMA_PING_LOG_H
 #define URMA_PING_LOG_H
 
-#include <stdarg.h>
 #include <stdio.h>
 
 typedef enum ping_vlog_level {

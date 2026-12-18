@@ -235,22 +235,25 @@ static int urma_open_drivers(void)
         URMA_LOG_ERR("Failed to get dl addr=%s\n", dlerror());
         return -1;
     }
-    if (info.dli_fname != NULL) {
-        URMA_LOG_DEBUG("dl_addr=%s\n", info.dli_fname);
-    }
-
-    char dl_dir[URMA_MAX_LIB_PATH] = {0};
-    if (snprintf(dl_dir, URMA_MAX_LIB_PATH, "%s", info.dli_fname) <= 0) {
+    if (info.dli_fname == NULL) {
         URMA_LOG_ERR("Failed to prepare dli_fname.\n");
         return -1;
     }
-    char *last_char = strrchr(dl_dir, '/');
+    URMA_LOG_DEBUG("dl_addr=%s\n", info.dli_fname);
+
+    char dl_dir[URMA_MAX_LIB_PATH];
+    const char *last_char = strrchr(info.dli_fname, '/');
     if (last_char == NULL) {
-        URMA_LOG_ERR("strrchr %s failed, errno=%d\n", dl_dir, errno);
+        URMA_LOG_ERR("Invalid library path %s.\n", info.dli_fname);
         return -1;
     }
-    *last_char = 0;
-    strcat(dl_dir, "/urma");
+    size_t dir_len = (size_t)(last_char - info.dli_fname);
+    if (dir_len > sizeof(dl_dir) - sizeof("/urma")) {
+        URMA_LOG_ERR("Driver directory path is too long.\n");
+        return -1;
+    }
+    (void)memcpy(dl_dir, info.dli_fname, dir_len);
+    (void)memcpy(dl_dir + dir_len, "/urma", sizeof("/urma"));
     DIR *dir = opendir(dl_dir);
     if (dir == NULL) {
         URMA_LOG_DEBUG("Skipping driver scan for directory %s\n", dl_dir);
@@ -265,7 +268,8 @@ static int urma_open_drivers(void)
         if (urma_validate_driver(dent) == false) {
             continue;
         }
-        if (snprintf(path, URMA_MAX_LIB_PATH - 1, "%s/%s", dl_dir, dent->d_name) <= 0) {
+        ret = snprintf(path, sizeof(path), "%s/%s", dl_dir, dent->d_name);
+        if (ret <= 0 || (size_t)ret >= sizeof(path)) {
             URMA_LOG_ERR("snprintf_s %s failed\n", dent->d_name);
             continue;
         }
