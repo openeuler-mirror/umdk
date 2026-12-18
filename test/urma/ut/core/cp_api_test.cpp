@@ -182,6 +182,7 @@ TEST(UrmaCoreTest, CpApiJfsJfrCreateAndActiveCoverStableBoundaryBranches)
     EXPECT_TRUE(createdJfs->urma_jfs_opt.is_actived);
     EXPECT_EQ(2UL, fixture.ctx.ref.atomic_cnt.load());
 
+    EXPECT_EQ(URMA_EINVAL, urma_active_jfs(nullptr));
     fixture.jfs.urma_jfs_opt.is_actived = false;
     fixture.jfc.urma_jfc_opt.is_actived = false;
     EXPECT_EQ(URMA_EINVAL, urma_active_jfs(&fixture.jfs));

@@ -784,9 +784,15 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case 'C':
                 (void)ub_str_to_u32(optarg, &cfg->jfc_depth);
                 break;
-            case 'd':
-                (void)memcpy(cfg->dev_name, optarg, strlen(optarg));
+            case 'd': {
+                size_t len = strnlen(optarg, sizeof(cfg->dev_name));
+                if (len == 0 || len == sizeof(cfg->dev_name)) {
+                    LOG_ERROR("Device name must be 1 to %zu bytes long.\n", sizeof(cfg->dev_name) - 1);
+                    return -1;
+                }
+                (void)memcpy(cfg->dev_name, optarg, len + 1);
                 break;
+            }
             case 'D':
                 (void)ub_str_to_u32(optarg, &cfg->duration);
                 if (cfg->duration < PERFTEST_DEF_WARMUP_TIME) {
@@ -1262,8 +1268,9 @@ int check_local_cfg(perftest_config_t *cfg)
         return -1;
     }
 
-    if (strlen(cfg->dev_name) == 0 || strnlen(cfg->dev_name, URMA_MAX_NAME) >= URMA_MAX_NAME) {
-        LOG_ERROR("No device specified, name: %s.\n", cfg->dev_name);
+    size_t name_len = strnlen(cfg->dev_name, sizeof(cfg->dev_name));
+    if (name_len == 0 || name_len == sizeof(cfg->dev_name)) {
+        LOG_ERROR("Missing or invalid device name.\n");
         return -1;
     }
 

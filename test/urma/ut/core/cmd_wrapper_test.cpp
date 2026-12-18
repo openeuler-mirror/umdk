@@ -8,6 +8,63 @@
 
 using namespace urma_test_core;
 
+TEST(UrmaCoreTest, CmdRejectsOversizedIoctlCountsBeforeCopy)
+{
+    CmdIoctlFailureFixture fixture;
+    ASSERT_TRUE(fixture.Init());
+    SetCoreIoctlResult(0, 0);
+    urma_get_tp_cfg_t cfg = {};
+    urma_tp_info_t tp = {42};
+    uint32_t count = 1;
+    urma_jfc_t *jfcs[MAX_JFCE_EVENT_CNT + 1] = {&fixture.jfc};
+    urma_notify_t notify[MAX_NOTIFY_CNT + 1] = {};
+    notify[0].user_ctx = 42;
+
+    for (uint32_t n : {2U, URMA_CMD_MAX_TP_NUM + 1U}) {
+        g_coreTpCount = n;
+        EXPECT_EQ(URMA_EINVAL, urma_cmd_get_tp_list(&fixture.ctx, &cfg, &count, &tp, &fixture.udata));
+        EXPECT_EQ(1U, count);
+        EXPECT_EQ(42U, tp.tp_handle);
+    }
+    g_coreTpCount = 0;
+    g_coreJfcCount = 2;
+    EXPECT_EQ(-URMA_EINVAL, urma_cmd_wait_jfc(17, 1, 0, jfcs));
+    g_coreJfcCount = MAX_JFCE_EVENT_CNT + 1;
+    EXPECT_EQ(-URMA_EINVAL, urma_cmd_wait_jfc(17, g_coreJfcCount, 0, jfcs));
+    EXPECT_EQ(&fixture.jfc, jfcs[0]);
+    g_coreJfcCount = 0;
+    g_coreNotifyCount = 2;
+    EXPECT_EQ(-1, urma_cmd_wait_notify(&fixture.notifier, 1, notify, 0));
+    g_coreNotifyCount = MAX_NOTIFY_CNT + 1;
+    EXPECT_EQ(-1, urma_cmd_wait_notify(&fixture.notifier, g_coreNotifyCount, notify, 0));
+    EXPECT_EQ(42U, notify[0].user_ctx);
+    g_coreNotifyCount = 1;
+}
+
+TEST(UrmaCoreTest, CmdWaitNotifyValidatesJettyBeforeUpdatingTp)
+{
+    CmdIoctlFailureFixture fixture;
+    ASSERT_TRUE(fixture.Init());
+    SetCoreIoctlResult(0, 0);
+    urma_notify_t notify = {};
+    urma_cmd_notify_t cmd = {};
+    urma_jetty_t jetty = {};
+    urma_target_jetty_t target = {};
+    g_coreNotifyOverride = &cmd;
+    cmd.type = URMA_IMPORT_JETTY_NOTIFY;
+    EXPECT_EQ(-1, urma_cmd_wait_notify(&fixture.notifier, 1, &notify, 0));
+    cmd.type = URMA_BIND_JETTY_NOTIFY;
+    EXPECT_EQ(-1, urma_cmd_wait_notify(&fixture.notifier, 1, &notify, 0));
+    cmd.urma_jetty = reinterpret_cast<uint64_t>(&jetty);
+    EXPECT_EQ(-1, urma_cmd_wait_notify(&fixture.notifier, 1, &notify, 0));
+    jetty.remote_jetty = &target;
+    cmd.vtpn = 42;
+    EXPECT_EQ(1, urma_cmd_wait_notify(&fixture.notifier, 1, &notify, 0));
+    EXPECT_EQ(&jetty, notify.jetty);
+    EXPECT_EQ(42U, target.tp.tpn);
+    g_coreNotifyOverride = nullptr;
+}
+
 TEST(UrmaCoreTest, CmdTokenAndSegmentWrappersPropagateIoctlFailure)
 {
     CmdIoctlFailureFixture fixture;

@@ -12,7 +12,6 @@
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <sys/ioctl.h>
 #include <stddef.h>
 
 #include "urma_cmd_tlv.h"
@@ -2586,7 +2585,8 @@ int urma_cmd_wait_jfc(int jfce_fd, uint32_t jfc_cnt, int time_out, urma_jfc_t *j
         URMA_LOG_ERR("Invalid parameter\n");
         return -URMA_EINVAL;
     }
-    arg.in.max_event_cnt = jfc_cnt;
+    const uint32_t max_cnt = jfc_cnt < MAX_JFCE_EVENT_CNT ? jfc_cnt : MAX_JFCE_EVENT_CNT;
+    arg.in.max_event_cnt = max_cnt;
     arg.in.time_out = time_out;
 
     /* ubcore jfce ioctl will return 0 on success and negative on error */
@@ -2601,7 +2601,10 @@ int urma_cmd_wait_jfc(int jfce_fd, uint32_t jfc_cnt, int time_out, urma_jfc_t *j
         }
         return -urma_errno_to_status(errno);
     }
-    for (uint32_t i = 0; i < arg.out.event_cnt && i < jfc_cnt; i++) {
+    if (arg.out.event_cnt > max_cnt) {
+        return -URMA_EINVAL;
+    }
+    for (uint32_t i = 0; i < arg.out.event_cnt; i++) {
         jfc[i] = (urma_jfc_t *)(void *)arg.out.event_data[i];
     }
     return (int)arg.out.event_cnt;
@@ -2942,25 +2945,47 @@ int urma_cmd_wait_notify(urma_notifier_t *notifier, uint32_t cnt, urma_notify_t 
     }
 
     urma_cmd_wait_notify_t arg = {0};
-    arg.in.cnt = cnt;
+    const uint32_t max_cnt = cnt < MAX_NOTIFY_CNT ? cnt : MAX_NOTIFY_CNT;
+    arg.in.cnt = max_cnt;
     arg.in.timeout = timeout;
 
     int ret = urma_ioctl_wait_notify(notifier->fd, &arg);
     if (ret != 0) {
         return -1;
     }
-    for (uint32_t i = 0; i < arg.out.cnt && i < cnt; i++) {
+    if (arg.out.cnt > max_cnt) {
+        errno = EIO;
+        return -1;
+    }
+
+    /* Validate the whole batch before updating any TP or caller output. */
+    urma_target_jetty_t *targets[MAX_NOTIFY_CNT];
+    for (uint32_t i = 0; i < arg.out.cnt; i++) {
+        const urma_cmd_notify_t *cmd = &arg.out.notify[i];
+        if (cmd->type == URMA_IMPORT_JETTY_NOTIFY) {
+            targets[i] = (urma_target_jetty_t *)(uintptr_t)cmd->urma_jetty;
+        } else if (cmd->type == URMA_BIND_JETTY_NOTIFY && cmd->urma_jetty != 0) {
+            targets[i] = ((urma_jetty_t *)(uintptr_t)cmd->urma_jetty)->remote_jetty;
+        } else {
+            errno = EIO;
+            return -1;
+        }
+        if (targets[i] == NULL) {
+            errno = EIO;
+            return -1;
+        }
+    }
+    for (uint32_t i = 0; i < arg.out.cnt; i++) {
         urma_cmd_notify_t *notify_cmd = &arg.out.notify[i];
         notify[i].type = notify_cmd->type;
         notify[i].status = notify_cmd->status;
         notify[i].user_ctx = notify_cmd->user_ctx;
         if (notify[i].type == URMA_IMPORT_JETTY_NOTIFY) {
-            notify[i].tjetty = (urma_target_jetty_t *)(uintptr_t)notify_cmd->urma_jetty;
-            notify[i].tjetty->tp.tpn = notify_cmd->vtpn;
+            notify[i].tjetty = targets[i];
         } else {
             notify[i].jetty = (urma_jetty_t *)(uintptr_t)notify_cmd->urma_jetty;
-            notify[i].jetty->remote_jetty->tp.tpn = notify_cmd->vtpn;
         }
+        targets[i]->tp.tpn = notify_cmd->vtpn;
     }
     return arg.out.cnt;
 }
@@ -2987,6 +3012,9 @@ int urma_cmd_get_tp_list(urma_context_t *ctx, urma_get_tp_cfg_t *cfg, uint32_t *
         return urma_errno_to_status(errno);
     }
 
+    if (arg.out.tp_cnt > *tp_cnt || arg.out.tp_cnt > URMA_CMD_MAX_TP_NUM) {
+        return URMA_EINVAL;
+    }
     *tp_cnt = arg.out.tp_cnt;
     (void)memcpy(tp_list, arg.out.tp_handle, (*tp_cnt) * sizeof(urma_tp_info_t));
 

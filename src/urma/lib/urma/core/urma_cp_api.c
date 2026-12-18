@@ -972,15 +972,14 @@ urma_status_t urma_get_jfs_opt(urma_jfs_t *jfs, uint64_t opt, void *buf, uint32_
 
 urma_status_t urma_active_jfs(urma_jfs_t *jfs)
 {
-    urma_jfs_cfg_t *jfs_cfg = &jfs->jfs_cfg;
-
     if (jfs == NULL || jfs->jfs_cfg.jfc == NULL) {
         URMA_LOG_ERR("Invalid parameter.\n");
         return URMA_EINVAL;
     }
 
+    urma_jfs_cfg_t *jfs_cfg = &jfs->jfs_cfg;
     if (jfs->urma_jfs_opt.is_actived == true ||
-        jfs->jfs_cfg.jfc->urma_jfc_opt.is_actived == false) {
+        jfs_cfg->jfc->urma_jfc_opt.is_actived == false) {
         URMA_LOG_ERR("jfs or jfc state is wrong in active_jfs.\n");
         return URMA_EINVAL;
     }
