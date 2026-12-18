@@ -5,6 +5,7 @@
  */
 
 #include "bond_fixture.h"
+#include "bondp_cp_coldhot.h"
 
 using namespace urma_test_bond;
 
@@ -111,6 +112,7 @@ TEST(UrmaBondTest, PublicApiDeletePathsRejectObjectsStillInUse)
     EXPECT_EQ(URMA_EAGAIN, bondp_delete_jfc(&fixture.jfc.v_jfc));
     EXPECT_EQ(URMA_EAGAIN, bondp_delete_jfs(&fixture.jfs.v_jfs));
     EXPECT_EQ(URMA_EAGAIN, bondp_delete_jfr(&fixture.jfr.v_jfr));
+    ub_list_push_back(&fixture.ctx.vjetty_list, &fixture.jetty.vjetty_node);
     EXPECT_EQ(URMA_EAGAIN, bondp_delete_jetty(&fixture.jetty.v_jetty));
 }
 
@@ -163,6 +165,9 @@ TEST(UrmaBondTest, PublicDeleteApisReachVirtualDeleteFailurePaths)
     jetty->v_jetty.urma_ctx = &fixture.ctx.v_ctx;
     jetty->v_jetty.jetty_cfg.shared.jfr = &parentJfr->v_jfr;
     jetty->v_jetty.jetty_cfg.shared.jfc = &parentJfc->v_jfc;
+    jetty->v_jetty.jetty_cfg.jfs_cfg.jfc = &parentJfc->v_jfc;
+    SetRefCount(&parentJfc->use_cnt, 2);
+    ub_list_push_back(&fixture.ctx.vjetty_list, &jetty->vjetty_node);
     jetty->v_jetty.jetty_id.id = 0x704;
     SetRefCount(&jetty->use_cnt, 0);
     ASSERT_EQ(0, pthread_spin_init(&jetty->send_lock, PTHREAD_PROCESS_PRIVATE));
@@ -1063,14 +1068,15 @@ TEST(UrmaBondTest, PublicCreateAndDeleteSharedJfcChildrenFollowIssueCleanupOrder
         createdJettyList[i] = bondp_create_jetty(&fixture.ctx.v_ctx, &jettyCfg);
         ASSERT_NE(nullptr, createdJettyList[i]);
         EXPECT_EQ(&fixture.jfc.v_jfc, createdJettyList[i]->jetty_cfg.shared.jfc);
-        EXPECT_EQ(i + 7UL, fixture.jfc.use_cnt.atomic_cnt.load());
+        // Each jetty holds both a send and a shared receive reference to this JFC.
+        EXPECT_EQ(6UL + 2 * (i + 1), fixture.jfc.use_cnt.atomic_cnt.load());
     }
 
     for (uint32_t i = 0; i < 3; i++) {
         createdJettyList[i]->async_events_acked = 0;
         SetRefCount(&CONTAINER_OF_FIELD(createdJettyList[i], bondp_comp_t, v_jetty)->use_cnt, 0);
         EXPECT_EQ(URMA_SUCCESS, bondp_delete_jetty(createdJettyList[i]));
-        EXPECT_EQ(8UL - i, fixture.jfc.use_cnt.atomic_cnt.load());
+        EXPECT_EQ(6UL + 2 * (2 - i), fixture.jfc.use_cnt.atomic_cnt.load());
     }
 
     for (uint32_t i = 0; i < 3; i++) {
@@ -1130,7 +1136,7 @@ TEST(UrmaBondTest, PublicCreateJettyUsesEffectiveSharedJfcForRefcount)
     urma_jetty_t *createdJetty = bondp_create_jetty(&fixture.ctx.v_ctx, &jettyCfg);
     ASSERT_NE(nullptr, createdJetty);
     EXPECT_EQ(&fixture.jfc.v_jfc, createdJetty->jetty_cfg.shared.jfc);
-    EXPECT_EQ(1UL, fixture.jfc.use_cnt.atomic_cnt.load());
+    EXPECT_EQ(2UL, fixture.jfc.use_cnt.atomic_cnt.load());
 
     createdJetty->async_events_acked = 0;
     SetRefCount(&CONTAINER_OF_FIELD(createdJetty, bondp_comp_t, v_jetty)->use_cnt, 0);
@@ -1211,6 +1217,92 @@ TEST(UrmaBondTest, PublicCreateApisCleanupIdMappingAfterLateWrBufferFailures)
 
     EXPECT_EQ(0, bdp_p_vjetty_id_table_destroy(&fixture.ctx.p_vjetty_id_table));
 }
+
+class HotPjettyCountTest : public testing::TestWithParam<uint32_t> {
+protected:
+    static constexpr uint32_t PORT_COUNT = 4;
+    BondPublicApiFixture fixture;
+    bondp_port_id_t ports[PORT_COUNT] = {};
+    bondp_jetty_cfg_t cfg = {};
+    inline static uint32_t createdCount = 0;
+
+    void SetUp() override
+    {
+        fixture.InitSinglePhysicalMember();
+        fixture.InitActiveComp(&fixture.jfr, 0);
+        auto &ctx = fixture.ctx;
+        ctx.v_ctx.dev_fd = 7;
+        ctx.bonding_mode = BONDP_BONDING_MODE_ACTIVE_BACKUP;
+        ctx.bonding_level = BONDP_BONDING_LEVEL_PORT;
+        ctx.coldhot_enable.store(true);
+        ctx.dev_num = PRIMARY_EID_NUM + PORT_COUNT;
+        ctx.enabled_count = PORT_COUNT;
+        for (uint32_t i = 0; i < PORT_COUNT; ++i) {
+            uint32_t index = PRIMARY_EID_NUM + i;
+            ports[i] = bondp_active_index_to_port_id(index);
+            ctx.enabled_indices[i] = index;
+            ctx.p_ctxs[index] = &fixture.phyCtx;
+            fixture.jfc.p_jfc[index] = &fixture.phyJfc;
+            fixture.jfr.p_jfr[index] = &fixture.phyJfr;
+        }
+
+        createdCount = 0;
+        fixture.phyOps.create_jetty = [](urma_context_t *phyCtx, urma_jetty_cfg_t *phyCfg) {
+            auto *jetty = MockCreatePhysicalJetty(phyCtx, phyCfg);
+            if (jetty != nullptr) {
+                ++createdCount;
+                jetty->jetty_id.id += createdCount;
+            }
+            return jetty;
+        };
+        fixture.phyJfr.jfr_cfg.depth = 4;
+        fixture.phyJfr.jfr_cfg.max_sge = 1;
+        fixture.jfr.v_jfr.jfr_cfg = fixture.phyJfr.jfr_cfg;
+        fixture.jfr.v_jfr.jfr_cfg.jfc = &fixture.jfc.v_jfc;
+        cfg.base.flag.bs.share_jfr = URMA_SHARE_JFR;
+        cfg.base.flag.bs.has_drv_ext = 1;
+        cfg.base.jfs_cfg = fixture.phyJfs.jfs_cfg;
+        cfg.base.jfs_cfg.jfc = &fixture.jfc.v_jfc;
+        cfg.base.jfs_cfg.depth = 4;
+        cfg.base.jfs_cfg.max_sge = 1;
+        cfg.base.jfs_cfg.max_rsge = 1;
+        cfg.base.shared.jfr = &fixture.jfr.v_jfr;
+        cfg.base.shared.jfc = &fixture.jfc.v_jfc;
+        cfg.port_ids = ports;
+        cfg.port_count = PORT_COUNT;
+        cfg.hot_pjetty_cnt = GetParam();
+        urma_test::SetHwMockIoctl(true, 0xb50, 0xb500);
+        ASSERT_EQ(0, bdp_p_vjetty_id_table_create(&ctx.p_vjetty_id_table, 16));
+    }
+
+    void TearDown() override
+    {
+        bondp_coldhot_stop();
+        EXPECT_EQ(0, bdp_p_vjetty_id_table_destroy(&fixture.ctx.p_vjetty_id_table));
+    }
+};
+
+TEST_P(HotPjettyCountTest, CreateJettyValidatesEnabledPortLimit)
+{
+    errno = 0;
+    auto *jetty = bondp_create_jetty(&fixture.ctx.v_ctx, &cfg.base);
+    const int createErrno = errno;
+    EXPECT_EQ(0U, fixture.ctx.creating_jetty_cnt.load());
+    if (GetParam() > PORT_COUNT) {
+        EXPECT_EQ(nullptr, jetty);
+        EXPECT_EQ(EINVAL, createErrno);
+        EXPECT_EQ(0U, createdCount);
+    } else {
+        EXPECT_NE(nullptr, jetty);
+        EXPECT_EQ(GetParam() == 0 ? PORT_COUNT : GetParam(), createdCount);
+    }
+    if (jetty != nullptr) {
+        EXPECT_EQ(URMA_SUCCESS, bondp_delete_jetty(jetty));
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(ColdHot, HotPjettyCountTest, testing::Values(0U, 1U, 3U, 4U, 5U, UINT32_MAX),
+                         testing::PrintToStringParamName());
 
 TEST(UrmaBondTest, PublicCreateJettyHonorsExplicitPortIds)
 {
