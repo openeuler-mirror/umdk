@@ -1782,6 +1782,9 @@ urma_jetty_t *bondp_create_jetty(urma_context_t *ctx, urma_jetty_cfg_t *jetty_cf
         bondp_jfc_t *bdp_jfc = CONTAINER_OF_FIELD(shared_jfc, bondp_jfc_t, v_jfc);
         atomic_fetch_add(&bdp_jfc->use_cnt.atomic_cnt, 1);
     }
+    /* Cold/hot pjetty creation re-reads jfs_cfg.jfc after the jetty exists, so the send JFC must outlive it. */
+    bondp_jfc_t *bdp_jfs_jfc = CONTAINER_OF_FIELD(jetty_cfg->jfs_cfg.jfc, bondp_jfc_t, v_jfc);
+    atomic_fetch_add(&bdp_jfs_jfc->use_cnt.atomic_cnt, 1);
 
     /* Lazily bring up the global cold/hot manager on first use. */
     if (bondp_coldhot_active(bdp_jetty)) {
@@ -1836,6 +1839,7 @@ urma_status_t bondp_delete_jetty(urma_jetty_t *jetty)
     if (shared_jfc != NULL) {
         bdp_jfc = CONTAINER_OF_FIELD(shared_jfc, bondp_jfc_t, v_jfc);
     }
+    bondp_jfc_t *bdp_jfs_jfc = CONTAINER_OF_FIELD(jetty->jetty_cfg.jfs_cfg.jfc, bondp_jfc_t, v_jfc);
 
     /*
     ! This locking mechanism is implemented to prevent other threads from accessing this bondp_comp through this table.
@@ -1909,6 +1913,7 @@ urma_status_t bondp_delete_jetty(urma_jetty_t *jetty)
     if (bdp_jfc != NULL) {
         atomic_fetch_sub(&bdp_jfc->use_cnt.atomic_cnt, 1);
     }
+    atomic_fetch_sub(&bdp_jfs_jfc->use_cnt.atomic_cnt, 1);
 
     return ret;
 }
