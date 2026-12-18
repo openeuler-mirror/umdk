@@ -74,6 +74,9 @@ typedef struct bondp_chip_id_info {
 typedef struct jfs_wr_entry {
     uint64_t wr_id;
     uint8_t entry_type;
+    /* Keep replay metadata in the alignment gap before wr. */
+    uint8_t cold_from_idx; /* Original local port. target_idx retains the peer port until replay. */
+    urma_cr_status_t cold_fault_status; /* Triggering fault for this path, URMA_CR_SUCCESS for demotion. */
     urma_jfs_wr_t wr;
     uint64_t user_ctx;
     struct bondp_comp *bdp_comp;

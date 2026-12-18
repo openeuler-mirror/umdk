@@ -1033,3 +1033,60 @@ TEST(UrmaBondTest, PublicDatapathHintPostReportsBadWrOnRejectedObject)
     EXPECT_EQ(URMA_EINVAL, bondp_post_jfs_wr(&fixture.comp.v_jfs, &hint, &sendWr, &badSend));
     EXPECT_EQ(&sendWr, badSend);
 }
+
+TEST(UrmaBondTest, ColdHotReplayLogsOriginalAndPostedPortsOnlyForResends)
+{
+    BondPathFixture fixture;
+    auto &comp = fixture.comp;
+    ASSERT_EQ(0, pthread_spin_init(&comp.send_lock, PTHREAD_PROCESS_PRIVATE));
+    ASSERT_EQ(0, jfs_wr_buf_init(&comp.send_wr_buf, 1, BONDP_MAX_SGE_NUM, BONDP_MAX_SGE_NUM));
+    auto *entry = jfs_wr_buf_alloc(&comp.send_wr_buf);
+    ASSERT_NE(nullptr, entry);
+    entry->entry_type = WR_BUF_ENTRY_JFS;
+    entry->bdp_comp = &comp;
+    entry->target_vjetty = &fixture.target;
+    entry->wr = fixture.MakeSendWr(URMA_OPC_SEND);
+    entry->send_idx = 0;
+    entry->target_idx = 0;
+    comp.sqe_cnt[0][0].store(1);
+    comp.valid[0] = false;
+    fixture.phyOps.post_jetty_send_wr = MockPostJettySendWr;
+    bondp_coldhot_pending_idx(&comp, 0);
+    EXPECT_EQ(0U, entry->cold_from_idx);
+    EXPECT_EQ(URMA_CR_SUCCESS, entry->cold_fault_status);
+
+    static std::string replayLog;
+    ASSERT_EQ(URMA_SUCCESS, urma_register_log_func([](int, char *msg) {
+        if (std::strstr(msg, "Path switched, resend=yes") != nullptr) {
+            replayLog += msg;
+        }
+    }));
+    replayLog.clear();
+    urma_test::GetHwMockState().status = URMA_EINVAL;
+    bondp_coldhot_replay_pending(&comp);
+    EXPECT_TRUE(entry->cold_pending);
+    EXPECT_TRUE(replayLog.empty());
+    urma_test::GetHwMockState().status = URMA_SUCCESS;
+    bondp_coldhot_replay_pending(&comp);
+    EXPECT_NE(std::string::npos, replayLog.find("Path switched, resend=yes, coldhot,"));
+    EXPECT_NE(std::string::npos, replayLog.find("from=[0, 0], to=[1, 1], reason=demote"));
+
+    replayLog.clear();
+    entry->cold_pending = true;
+    entry->send_idx = UINT32_MAX;
+    entry->target_idx = 0;
+    entry->cold_fault_status = URMA_CR_LOC_ACCESS_ERR;
+    bondp_coldhot_replay_pending(&comp);
+    EXPECT_NE(std::string::npos, replayLog.find("from=[0, 0], to=[1, 1], cr_status=4, fixed_port=0"));
+
+    replayLog.clear();
+    entry->cold_pending = true;
+    entry->send_idx = UINT32_MAX;
+    entry->target_idx = UINT32_MAX;
+    bondp_coldhot_replay_pending(&comp);
+    EXPECT_FALSE(entry->cold_pending);
+    EXPECT_TRUE(replayLog.empty());
+    EXPECT_EQ(URMA_SUCCESS, urma_unregister_log_func());
+    wr_buf_uninit(&comp.send_wr_buf);
+    EXPECT_EQ(0, pthread_spin_destroy(&comp.send_lock));
+}
