@@ -229,10 +229,13 @@ inline void FillMockTopoInfo(uint64_t inAddr, uint64_t outAddr, uint32_t outLen)
     std::memcpy(out->agg_dev.agg_eid, &in->eid, sizeof(in->eid));
 }
 
+inline thread_local ubagg_update_jetty_id_in_t g_lastJettyUpdate = {};
+
 inline void FillUserCtlOutput(urma_cmd_attr_t *attrs, uint32_t attrCount)
 {
     uint32_t opcode = 0;
     uint64_t inAddr = 0;
+    uint32_t inLen = 0;
     uint64_t outAddr = 0;
     uint32_t outLen = 0;
 
@@ -241,6 +244,8 @@ inline void FillUserCtlOutput(urma_cmd_attr_t *attrs, uint32_t attrCount)
             opcode = static_cast<uint32_t>(ReadAttrValue(attrs[i]));
         } else if (attrs[i].type == USER_CTL_IN_IN_ADDR) {
             inAddr = ReadAttrValue(attrs[i]);
+        } else if (attrs[i].type == USER_CTL_IN_IN_LEN) {
+            inLen = static_cast<uint32_t>(ReadAttrValue(attrs[i]));
         } else if (attrs[i].type == USER_CTL_IN_OUT_ADDR) {
             outAddr = ReadAttrValue(attrs[i]);
         } else if (attrs[i].type == USER_CTL_IN_OUT_LEN) {
@@ -248,7 +253,12 @@ inline void FillUserCtlOutput(urma_cmd_attr_t *attrs, uint32_t attrCount)
         }
     }
 
-    if (opcode == GET_SLAVE_DEVICE) {
+    if (opcode == UPDATE_JETTY_ID) {
+        ASSERT_NE(0U, inAddr);
+        ASSERT_EQ(sizeof(g_lastJettyUpdate), inLen);
+        EXPECT_EQ(0U, outLen);
+        std::memcpy(&g_lastJettyUpdate, reinterpret_cast<const void *>(inAddr), inLen);
+    } else if (opcode == GET_SLAVE_DEVICE) {
         FillMockPhysicalDeviceInfo(outAddr, outLen);
     } else if (opcode == GET_TOPO_BY_EID) {
         FillMockTopoInfo(inAddr, outAddr, outLen);

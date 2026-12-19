@@ -27,7 +27,15 @@ typedef enum ubagg_userctl_opcode {
     FAILBACK_START = 11,
     FAILBACK_RESULT = 12,
     GET_TOPO_BY_EID = 13,
+    UPDATE_JETTY_ID = 14,
 } ubagg_userctl_opcode_t;
+
+/* Must match struct ubagg_update_jetty_id_in in the ubagg kernel driver. */
+typedef struct ubagg_update_jetty_id_in {
+    uint32_t vjetty_id;
+    uint32_t reserved;
+    urma_jetty_id_t slaves[URMA_UBAGG_DEV_MAX_NUM];
+} ubagg_update_jetty_id_in_t;
 
 typedef struct bondp_physical_device {
     char dev_name[UBAGG_MAX_DEV_NAME_LEN];

@@ -18,6 +18,10 @@
 extern "C" {
 #endif
 
+struct bondp_comp;
+
+void bondp_sync_pjetty_mapping(struct bondp_comp *comp, uint32_t local_idx, const urma_jetty_id_t *old_id);
+
 /* Bonding jetty ops */
 urma_jfce_t *bondp_create_jfce(urma_context_t *ctx);
 
