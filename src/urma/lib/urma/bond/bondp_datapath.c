@@ -825,8 +825,9 @@ static urma_status_t bondp_post_send_wr_pending(bondp_comp_t *bdp_comp, urma_jfs
         wr_entry->rnr_retry_cnt = 0;
         wr_entry->cold_pending = true;
         wr_entry->fixed_port = false;
-        wr_entry->send_idx = UINT32_MAX;
-        wr_entry->target_idx = 0;
+        wr_entry->send_idx = BONDP_INVALID_IDX;
+        /* Only a previously posted WR has an old target when replay starts. */
+        wr_entry->target_idx = BONDP_INVALID_IDX;
         if (cur->flag.bs.has_drv_ext != 0) {
             bondp_jfs_wr_t *bwr = CONTAINER_OF_FIELD(cur, bondp_jfs_wr_t, base);
             wr_entry->info.src_chip_id = bwr->src_chip_id;
@@ -1966,11 +1967,31 @@ static void resend_matched_jfs_wrs(bondp_comp_t *bdp_comp, uint64_t base_wr_id,
     }
 }
 
+#define COLDHOT_PATH_FMT "wr_id=%lu, vjetty_id=%u, vtjetty_id=%u, from=[%u, %u]"
+#define COLDHOT_PATH_ARGS(entry, src, dst) \
+    (unsigned long)(entry)->wr_id, (entry)->bdp_comp->v_jetty.jetty_id.id, \
+    (entry)->target_vjetty->v_tjetty.id.id, (uint32_t)(src), (dst)
+#define COLDHOT_ENDPOINT_FMT "fixed_port=%d, local_eid=" EID_FMT ", remote_eid=" EID_FMT
+#define COLDHOT_ENDPOINT_ARGS(entry) \
+    (entry)->fixed_port, EID_ARGS((entry)->bdp_comp->v_jetty.jetty_id.eid), \
+    EID_ARGS((entry)->target_vjetty->v_tjetty.id.eid)
+
+static void coldhot_park_wr(jfs_wr_entry_t *entry, urma_cr_status_t status)
+{
+    _Static_assert(URMA_UBAGG_DEV_MAX_NUM - 1 <= UINT8_MAX, "cold_from_idx must fit every local port index");
+    entry->cold_from_idx = (uint8_t)entry->send_idx;
+    entry->cold_fault_status = status;
+    entry->cold_pending = true;
+    entry->rnr_retry_pending = false;
+    entry->send_idx = BONDP_INVALID_IDX;
+}
+
 /* COLD standby: move every in-flight WR of the failed path into the deferred
  * (cold_pending) queue, excluding the triggering entry which the caller parks
  * itself. Called with send_lock held. */
 static void bondp_coldhot_pending_matched(bondp_comp_t *bdp_comp, uint64_t trig_wr_id,
-                                          uint32_t old_send_idx, uint32_t old_target_idx)
+                                          uint32_t old_send_idx, uint32_t old_target_idx,
+                                          urma_cr_status_t status)
 {
     for (uint32_t i = 0; i < bdp_comp->send_wr_buf.max_wr_num; i++) {
         jfs_wr_entry_t *wr_entry = (jfs_wr_entry_t *)__wr_buf_idx(&bdp_comp->send_wr_buf, i);
@@ -1988,9 +2009,7 @@ static void bondp_coldhot_pending_matched(bondp_comp_t *bdp_comp, uint64_t trig_
         if (!wr_entry->rnr_retry_pending) {
             atomic_fetch_sub(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
         }
-        wr_entry->cold_pending = true;
-        wr_entry->rnr_retry_pending = false;
-        wr_entry->send_idx = BONDP_INVALID_IDX;
+        coldhot_park_wr(wr_entry, status);
     }
 }
 
@@ -2014,11 +2033,24 @@ void bondp_coldhot_pending_idx(bondp_comp_t *bdp_comp, uint32_t send_idx)
         if (!wr_entry->rnr_retry_pending) {
             atomic_fetch_sub(&bdp_comp->sqe_cnt[send_idx][wr_entry->target_idx], 1);
         }
-        wr_entry->cold_pending = true;
-        wr_entry->rnr_retry_pending = false;
-        wr_entry->send_idx = BONDP_INVALID_IDX;
+        coldhot_park_wr(wr_entry, URMA_CR_SUCCESS);
     }
     pthread_spin_unlock(&bdp_comp->send_lock);
+}
+
+static void coldhot_log_replay(const jfs_wr_entry_t *entry, uint32_t old_target_idx)
+{
+    if (entry->cold_fault_status == URMA_CR_SUCCESS) {
+        URMA_LOG_WARN_RL("Path switched, resend=yes, coldhot, " COLDHOT_PATH_FMT
+                         ", to=[%u, %u], reason=demote, " COLDHOT_ENDPOINT_FMT "\n",
+                         COLDHOT_PATH_ARGS(entry, entry->cold_from_idx, old_target_idx),
+                         entry->send_idx, entry->target_idx, COLDHOT_ENDPOINT_ARGS(entry));
+        return;
+    }
+    URMA_LOG_WARN_RL("Path switched, resend=yes, coldhot, " COLDHOT_PATH_FMT
+                     ", to=[%u, %u], cr_status=%d, " COLDHOT_ENDPOINT_FMT "\n",
+                     COLDHOT_PATH_ARGS(entry, entry->cold_from_idx, old_target_idx),
+                     entry->send_idx, entry->target_idx, entry->cold_fault_status, COLDHOT_ENDPOINT_ARGS(entry));
 }
 
 void bondp_coldhot_replay_pending(bondp_comp_t *bdp_comp)
@@ -2032,6 +2064,8 @@ void bondp_coldhot_replay_pending(bondp_comp_t *bdp_comp)
         pthread_spin_unlock(&bdp_comp->send_lock);
         return;
     }
+    /* Log each destination path once per replay batch. */
+    bool logged[URMA_UBAGG_DEV_MAX_NUM][URMA_UBAGG_DEV_MAX_NUM] = {0};
     for (uint32_t i = 0; i < bdp_comp->send_wr_buf.max_wr_num; i++) {
         jfs_wr_entry_t *wr_entry = (jfs_wr_entry_t *)__wr_buf_idx(&bdp_comp->send_wr_buf, i);
         if (wr_entry->entry_type != WR_BUF_ENTRY_JFS ||
@@ -2051,13 +2085,28 @@ void bondp_coldhot_replay_pending(bondp_comp_t *bdp_comp)
                                          &new_send_idx, &new_target_idx,
                                          wr_entry->wr.flag.bs.has_drv_ext != 0 ? &wr_entry->info : NULL);
         }
+        uint32_t old_target_idx = wr_entry->target_idx;
+        bool resend = old_target_idx != BONDP_INVALID_IDX;
         if (schedule_ret != 0) {
+            if (resend) {
+                URMA_LOG_DEBUG_RL("Skip coldhot replay, schedule_ret=%d, " COLDHOT_PATH_FMT "\n",
+                                  schedule_ret, COLDHOT_PATH_ARGS(wr_entry, wr_entry->cold_from_idx, old_target_idx));
+            }
             continue;
         }
         wr_entry->cold_pending = false;
-        if (bondp_resend_jfs_wr_impl(bdp_comp, wr_entry,
-                                     new_send_idx, new_target_idx, false) != 0) {
+        int ret = bondp_resend_jfs_wr_impl(bdp_comp, wr_entry, new_send_idx, new_target_idx, false);
+        if (ret != 0) {
             wr_entry->cold_pending = true;
+            if (resend) {
+                URMA_LOG_ERR_RL("Path switch failed, coldhot, resend_ret=%d, " COLDHOT_PATH_FMT
+                                ", to=[%u, %u], " COLDHOT_ENDPOINT_FMT "\n",
+                                ret, COLDHOT_PATH_ARGS(wr_entry, wr_entry->cold_from_idx, old_target_idx),
+                                new_send_idx, new_target_idx, COLDHOT_ENDPOINT_ARGS(wr_entry));
+            }
+        } else if (resend && !logged[new_send_idx][new_target_idx]) {
+            logged[new_send_idx][new_target_idx] = true;
+            coldhot_log_replay(wr_entry, old_target_idx);
         }
     }
     pthread_spin_unlock(&bdp_comp->send_lock);
@@ -2458,6 +2507,9 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
             uint32_t old_send_idx = send_idx;
             uint32_t old_target_idx = target_idx;
             if (fault_event == NULL) {
+                URMA_LOG_WARN_RL("Path switch failed, coldhot, reason=fault_event_alloc, cr_status=%d, "
+                                 COLDHOT_PATH_FMT ", " COLDHOT_ENDPOINT_FMT "\n", cr->status,
+                                 COLDHOT_PATH_ARGS(wr_entry, send_idx, target_idx), COLDHOT_ENDPOINT_ARGS(wr_entry));
                 /* Keep the old error path when no manager event can be queued. */
                 (void)reclaim_stranded_jfs_wrs(bdp_comp, old_send_idx, wr_entry);
                 (void)pthread_spin_unlock(&bdp_comp->send_lock);
@@ -2465,13 +2517,15 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
             }
             bondp_coldhot_mark_fault_retire(bdp_comp, old_send_idx);
             if (bondp_coldhot_has_recovery_path(bdp_comp, old_send_idx)) {
+                URMA_LOG_WARN_RL("Path switching, coldhot, reason=fault, cr_status=%d, "
+                                 COLDHOT_PATH_FMT ", " COLDHOT_ENDPOINT_FMT "\n", cr->status,
+                                 COLDHOT_PATH_ARGS(wr_entry, send_idx, target_idx), COLDHOT_ENDPOINT_ARGS(wr_entry));
                 /* Park this path while another HOT can serve replay or a COLD
                  * candidate can be promoted. The manager replays after the
                  * faulty pjetty has been safely retired. */
                 atomic_fetch_sub(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
-                wr_entry->cold_pending = true;
-                wr_entry->send_idx = BONDP_INVALID_IDX;
-                bondp_coldhot_pending_matched(bdp_comp, wr_id, old_send_idx, old_target_idx);
+                coldhot_park_wr(wr_entry, cr->status);
+                bondp_coldhot_pending_matched(bdp_comp, wr_id, old_send_idx, old_target_idx, cr->status);
                 (void)pthread_spin_unlock(&bdp_comp->send_lock);
                 if (bondp_coldhot_submit_event(fault_event) != 0) {
                     URMA_LOG_ERR_RL("Failed to queue cold/hot FAULT, vjetty_id=%u, pjetty_idx=%u\n",
@@ -2480,6 +2534,9 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
                 put_comp(bdp_comp);
                 return CONVERT_SKIP;
             }
+            URMA_LOG_ERR_RL("Path switch failed, coldhot, reason=no_recovery_path, cr_status=%d, "
+                            COLDHOT_PATH_FMT ", " COLDHOT_ENDPOINT_FMT "\n", cr->status,
+                            COLDHOT_PATH_ARGS(wr_entry, send_idx, target_idx), COLDHOT_ENDPOINT_ARGS(wr_entry));
             /* No usable HOT or activatable COLD is left: reclaim the other
              * stranded WRs and return this one through its error CR below. */
             (void)reclaim_stranded_jfs_wrs(bdp_comp, old_send_idx, wr_entry);
