@@ -175,7 +175,7 @@ typedef struct bondp_set_bonding_mode_in {
     bondp_bonding_level_t bonding_level;
 } bondp_set_bonding_mode_in_t;
 
-// URMA_USER_CTL_BOND_QUERY_PORT
+// BONDP_USER_CTL_QUERY_PORT
 typedef struct bondp_query_port_in {
     union {
         urma_jfr_t *jfr;
@@ -185,7 +185,12 @@ typedef struct bondp_query_port_in {
 
 typedef struct bondp_query_port_out {
     uint32_t enabled_indices[URMA_UBAGG_DEV_MAX_NUM];
-    /* Number of unique local ports configured for the queried component. */
+    /*
+     * Number of unique local ports configured for the queried JFR or Jetty.
+     * With has_drv_ext set, count distinct local indices mapped from the
+     * port_count validated entries in port_ids. Otherwise, use the context's
+     * enabled port count.
+     */
     uint32_t enabled_count;
     uint32_t active_indices[URMA_UBAGG_DEV_MAX_NUM];
     /* Number of local scheduling candidates; currently equals enabled_count. */
