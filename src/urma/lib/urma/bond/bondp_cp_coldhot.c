@@ -28,6 +28,7 @@
 #include "urma_ubagg.h"
 
 #include "bondp_context_table.h"
+#include "bondp_cp_jetty.h"
 #include "bondp_datapath.h"
 #include "bondp_hash_table.h"
 #include "bondp_types.h"
@@ -437,6 +438,8 @@ static int create_pjetty(bondp_comp_t *comp, uint32_t idx)
         return -1;
     }
 
+    urma_jetty_id_t old_id = {0};
+    bondp_sync_pjetty_mapping(comp, idx, &old_id);
     URMA_LOG_WARN("Cold/hot pjetty created, vjetty_id=%u, idx=%u, jetty_id=%u.\n",
                   comp->v_jetty.jetty_id.id, idx, jetty->jetty_id.id);
     return 0;
@@ -487,8 +490,11 @@ static bondp_pjetty_retire_result_t retire_pjetty(bondp_comp_t *comp, uint32_t i
                       comp->v_jetty.jetty_id.id, idx);
     }
 
-    del_pjetty_mapping(comp, old->jetty_id);
-    if (urma_delete_jetty(old) != URMA_SUCCESS) {
+    urma_jetty_id_t old_id = old->jetty_id;
+    del_pjetty_mapping(comp, old_id);
+    urma_status_t ret = urma_delete_jetty(old);
+    bondp_sync_pjetty_mapping(comp, idx, &old_id);
+    if (ret != URMA_SUCCESS) {
         URMA_LOG_WARN("Failed to delete cold/hot pjetty, vjetty_id=%u, idx=%u.\n",
                       comp->v_jetty.jetty_id.id, idx);
         mark_pjetty_cleanup_failed(comp, idx, old);

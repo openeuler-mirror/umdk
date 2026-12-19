@@ -330,3 +330,71 @@ TEST(UrmaBondTest, UserCtlGetAndFillUserTseg)
     auto *filled = reinterpret_cast<urma_user_tseg_t *>(buf.data());
     EXPECT_NE(0U, filled->attr.bs.has_user_info);
 }
+
+TEST(UrmaBondTest, JettyMappingUpdateRepairsMissedRemovalAndClearsEmptySlots)
+{
+    BondPublicApiFixture fixture;
+    auto &comp = fixture.jetty;
+    constexpr uint32_t last = URMA_UBAGG_DEV_MAX_NUM - 1;
+    urma_jetty_id_t empty = {};
+    fixture.InitSinglePhysicalMember();
+    ASSERT_EQ(0, pthread_spin_init(&comp.send_lock, PTHREAD_PROCESS_PRIVATE));
+    comp.v_jetty.jetty_id.id = 101;
+    comp.p_jetty[last] = &fixture.phyJetty[1];
+    comp.p_jetty[last]->jetty_id.eid.raw[15] = 42;
+    comp.p_jetty[last]->jetty_id.uasid = 7;
+    urma_test::SetHwMockIoctl(true, 0x505, 0);
+    bondp_sync_pjetty_mapping(&comp, last, &empty);
+    EXPECT_EQ(101U, g_lastJettyUpdate.vjetty_id);
+    EXPECT_EQ(0U, g_lastJettyUpdate.reserved);
+    EXPECT_EQ(0x406U, g_lastJettyUpdate.slaves[0].id);
+    EXPECT_EQ(0, std::memcmp(&comp.p_jetty[last]->jetty_id, &g_lastJettyUpdate.slaves[last], sizeof(empty)));
+
+    comp.p_jetty[0] = nullptr;
+    g_mockUserCtlFail = true;
+    bondp_sync_pjetty_mapping(&comp, 0, &fixture.phyJetty[0].jetty_id);
+    g_mockUserCtlFail = false;
+    EXPECT_EQ(0x406U, g_lastJettyUpdate.slaves[0].id);
+    auto oldId = comp.p_jetty[last]->jetty_id;
+    comp.p_jetty[last]->jetty_id.id = 0x508;
+    bondp_sync_pjetty_mapping(&comp, last, &oldId);
+    EXPECT_EQ(0x508U, g_lastJettyUpdate.slaves[last].id);
+    EXPECT_EQ(0, std::memcmp(&empty, &g_lastJettyUpdate.slaves[0], sizeof(empty)));
+
+    comp.p_jetty[last] = nullptr;
+    bondp_sync_pjetty_mapping(&comp, last, &fixture.phyJetty[1].jetty_id);
+    for (const auto &id : g_lastJettyUpdate.slaves) {
+        EXPECT_EQ(0, std::memcmp(&empty, &id, sizeof(empty)));
+    }
+    EXPECT_EQ(4, urma_test::GetHwMockState().ioctlCount);
+    EXPECT_EQ(0, pthread_spin_destroy(&comp.send_lock));
+}
+
+TEST(UrmaBondTest, ColdHotPublishSurvivesJettyMappingUpdateFailure)
+{
+    BondPublicApiFixture fixture;
+    fixture.InitSinglePhysicalMember();
+    auto &comp = fixture.jetty;
+    fixture.InitActiveComp(&comp, 0);
+    fixture.phyJfr.jfr_cfg.depth = 4;
+    comp.v_jetty.jetty_cfg.jfs_cfg = fixture.phyJfs.jfs_cfg;
+    comp.v_jetty.jetty_cfg.jfs_cfg.jfc = &fixture.jfc.v_jfc;
+    comp.v_jetty.jetty_cfg.jfs_cfg.depth = 4;
+    comp.p_jetty[0] = nullptr;
+    comp.pjetty_state[0].store(BONDP_PJETTY_COLD);
+    ASSERT_EQ(0, pthread_spin_init(&comp.send_lock, PTHREAD_PROCESS_PRIVATE));
+    ASSERT_EQ(0, bdp_p_vjetty_id_table_create(&fixture.ctx.p_vjetty_id_table, 16));
+    urma_test::SetHwMockIoctl(true, 0x505, 0);
+    g_mockUserCtlFail = true;
+    EXPECT_EQ(0, bondp_coldhot_activate_cold(&comp, 0));
+    g_mockUserCtlFail = false;
+    EXPECT_EQ(1, urma_test::GetHwMockState().ioctlCount);
+    EXPECT_TRUE(comp.valid[0].load());
+    EXPECT_EQ(BONDP_PJETTY_HOT, comp.pjetty_state[0].load());
+    EXPECT_NE(nullptr, comp.p_jetty[0]);
+    if (comp.p_jetty[0] != nullptr) {
+        EXPECT_EQ(URMA_SUCCESS, urma_delete_jetty(comp.p_jetty[0]));
+    }
+    EXPECT_EQ(0, bdp_p_vjetty_id_table_destroy(&fixture.ctx.p_vjetty_id_table));
+    EXPECT_EQ(0, pthread_spin_destroy(&comp.send_lock));
+}

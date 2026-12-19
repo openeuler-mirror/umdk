@@ -9,6 +9,7 @@
  */
 #include <errno.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
@@ -30,7 +31,8 @@
 #include "bondp_hash_table.h"
 #include "bondp_provider_ops.h"
 #include "bondp_types.h"
-#include "urma_ubagg.h"
+#include "ubagg_ioctl.h"
+#include "urma_provider.h"
 
 #include "bondp_cp_jetty.h"
 
@@ -1453,6 +1455,54 @@ urma_status_t bondp_query_jfr(urma_jfr_t *jfr, urma_jfr_cfg_t *cfg, urma_jfr_att
     }
     *cfg = bdp_jfr->v_jfr.jfr_cfg;
     return URMA_SUCCESS;
+}
+
+_Static_assert(URMA_UBAGG_DEV_MAX_NUM == 20, "Unexpected ubagg slot count");
+_Static_assert(sizeof(urma_jetty_id_t) == 24, "Unexpected jetty ID size");
+_Static_assert(offsetof(ubagg_update_jetty_id_in_t, slaves) == 8, "Unexpected slave array offset");
+_Static_assert(sizeof(ubagg_update_jetty_id_in_t) == 488, "Unexpected ubagg jetty update size");
+
+/* The failback worker or cold/hot manager serializes updates for each vjetty.
+ * Always send all slots so a later update also repairs a missed removal. */
+void bondp_sync_pjetty_mapping(bondp_comp_t *comp, uint32_t local_idx, const urma_jetty_id_t *old_id)
+{
+    ubagg_update_jetty_id_in_t snapshot = {0};
+    urma_user_ctl_in_t in = {
+        .addr = (uint64_t)&snapshot,
+        .len = sizeof(snapshot),
+        .opcode = UPDATE_JETTY_ID,
+    };
+    urma_user_ctl_out_t out = {0};
+    urma_udrv_t data = {0};
+
+    if (comp == NULL || comp->bondp_ctx == NULL || local_idx >= URMA_UBAGG_DEV_MAX_NUM || old_id == NULL) {
+        return;
+    }
+
+    snapshot.vjetty_id = comp->v_jetty.jetty_id.id;
+    pthread_spin_lock(&comp->send_lock);
+    for (uint32_t i = 0; i < URMA_UBAGG_DEV_MAX_NUM; ++i) {
+        if (comp->p_jetty[i] != NULL) {
+            snapshot.slaves[i] = comp->p_jetty[i]->jetty_id;
+        }
+    }
+    pthread_spin_unlock(&comp->send_lock);
+
+    urma_context_t *ctx = &comp->bondp_ctx->v_ctx;
+    int ret = urma_cmd_user_ctl(ctx, &in, &out, &data);
+    if (ret != 0) {
+        int saved_errno = errno;
+        const char *op = "REBUILD";
+        if (old_id->id == 0) {
+            op = "ADD";
+        } else if (snapshot.slaves[local_idx].id == 0) {
+            op = "DELETE";
+        }
+        URMA_LOG_ERR("Failed to sync pjetty mapping to ubagg, op=%s, dev=%s, vjetty_id=%u, local_idx=%u, "
+                     "old=" URMA_JETTY_ID_FMT " new=" URMA_JETTY_ID_FMT " ret=%d, errno=%d.\n",
+                     op, ctx->dev->name, snapshot.vjetty_id, local_idx, URMA_JETTY_ID_ARGS(old_id),
+                     URMA_JETTY_ID_ARGS(&snapshot.slaves[local_idx]), ret, saved_errno);
+    }
 }
 
 static int bondp_create_vjetty(bondp_context_t *bdp_ctx, bondp_comp_t *bdp_jetty, urma_jetty_cfg_t *jetty_cfg)
