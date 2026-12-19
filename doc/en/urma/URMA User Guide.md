@@ -1441,10 +1441,12 @@ IODie1:
 
 In Active-Backup and Balance modes, the receiver must pre-post RQEs according to the port count multiplier: if a single port requires N pre-posted RQEs, the aggregation device requires N × M pre-posted RQEs. Query the multiplier M by calling urma_user_ctl with the `BONDP_USER_CTL_QUERY_PORT` opcode and reading the active_count field in the returned bondp_query_port_out_t structure. After the initial pre-posting, replenish one RQE for each RQE consumed.
 
-The port counts in the `bondp_query_port_out_t` structure describe the port set of the queried JFR or Jetty:
+The `bondp_query_port_out_t` structure returned by `BONDP_USER_CTL_QUERY_PORT` counts only the local ports configured for the queried JFR or Jetty. The counts exclude all other ports in the aggregation device topology.
 
-- `enabled_count` is the number of unique local ports configured for the queried component. Only the first `enabled_count` entries in `enabled_indices` are valid.
-- `active_count` is the number of local candidate ports traversed by datapath scheduling. In the current implementation it equals `enabled_count`, and only the first `active_count` entries in `active_indices` are valid. For a Jetty using the extended port configuration, it is calculated from `port_count` entries in `port_ids` after validation and deduplication; it therefore equals `port_count` when all entries are valid and unique, and is smaller when duplicates exist. Without the extended port configuration, it is taken from the local port count configured for the context.
+- `enabled_count` is the number of local ports configured for the component. With extended port configuration (`has_drv_ext = 1`), the provider validates the `port_count` entries in `port_ids` at creation time and maps them to local port indices. The number of distinct indices determines `enabled_count`. If all ports are valid and distinct, this value equals `port_count`. Without extended port configuration, the component inherits the context's enabled port count. Only the first `enabled_count` entries in `enabled_indices` are valid.
+- `active_count` is the number of local candidate ports for datapath scheduling. It currently equals `enabled_count`. Only the first `active_count` entries in `active_indices` are valid.
+
+For example, suppose the aggregation device context has 8 enabled ports. To create a Jetty using `bondp_jetty_cfg_t`, set `base.flag.bs.has_drv_ext = 1` and `port_count = 2`, and specify two distinct valid ports in `port_ids`. After successful creation, querying this Jetty returns 2 for both `enabled_count` and `active_count`.
 
 These fields do not indicate the current port health, the number of usable paths, or the number of HOT pjettys. Failover, failback, and cold/hot pjetty state transitions do not change them. Cold/hot standby applies only to active-backup TX Jetties. If the local port configuration is the same, enabling cold/hot standby does not change the query result compared with the default full-hot scheme; `hot_pjetty_cnt` controls how many pjettys are created as HOT and is not reported by this query.
 
