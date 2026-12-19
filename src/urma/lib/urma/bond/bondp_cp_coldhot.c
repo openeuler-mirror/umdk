@@ -476,8 +476,9 @@ static bondp_pjetty_retire_result_t retire_pjetty(bondp_comp_t *comp, uint32_t i
     attr.state = URMA_JETTY_STATE_ERROR;
     (void)urma_modify_jetty(old, &attr);
     for (wait = 0; wait < BONDP_COLDHOT_DRAIN_TIMEOUT_MS; wait++) {
-        if ((atomic_load(&comp->pjettys_error_done[idx]) & need) == need)
+        if ((atomic_load(&comp->pjettys_error_done[idx]) & need) == need) {
             break;
+        }
         (void)usleep(1000);
     }
     bool drained = wait < BONDP_COLDHOT_DRAIN_TIMEOUT_MS;

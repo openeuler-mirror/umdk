@@ -441,7 +441,7 @@ urma_status_t urma_stop_perf(void)
     (void)pthread_mutex_lock(&g_urma_perf_control_lock);
     if (g_urma_perf_refs == 0) {
         (void)pthread_mutex_unlock(&g_urma_perf_control_lock);
-        return URMA_EINVAL;
+        return URMA_SUCCESS;
     }
     if (--g_urma_perf_refs == 0) {
         atomic_store_explicit(&g_urma_perf_record_enable, false, memory_order_relaxed);
