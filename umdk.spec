@@ -7,9 +7,6 @@
 # add --with gcov option, i.e. disable gcov by default
 %bcond_with gcov
 
-# add --with test option, i.e. disable test by default
-%bcond_with test
-
 # add --with release_enable option, i.e. disable release by default
 %bcond_with release_enable
 
@@ -86,8 +83,7 @@ Group         : umdk
 License       : Proprietary
 Vendor        : Huawei Technologies Co., Ltd
 Source0       : %{name}-%{version}.tar.gz
-BuildRoot     : %{_buildirootdir}/%{name}-%{version}-build
-buildArch     : x86_64 aarch64
+ExclusiveArch : x86_64 aarch64
 
 BuildRequires : rpm-build, make, cmake, gcc, gcc-c++, glibc-devel
 %if %{with asan}
@@ -119,7 +115,6 @@ Requires: umdk-dlock-devel = %{version}
 Requires: umdk-ums-kmod = %{version}
 Requires: umdk-ums-tools = %{version}
 Requires: umdk-ums-agent = %{version}
-%files
 %endif
 
 %description
@@ -127,6 +122,7 @@ A new system interconnect architecture
 
 %if %{build_all} || %{with urma} || %{with urpc}
 %package urma-lib
+BuildRequires:  libnl3-devel
 %if %{with udma}
 BuildRequires:  libummu-devel
 Requires:       libummu
@@ -138,6 +134,7 @@ This package contains basic URMA libraries of UMDK, such as liburma.so.
 
 %package urma-devel
 Summary:        Include Files and Libraries mandatory for URMA
+Requires:       umdk-urma-lib = %{version}
 AutoReqProv:    on
 
 %description urma-devel
@@ -163,16 +160,6 @@ Requires:       umdk-urma-lib = %{version}
 AutoReqProv:    on
 %description urma-example
 This package contains all the executable examples of UMDK.
-
-%if %{with test}
-%package urma-test
-Summary:        Include Libraries for URMA test
-Requires:       umdk-urma-lib = %{version}
-AutoReqProv:    on
-%description urma-test
-This package contains all necessary libraries needed
-to develop applications based on urma_test.
-%endif
 %endif
 
 %if %{build_all} || %{with urpc}
@@ -307,16 +294,9 @@ between UMS kernel modules via TLS 1.3 channel.
 %if %{with release_enable}
     -DRELEASE_ENABLE="enable" \
 %endif
-%if %{with test}
-    -DURMA_TEST="enable" \
-    -DRELEASE_ENABLE="disable" \
-%endif
 %if %{defined kernel_version}
     -DKERNEL_RELEASE=%{kernel_version} \
     -DKERNEL_PATH=%{kernel_build_path} \
-%endif
-%if %{with dfx_tool}
-    -DDFX_TOOL="enable" \
 %endif
 %if %{build_all}
     -DBUILD_ALL="enable" \
@@ -363,11 +343,16 @@ make install DESTDIR=%{buildroot}
 %clean
 %{__rm} -rf %{buildroot}
 
+%if %{build_all}
+%files
+%endif
+
 %if %{build_all} || %{with urma} || %{with urpc}
 %files urma-lib
 %defattr(-,root,root)
     %{_libdir}/liburma.so.*
     %{_libdir}/liburma_common.so.*
+    %dir %{_libdir}/urma
     %{_libdir}/urma/liburma_ubagg.so.*
 %if %{with udma}
     %{_libdir}/urma/liburma-udma.so
@@ -386,6 +371,8 @@ fi
     %{_libdir}/liburma.so
     %{_libdir}/liburma_common.so
     %{_libdir}/urma/liburma_ubagg.so
+    %dir %{_includedir}/ub
+    %dir %{_includedir}/ub/umdk
     %dir %{_includedir}/ub/umdk/urma
     %{_includedir}/ub/umdk/urma/urma_*.h
     %{_includedir}/ub/umdk/urma/uvs_types.h

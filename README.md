@@ -55,7 +55,6 @@ It offers two types of interfaces: one is the northbound application programming
    ```bash
    # The following --with options are disabled by default; pass them explicitly to enable.
    # --with asan                              Enable ASan.
-   # --with test                              Enable tests.
    # --with urma                              Enable URMA.
    # --with urpc                              Enable URPC.
    # --with dlock                             Enable DLock.

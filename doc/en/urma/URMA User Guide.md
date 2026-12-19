@@ -159,7 +159,11 @@ UB over Ethernet (UBoE) refers to the packet format in which UB transaction laye
 
 **Method 1: Compile URMA RPM Package Separately**
 
-1. Navigate to the root directory of the UMDK project.
+1. Navigate to the root directory of the UMDK project and install the build dependencies. UDMA is enabled by default and requires `libummu-devel`. You can omit this package when building with `--without udma`.
+
+   ```bash
+   yum install -y libnl3-devel libummu-devel
+   ```
 
 2. Package the source code:
 
@@ -192,8 +196,6 @@ UB over Ethernet (UBoE) refers to the packet format in which UB transaction laye
    ```
 
 ## 3.2 URMA RPM Installation
-
-Note: URMA requires the ability to invoke URMA component capabilities; the URMA software must be installed in advance.
 
 ```bash
 rpm -ivh /root/rpmbuild/RPMS/aarch64/umdk-urma-*.rpm
