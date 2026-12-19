@@ -154,6 +154,7 @@ typedef struct bondp_context {
     bool msn_enable;
     bool seg_cache_enable;
     uint32_t enabled_indices[URMA_UBAGG_DEV_MAX_NUM];
+    /* Number of physical contexts present at the current bonding level. */
     uint32_t enabled_count;
     bool port_cfg_enable;
     bondp_port_cfg_t port_cfg;
@@ -293,10 +294,13 @@ typedef struct bondp_comp {
     };
     int dev_num;
     uint32_t enabled_indices[URMA_UBAGG_DEV_MAX_NUM];
-    /* Number of unique local ports configured for this component. */
+    /*
+     * Number of distinct local indices mapped from this component's port_ids.
+     * Without extended port configuration, inherit the context's enabled_count.
+     */
     uint32_t enabled_count;
     uint32_t active_indices[URMA_UBAGG_DEV_MAX_NUM];
-    /* Number of local ports considered by datapath scheduling; initialized to enabled_count. */
+    /* Number of local scheduling candidates. Currently equals enabled_count. */
     uint32_t active_count;
     bondp_context_t *bondp_ctx;
 #ifndef __cplusplus
