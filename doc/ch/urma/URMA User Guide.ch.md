@@ -158,7 +158,11 @@ UB over Ethernet, UBoE是指UB事务层和传输层语义承载在Ethernet/IP上
 
 **方法一：独立编译URMA RPM包**
 
-1. 进入UMDK工程根目录下。
+1. 进入UMDK工程根目录，安装编译依赖。默认启用 UDMA，需安装 `libummu-devel`；使用 `--without udma` 构建时可省略该包。
+
+   ```bash
+   yum install -y libnl3-devel libummu-devel
+   ```
 
 2. 打包源码：
 
@@ -191,8 +195,6 @@ UB over Ethernet, UBoE是指UB事务层和传输层语义承载在Ethernet/IP上
    ```
 
 ## 3.2 URMA RPM安装
-
-说明：URMA需要调用URMA组件的能力，需要提前安装好URMA软件。
 
 ```bash
 rpm -ivh /root/rpmbuild/RPMS/aarch64/umdk-urma-*.rpm

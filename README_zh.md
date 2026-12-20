@@ -55,7 +55,6 @@
    ```bash
    # 以下 --with 选项默认关闭，显式指定后开启。
    # --with asan                              开启 ASan
-   # --with test                              开启测试
    # --with urma                              开启 URMA
    # --with urpc                              开启 URPC
    # --with dlock                             开启 DLock
