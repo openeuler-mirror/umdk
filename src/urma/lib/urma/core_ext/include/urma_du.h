@@ -14,6 +14,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "urma_types.h"
 #include "urma_du_hw.h"
@@ -127,6 +128,18 @@ static inline bool urma_du_cqe_valid(const struct urma_du_jfc *dc, uint32_t ci,
     return (cqe->owner ^ valid_owner) != URMA_DU_CQE_INVALID;
 }
 
+static inline int urma_du_cqe_to_cr_status(const struct urma_du_cqe *cqe,
+                                           urma_cr_status_t *dst_status)
+{
+    if (urma_du_get_cr_status((uint8_t)cqe->status, (uint8_t)cqe->substatus, dst_status) != 0) {
+        return -1;
+    }
+    if (cqe->fd == URMA_DU_FLUSH_DONE) {
+        *dst_status = URMA_CR_WR_FLUSH_ERR_DONE;
+    }
+    return 0;
+}
+
 /*
  * Move the SQ consumer index to the WQE index reported by a CQE. It only
  * skips WQEs that did not generate a CQE; the caller increments ci after
@@ -135,6 +148,27 @@ static inline bool urma_du_cqe_valid(const struct urma_du_jfc *dc, uint32_t ci,
 static inline void urma_du_advance_sq_ci(struct urma_du_jfs *dj, uint32_t entry_idx)
 {
     dj->ci += (entry_idx - dj->ci) & (dj->baseblk_cnt - 1);
+}
+
+static inline uint32_t urma_du_flush_sq(struct urma_du_jfs *dj, urma_cr_t *cr, uint32_t max)
+{
+    uint32_t n = 0;
+
+    while (dj->ci != dj->pi && n < max) {
+        struct urma_du_sqe_ctl *ctl = (struct urma_du_sqe_ctl *)((uint8_t *)dj->qbuf +
+            ((uint64_t)(dj->ci & (dj->baseblk_cnt - 1)) << dj->baseblk_shift));
+        uint32_t wqebb_cnt = (ctl->flag & URMA_DU_SQE_FLAG_INLINE) ?
+            (URMA_DU_SQE_NORMAL_CTL_LEN + ctl->inline_msg_len - 1) / URMA_DU_WQEBB + 1 :
+            (URMA_DU_SQE_NORMAL_CTL_LEN + (uint32_t)ctl->sge_num * URMA_DU_SGE_SIZE +
+             URMA_DU_WQEBB - 1) / URMA_DU_WQEBB;
+
+        (void)memset(&cr[n], 0, sizeof(cr[n]));
+        cr[n].status = URMA_CR_WR_FLUSH_ERR;
+        cr[n].user_ctx = dj->wrid == NULL ? 0 : dj->wrid[dj->ci & (dj->baseblk_cnt - 1)];
+        dj->ci += wqebb_cnt;
+        n++;
+    }
+    return n;
 }
 
 static inline void urma_du_update_jfc_ci(struct urma_du_jfc *dc, uint32_t ci)

@@ -329,24 +329,30 @@ static int du_poll_one_slim(struct urma_du_jfc *dc, struct urma_du_jfs *dj)
 {
     struct urma_du_cqe *cqe = urma_du_get_cqe(dc, dc->ci);
     urma_cr_status_t status;
+    uint32_t entry_idx;
+    uint8_t s_r;
+    int status_ret;
 
     if (!urma_du_cqe_valid(dc, dc->ci, cqe)) {
         return 0;
     }
     urma_du_from_device_barrier();
-    if (cqe->s_r == URMA_DU_CQE_FOR_RECEIVE || cqe->fd == URMA_DU_FLUSH_DONE) {
-        return -1;
-    }
-    if ((cqe->status | cqe->substatus) != 0) {
-        if (urma_du_get_cr_status((uint8_t)cqe->status, (uint8_t)cqe->substatus, &status) != 0 ||
-            status != URMA_CR_SUCCESS) {
-            return -1;
-        }
-    }
-    urma_du_advance_sq_ci(dj, cqe->entry_idx);
-    dj->ci++;
+    entry_idx = cqe->entry_idx;
+    s_r = cqe->s_r;
+    status_ret = urma_du_cqe_to_cr_status(cqe, &status);
     dc->ci++;
     urma_du_update_jfc_ci(dc, dc->ci);
+    if (status_ret != 0) {
+        return -1;
+    }
+    if (s_r == URMA_DU_CQE_FOR_RECEIVE) {
+        return 0;
+    }
+    if (status != URMA_CR_SUCCESS) {
+        return -1;
+    }
+    urma_du_advance_sq_ci(dj, entry_idx);
+    dj->ci++;
     return 1;
 }
 
@@ -354,23 +360,38 @@ static int du_poll_one(struct urma_du_jfc *dc, struct urma_du_jfs *dj, urma_cr_t
 {
     struct urma_du_cqe *cqe = urma_du_get_cqe(dc, dc->ci);
     urma_cr_status_t status;
+    uint32_t entry_idx;
+    uint8_t s_r;
+    uint8_t is_jetty;
+    int status_ret;
 
     if (!urma_du_cqe_valid(dc, dc->ci, cqe)) {
         return 0;
     }
     urma_du_from_device_barrier();
-    if (cqe->s_r == URMA_DU_CQE_FOR_RECEIVE || cqe->fd == URMA_DU_FLUSH_DONE) {
-        return -1;
-    }
-    if (urma_du_get_cr_status((uint8_t)cqe->status, (uint8_t)cqe->substatus, &status) != 0) {
-        return -1;
-    }
-    urma_du_advance_sq_ci(dj, cqe->entry_idx);
-    cr->status = status;
-    cr->user_ctx = (uint64_t)dj->wrid[dj->ci & (dj->baseblk_cnt - 1)];
-    dj->ci++;
+    entry_idx = cqe->entry_idx;
+    s_r = cqe->s_r;
+    is_jetty = cqe->is_jetty;
+    status_ret = urma_du_cqe_to_cr_status(cqe, &status);
     dc->ci++;
     urma_du_update_jfc_ci(dc, dc->ci);
+    if (status_ret != 0) {
+        return -1;
+    }
+    cr->flag.bs.s_r = s_r;
+    cr->flag.bs.jetty = is_jetty;
+    cr->status = status;
+    if (s_r == URMA_DU_CQE_FOR_RECEIVE) {
+        cr->user_ctx = 0;
+        return 1;
+    }
+    if (status == URMA_CR_WR_FLUSH_ERR_DONE) {
+        cr->user_ctx = 0;
+        return 1;
+    }
+    urma_du_advance_sq_ci(dj, entry_idx);
+    cr->user_ctx = (uint64_t)dj->wrid[dj->ci & (dj->baseblk_cnt - 1)];
+    dj->ci++;
     return 1;
 }
 
@@ -410,6 +431,11 @@ static int du_poll_batch(perftest_context_t *ctx, perftest_config_t *cfg, urma_c
                 break;
             }
             total++;
+            if (cr[total - 1].status == URMA_CR_WR_FLUSH_ERR_DONE &&
+                cr[total - 1].flag.bs.s_r == URMA_DU_CQE_FOR_SEND) {
+                total += (int)urma_du_flush_sq(&ctx->du_jfs[i], &cr[total], (uint32_t)(max - total));
+                break;
+            }
         }
     }
     return total;
