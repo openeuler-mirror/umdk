@@ -1470,10 +1470,12 @@ IODie1：
 
 在主备模式（ActiveBackup）和负载均衡模式（Balance）下，接收端需要按端口数量倍数预先下发 RQE：若单端口需要预下发 N 个 RQE，则聚合设备需要预下发 N × M 个 RQE。倍数 M 可通过调用 urma_user_ctl、指定操作码 `BONDP_USER_CTL_QUERY_PORT` 查询，取返回结构 bondp_query_port_out_t 中的 active_count 字段。完成预下发后，每消耗一个 RQE，再补充下发一个 RQE。
 
-`bondp_query_port_out_t` 中的端口计数描述被查询 JFR 或 Jetty 的端口集合：
+`BONDP_USER_CTL_QUERY_PORT` 返回的 `bondp_query_port_out_t` 仅统计被查询的 JFR 或 Jetty 配置的本地端口。聚合设备拓扑中的其他端口不计入查询结果。
 
-- `enabled_count`：该组件配置的唯一本地端口数。`enabled_indices` 中仅前 `enabled_count` 项有效。
-- `active_count`：数据面调度遍历的本地候选端口数。当前实现中该值等于 `enabled_count`，`active_indices` 中仅前 `active_count` 项有效。Jetty 使用扩展端口配置时，该值由 `port_count` 个 `port_ids` 经校验和去重后得到，因此端口全部有效且不重复时等于 `port_count`，存在重复时小于 `port_count`；未使用扩展端口配置时，取上下文配置的本地端口数。
+- `enabled_count` 表示该组件配置的本地端口数。若使用扩展端口配置（`has_drv_ext = 1`），创建组件时会校验 `port_ids` 中的 `port_count` 个端口 ID，将其映射为本地端口索引并去重。去重后的索引数即为 `enabled_count`。若所有端口均有效且互不重复，该值等于 `port_count`。未使用扩展端口配置时，该值等于上下文的启用端口数。仅 `enabled_indices` 的前 `enabled_count` 项有效。
+- `active_count` 表示数据面调度的本地候选端口数。当前实现中，该值等于 `enabled_count`。仅 `active_indices` 的前 `active_count` 项有效。
+
+例如，聚合设备上下文启用了 8 个端口。使用 `bondp_jetty_cfg_t` 创建 Jetty 时，设置 `base.flag.bs.has_drv_ext = 1` 和 `port_count = 2`，并通过 `port_ids` 指定两个不同的有效端口。创建成功后，查询该 Jetty 返回的 `enabled_count` 和 `active_count` 均为 2。
 
 这两个字段不表示当前端口健康状况、可用路径数或 HOT pjetty 数量。故障切换、回切以及冷备 HOT/COLD 状态变化均不会修改这两个值。冷备仅作用于主备模式的 TX Jetty；本地端口配置相同时，开启冷备不会改变查询结果，与默认全热方案一致。`hot_pjetty_cnt` 用于控制创建为 HOT 的 pjetty 数量，不通过该查询返回。
 
