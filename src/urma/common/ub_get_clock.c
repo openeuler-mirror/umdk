@@ -191,11 +191,6 @@ static double cntfrq_get_cpu_mhz(void)
     }
     return (double)freq / 1000000.0; /* Hz -> MHz */
 }
-#else
-static double cntfrq_get_cpu_mhz(void)
-{
-    return 0.0;
-}
 #endif
 
 double get_cpu_mhz(bool cpu_freq_warn)

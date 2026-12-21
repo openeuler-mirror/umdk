@@ -8,8 +8,6 @@
  * History: 2023-03-14   create file
  */
 
-#define _GNU_SOURCE
-
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>

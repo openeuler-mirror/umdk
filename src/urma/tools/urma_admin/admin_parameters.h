@@ -11,10 +11,6 @@
 #ifndef ADMIN_PARAMETERS_H
 #define ADMIN_PARAMETERS_H
 
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE
-#endif
-
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
