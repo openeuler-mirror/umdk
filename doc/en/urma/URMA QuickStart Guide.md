@@ -321,6 +321,8 @@ modprobe ubagg
 - **Kernel Version**: Must match the kernel used for compilation. For example: compiling for openEuler 6.6.0 requires the corresponding Linux-6.6.0 mainline kernel.
 
 - **Runtime Dependencies**:
+  - glibc (standard C library)
+  - libnl3 (required when installing `umdk-urma-bin` or `umdk-urma-tools`)
   - liburma.so, liburma_common.so, liburma_ubagg.so (user-mode libraries)
   - libummu (required when the UDMA user-mode driver is enabled)
   - ubcore.ko, ubagg.ko, uburma.ko (kernel modules)

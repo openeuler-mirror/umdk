@@ -48,14 +48,6 @@ else()
     endif()
 endif()
 
-# RELEASE DISABLE
-if("${RELEASE_ENABLE}" STREQUAL "enable")
-    message(STATUS "RELEASE_ENABLE enable!")
-else()
-    set(RELEASE_ENABLE "disable")
-    message(STATUS "RELEASE_ENABLE disable!")
-endif()
-
 if("${STRIP}" STREQUAL "enable")
     set(CMAKE_FLAGS_PUBILC "${CMAKE_FLAGS_PUBILC} -s")
 endif()
