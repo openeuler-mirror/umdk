@@ -321,6 +321,8 @@ modprobe ubagg
 - **内核版本**：与编译所用内核一致。举例：编译 openEuler 6.6.0 需使用对应 Linux-6.6.0 主线版本的 Linux 内核。
 
 - **运行时依赖**：
+  - glibc（基础运行库）
+  - libnl3（安装 `umdk-urma-bin` 或 `umdk-urma-tools` 时需要）
   - liburma.so、liburma_common.so、liburma_ubagg.so（用户态库）
   - libummu（启用 UDMA 用户态驱动时需要）
   - ubcore.ko、ubagg.ko、uburma.ko（内核模块）
