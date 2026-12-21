@@ -353,7 +353,7 @@ public:
         RegComputeNd(wParams);
     }
 
-    __simd_vf__ static inline void RegComputeNd(const VfParamsNd& wParams)
+    __simd_vf__ static inline void RegComputeNd(VfParamsNd wParams)
     {
         __ubuf__ ElementOut* weightOutUbAddr = wParams.weightOutUbAddr;
         __ubuf__ ElementOut* weightOutUbAddr1 = wParams.weightOutUbAddr1;
