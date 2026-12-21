@@ -486,8 +486,8 @@ static bondp_pjetty_retire_result_t retire_pjetty(bondp_comp_t *comp, uint32_t i
     }
     bool drained = wait < BONDP_COLDHOT_DRAIN_TIMEOUT_MS;
     if (!drained) {
-        URMA_LOG_WARN("Cold/hot pjetty drain timeout, vjetty_id=%u, idx=%u.\n",
-                      comp->v_jetty.jetty_id.id, idx);
+        URMA_LOG_WARN("Cold/hot pjetty drain timeout, vjetty_id=%u, idx=%u, jetty_id=%u.\n",
+                      comp->v_jetty.jetty_id.id, idx, old->jetty_id.id);
     }
 
     urma_jetty_id_t old_id = old->jetty_id;
@@ -495,8 +495,8 @@ static bondp_pjetty_retire_result_t retire_pjetty(bondp_comp_t *comp, uint32_t i
     urma_status_t ret = urma_delete_jetty(old);
     bondp_sync_pjetty_mapping(comp, idx, &old_id);
     if (ret != URMA_SUCCESS) {
-        URMA_LOG_WARN("Failed to delete cold/hot pjetty, vjetty_id=%u, idx=%u.\n",
-                      comp->v_jetty.jetty_id.id, idx);
+        URMA_LOG_WARN("Failed to delete cold/hot pjetty, vjetty_id=%u, idx=%u, jetty_id=%u.\n",
+                      comp->v_jetty.jetty_id.id, idx, old_id.id);
         mark_pjetty_cleanup_failed(comp, idx, old);
         return drained ? BONDP_PJETTY_CLEANUP_FAILED_SAFE :
                          BONDP_PJETTY_CLEANUP_FAILED_UNSAFE;
@@ -504,8 +504,8 @@ static bondp_pjetty_retire_result_t retire_pjetty(bondp_comp_t *comp, uint32_t i
     pthread_spin_lock(&comp->send_lock);
     comp->retiring_pjetty[idx] = NULL;
     pthread_spin_unlock(&comp->send_lock);
-    URMA_LOG_DEBUG("Cold/hot pjetty drained and deleted, vjetty_id=%u, idx=%u.\n",
-                   comp->v_jetty.jetty_id.id, idx);
+    URMA_LOG_DEBUG("Cold/hot pjetty drained and deleted, vjetty_id=%u, idx=%u, jetty_id=%u.\n",
+                   comp->v_jetty.jetty_id.id, idx, old_id.id);
     return BONDP_PJETTY_RETIRED;
 }
 
