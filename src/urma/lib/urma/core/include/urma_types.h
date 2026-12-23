@@ -1009,7 +1009,7 @@ typedef union urma_token_id_flag {
 
 typedef struct urma_token_id {
     urma_context_t *urma_ctx;
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     uint64_t handle;
     urma_ref_t ref;
     urma_token_id_flag_t flag;
@@ -1029,7 +1029,7 @@ typedef struct urma_seg {
     urma_ubva_t ubva;     /* [Public] ubva of segment. */
     uint64_t len;         /* [Public] length of segment. */
     urma_seg_attr_t attr; /* [Public] include: access flag, token policy, cacheability. */
-    uint32_t token_id;    /* [Private] match token */
+    uint32_t token_id;    /* [Private] match token; valid bits: [27:8] */
 } urma_seg_t;
 
 typedef struct urma_target_seg {
@@ -1059,7 +1059,7 @@ typedef struct urma_user_ctl_out {
 
 typedef struct urma_user_target_seg {
     urma_seg_attr_t attr;
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     urma_token_t token_value;
 } urma_user_tseg_t;
 
@@ -1184,7 +1184,7 @@ typedef union urma_cr_flag {
 } urma_cr_flag_t;
 
 typedef struct urma_cr_token {
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     urma_token_t token_value;
 } urma_cr_token_t;
 

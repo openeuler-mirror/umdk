@@ -657,7 +657,7 @@ typedef struct urma_seg {
     urma_ubva_t ubva; /* [Public] ubva of segment. */
     uint64_t len; /* [Public] length of segment. */
     urma_seg_attr_t attr; /* [Public] include: access flag, token policy, cacheability. */
-    uint32_t token_id; /* [Private] match token */
+    uint32_t token_id; /* [Private] match token; valid bits: [27:8] */
 } urma_seg_t;
 typedef struct urma_target_seg {
     urma_seg_t seg; /* [Private] see urma_seg_t. */
