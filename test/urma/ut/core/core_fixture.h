@@ -72,6 +72,10 @@ extern uint32_t g_coreAsyncEventType;
 extern uint64_t g_coreAsyncEventData;
 extern uint32_t g_coreQueryJettyFlag;
 extern uint32_t g_coreBatchBadIndex;
+extern uint32_t g_coreTpCount;
+extern uint32_t g_coreJfcCount;
+extern uint32_t g_coreNotifyCount;
+extern const urma_cmd_notify_t *g_coreNotifyOverride;
 extern std::string g_coreSysfsRedirectRoot;
 extern std::string g_coreProviderDliPath;
 extern int g_coreDlopenCount;
@@ -1295,9 +1299,13 @@ inline void FillCoreWaitNotifyOutput(urma_cmd_attr_t *attrs, size_t attrNum)
 
     for (size_t i = 0; i < attrNum; ++i) {
         if (attrs[i].type == WAIT_NOTIFY_OUT_CNT) {
-            WriteCoreAttrValue(attrs[i], 1);
+            WriteCoreAttrValue(attrs[i], g_coreNotifyCount);
         } else if (attrs[i].type == WAIT_NOTIFY_OUT_NOTIFY && attrs[i].data != 0) {
             auto *notify = reinterpret_cast<urma_cmd_notify_t *>(static_cast<uintptr_t>(attrs[i].data));
+            if (g_coreNotifyOverride != nullptr) {
+                notify[0] = *g_coreNotifyOverride;
+                continue;
+            }
             notify[0].type = URMA_IMPORT_JETTY_NOTIFY;
             notify[0].status = URMA_SUCCESS;
             notify[0].user_ctx = 0x77b;
@@ -1429,6 +1437,16 @@ inline void FillCoreIoctlOutput(urma_cmd_hdr_t *hdr)
             break;
         case URMA_EVENT_CMD_WAIT_NOTIFY:
             FillCoreWaitNotifyOutput(attrs, attrNum);
+            break;
+        case URMA_EVENT_CMD_WAIT_JFCE:
+        case URMA_CMD_GET_TP_LIST:
+            for (size_t i = 0; i < attrNum; ++i) {
+                if (hdr->command == URMA_EVENT_CMD_WAIT_JFCE && attrs[i].type == JFCE_WAIT_OUT_EVENT_CNT) {
+                    WriteCoreAttrValue(attrs[i], g_coreJfcCount);
+                } else if (hdr->command == URMA_CMD_GET_TP_LIST && attrs[i].type == GET_TP_LIST_OUT_TP_CNT) {
+                    WriteCoreAttrValue(attrs[i], g_coreTpCount);
+                }
+            }
             break;
         case URMA_CMD_GET_EID_BY_IP:
         case URMA_CMD_GET_IP_BY_EID:
