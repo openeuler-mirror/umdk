@@ -2392,11 +2392,13 @@ Return: pointer to token_id on success, NULL on error.
 ```c
 typedef struct urma_token_id {
     urma_context_t *urma_ctx;
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     uint64_t handle;
     urma_ref_t ref;
 } urma_token_id_t;
 ```
+
+说明：`token_id` 仅 bit[27:8] 有效，对应 20 位 TID 左移 8 位，其余位为保留位。
 
 ##### 2.2.3.1.2 urma_token_id_flag_t
 
@@ -5567,9 +5569,11 @@ typedef struct urma_seg {
     urma_ubva_t ubva; /* [Public] ubva of segment. */
     uint64_t len; /* [Public] length of segment. */
     urma_seg_attr_t attr; /* [Public] include: access flag, token policy, cacheability. */
-    uint32_t token_id; /* [Private] match token */
+    uint32_t token_id; /* [Private] match token; valid bits: [27:8] */
 } urma_seg_t;
 ```
+
+说明：`token_id` 仅 bit[27:8] 有效，对应 20 位 TID 左移 8 位，其余位为保留位。
 
 ##### 2.3.2.1.5 urma_ubva_t
 
@@ -6676,10 +6680,12 @@ typedef union urma_cr_flag {
 
 ```c
 typedef struct urma_cr_token {
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     urma_token_t token_value;
 } urma_cr_token_t;
 ```
+
+说明：`token_id` 仅 bit[27:8] 有效，对应 20 位 TID 左移 8 位，其余位为保留位。
 
 #### 2.4.2.2 urma_rearm_jfc
 
@@ -9802,11 +9808,13 @@ struct ubcore_udata {
 struct ubcore_token_id {
     ubcore_device *ub_dev;
     ubcore_ucontext *uctx;
-    uint32_t token_id; // driver fill
+    uint32_t token_id; /* driver fill; valid bits: [27:8] (20-bit TID shifted left by 8) */
     ubcore_token_id_flag flag;
     atomic_t use_cnt;
 };
 ```
+
+说明：`token_id` 仅 bit[27:8] 有效，对应 20 位 TID 左移 8 位，其余位为保留位。
 
 ### 3.3.2 ubcore_free_token_id
 
@@ -9936,9 +9944,11 @@ struct ubcore_seg {
     ubcore_ubva ubva;
     uint64_t len;
     ubcore_seg_attr attr;
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
 };
 ```
+
+说明：`token_id` 仅 bit[27:8] 有效，对应 20 位 TID 左移 8 位，其余位为保留位。
 
 #### 3.3.3.6 ubcore_ubva
 
@@ -10621,10 +10631,12 @@ union ubcore_cr_flag {
 
 ```c
 struct ubcore_cr_token {
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     ubcore_token token_value;
 };
 ```
+
+说明：`token_id` 仅 bit[27:8] 有效，对应 20 位 TID 左移 8 位，其余位为保留位。
 
 ### 3.4.3 JFR管理
 
