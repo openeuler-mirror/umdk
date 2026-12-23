@@ -241,7 +241,7 @@ typedef struct urma_import_tseg_cfg {
     urma_ubva_t ubva;
     uint64_t len;
     urma_seg_attr_t attr;
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     urma_token_t *token;
     urma_import_seg_flag_t flag;
     uint64_t mva;
