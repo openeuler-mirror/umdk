@@ -183,6 +183,15 @@ TEST(UrmaCoreTest, CoreAsyncEventAndUserCtlPropagateProviderResults)
     EXPECT_EQ(URMA_ENOPERM, urma_user_ctl(&fixture.ctx, &ctlIn, &ctlOut));
 }
 
+TEST(UrmaCoreTest, MainRejectsOversizedDriverDirectory)
+{
+    EXPECT_EQ(URMA_SUCCESS, urma_uninit());
+    g_coreProviderDliPath = "/" + std::string(250, 'a') + "/liburma.so";
+    EXPECT_EQ(URMA_FAIL, urma_init(nullptr));
+    g_coreProviderDliPath.clear();
+    EXPECT_EQ(URMA_SUCCESS, urma_uninit());
+}
+
 TEST(UrmaCoreTest, MainApisValidateProviderContextAndDeviceContracts)
 {
     CoreApiFixture fixture;

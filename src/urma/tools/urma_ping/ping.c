@@ -8,11 +8,9 @@
  * History: 2026-02-02 Create file
  */
 
-#include <errno.h>
 #include <libgen.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "ping_log.h"
 #include "ping_parameters.h"
