@@ -183,7 +183,7 @@ typedef struct urma_cmd_alloc_token_id {
         urma_token_id_flag_t flag;
     } in;
     struct {
-        uint32_t token_id;
+        uint32_t token_id; /* valid bits: [27:8] */
         uint64_t handle; /* handle of the allocated token_id obj in kernel */
     } out;
     urma_cmd_udrv_priv_t udata;
@@ -192,7 +192,7 @@ typedef struct urma_cmd_alloc_token_id {
 typedef struct urma_cmd_free_token_id {
     struct {
         uint64_t handle; /* handle of the allocated token_id obj in kernel */
-        uint32_t token_id;
+        uint32_t token_id; /* valid bits: [27:8] */
     } in;
     urma_cmd_udrv_priv_t udata;
 } urma_cmd_free_token_id_t;
@@ -201,13 +201,13 @@ typedef struct urma_cmd_register_seg {
     struct {
         uint64_t va;
         uint64_t len;
-        uint32_t token_id;
+        uint32_t token_id; /* valid bits: [27:8] */
         uint64_t token_id_handle;
         uint32_t token;
         uint32_t flag;
     } in;
     struct {
-        uint32_t token_id;
+        uint32_t token_id; /* valid bits: [27:8] */
         uint64_t handle; /* handle of the allocated seg obj in kernel */
     } out;
     urma_cmd_udrv_priv_t udata;
@@ -226,7 +226,7 @@ typedef struct urma_cmd_import_seg {
         uint64_t len;
         uint32_t flag;
         uint32_t token;
-        uint32_t token_id;
+        uint32_t token_id; /* valid bits: [27:8] */
         uint64_t mva;
     } in;
     struct {

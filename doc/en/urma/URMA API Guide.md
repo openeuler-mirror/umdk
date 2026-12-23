@@ -2391,11 +2391,13 @@ Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_typ
 \`\`\`c
 typedef struct urma_token_id {
     urma_context_t *urma_ctx;
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     uint64_t handle;
     urma_ref_t ref;
 } urma_token_id_t;
 \`\`\`
+
+Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID shifted left by 8 bits; the remaining bits are reserved.
 
 ##### 2.2.3.1.2 urma_token_id_flag_t
 
@@ -5558,9 +5560,11 @@ typedef struct urma_seg {
     urma_ubva_t ubva; /* [Public] ubva of segment. */
     uint64_t len; /* [Public] length of segment. */
     urma_seg_attr_t attr; /* [Public] include: access flag, token policy, cacheability. */
-    uint32_t token_id; /* [Private] match token */
+    uint32_t token_id; /* [Private] match token; valid bits: [27:8] */
 } urma_seg_t;
 ```
+
+Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID shifted left by 8 bits; the remaining bits are reserved.
 
 ##### 2.3.2.1.5 urma_ubva_t
 
@@ -6667,10 +6671,12 @@ Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_typ
 
 ```c
 typedef struct urma_cr_token {
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     urma_token_t token_value;
 } urma_cr_token_t;
 ```
+
+Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID shifted left by 8 bits; the remaining bits are reserved.
 
 #### 2.4.2.2 urma_rearm_jfc
 
@@ -9796,11 +9802,13 @@ struct ubcore_udata {
 struct ubcore_token_id {
     ubcore_device *ub_dev;
     ubcore_ucontext *uctx;
-    uint32_t token_id; // driver fill
+    uint32_t token_id; /* driver fill; valid bits: [27:8] (20-bit TID shifted left by 8) */
     ubcore_token_id_flag flag;
     atomic_t use_cnt;
 };
 ```
+
+Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID shifted left by 8 bits; the remaining bits are reserved.
 
 ### 3.3.2 ubcore_free_token_id
 
@@ -9926,9 +9934,11 @@ struct ubcore_seg {
     ubcore_ubva ubva;
     uint64_t len;
     ubcore_seg_attr attr;
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
 };
 ```
+
+Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID shifted left by 8 bits; the remaining bits are reserved.
 
 #### 3.3.3.6 ubcore_ubva
 
@@ -10611,10 +10621,12 @@ union ubcore_cr_flag {
 
 ```c
 struct ubcore_cr_token {
-    uint32_t token_id;
+    uint32_t token_id; /* valid bits: [27:8] (20-bit TID shifted left by 8) */
     ubcore_token token_value;
 };
 ```
+
+Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID shifted left by 8 bits; the remaining bits are reserved.
 
 ### 3.4.3 JFR Management
 
