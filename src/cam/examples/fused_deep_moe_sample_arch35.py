@@ -577,7 +577,9 @@ class FusionOp(DecodeMoeOps):
             quant_mode=quant_mode,
             global_bs=self.global_batch_size)
         if debug and (self.global_rank_id == 0 or True):
-            torch.save(self.share_smooth_scales_fp32.cpu().view(torch.int8), f"rank_{self.global_rank_id}_fused_dfx_tensor.pt")
+            if self.share_smooth_scales_fp32 is not None:
+                torch.save(self.share_smooth_scales_fp32.cpu().view(torch.int8),
+                           f"rank_{self.global_rank_id}_fused_dfx_tensor.pt")
             torch.save(output.cpu(), f"rank_{self.global_rank_id}_fused_moe_output.pt")
             torch.save(expert_token_nums.cpu(), f"rank_{self.global_rank_id}_fused_group_list.pt")
         return (output, share_output, expert_token_nums)
@@ -589,7 +591,6 @@ class FusionOp(DecodeMoeOps):
             self.share_smooth_scales_fp32 = convert_tensor_into_parameter(share_smooth_scales.float())
         else:
             self.share_smooth_scales_fp32 = None
-        self.share_smooth_scales_fp32 = convert_tensor_into_parameter(torch.zeros(256 * 1024 * 1024).npu()) # for debug
 
     def _process_weights_after_loading(self, weight_datas):
         gmm1_weight, gmm1_weight_scale, gmm2_weight, gmm2_weight_scale, smooth_scales = weight_datas

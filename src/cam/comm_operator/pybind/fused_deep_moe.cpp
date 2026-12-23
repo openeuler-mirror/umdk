@@ -26,17 +26,6 @@ using namespace std;
 namespace {
 const uint32_t DIM_TWO = 2;
 
-// Share expert is optional and, when present, one tensor per rank. The op
-// registers that input DYNAMIC, so the aclnn entry takes a list: empty when
-// the shared expert is off, a single element when it is on.
-TensorList ShareWeightAsList(const c10::optional<Tensor> &weight, vector<Tensor> &storage)
-{
-    storage.clear();
-    if (weight.has_value() && weight->defined()) {
-        storage.push_back(*weight);
-    }
-    return storage;
-}
 } // namespace
 
 TensorVector FusedDeepMoeImplNpu(
@@ -84,18 +73,31 @@ TensorVector FusedDeepMoeImplNpu(
     // 必须要求对齐fused_deep_moe.cpp 先input 跟着 attr， 然后output
     const std::string groupEpStr(groupEp.data(), groupEp.size());
     const char* groupEpPtr = groupEpStr.c_str();
-    vector<Tensor> shareGmm1WeightStorage;
-    vector<Tensor> shareGmm2WeightStorage;
-    TensorList shareGmm1Weight = ShareWeightAsList(shareGmm1WeightOptional, shareGmm1WeightStorage);
-    TensorList shareGmm2Weight = ShareWeightAsList(shareGmm2WeightOptional, shareGmm2WeightStorage);
+    const auto present = [](const c10::optional<Tensor> &tensor) {
+        return tensor.has_value() && tensor->defined();
+    };
+    const bool hasSharedWeights = present(shareGmm1WeightOptional);
+    TORCH_CHECK(hasSharedWeights == present(shareGmm2WeightOptional),
+                "FusedDeepMoe requires both shared weights or neither.");
+    TORCH_CHECK(hasSharedWeights == present(shareGmm1WeightScaleOptional) &&
+                hasSharedWeights == present(shareGmm2WeightScaleOptional),
+                "FusedDeepMoe requires both shared weight scales when shared weights are supplied.");
+    TORCH_CHECK(!gmm1Weight.empty() && !gmm2Weight.empty(), "FusedDeepMoe requires routed weights.");
+    if (hasSharedWeights) {
+        TORCH_CHECK(shareGmm1WeightOptional->numel() != 0 && shareGmm2WeightOptional->numel() != 0,
+                    "FusedDeepMoe shared weights must be nonempty. Pass None to disable the shared expert.");
+    }
+    const FusedDeepMoeShareWeight shareGmm1Input{
+        hasSharedWeights ? *shareGmm1WeightOptional : gmm1Weight.front(), !hasSharedWeights};
+    const FusedDeepMoeShareWeight shareGmm2Input{
+        hasSharedWeights ? *shareGmm2WeightOptional : gmm2Weight.front(), !hasSharedWeights};
 
-    // 必须要求对齐fused_deep_moe.cpp 先input 跟着 attr, 然后output
     EXEC_NPU_CMD(aclnnFusedDeepMoe,
         // input
         x, expertIds, gmm1Weight, gmm1WeightScale, gmm2Weight, gmm2WeightScale, \
         expertScales, \
-        shareGmm1Weight, shareGmm1WeightScaleOptional, \
-        shareGmm2Weight, shareGmm2WeightScaleOptional, \
+        shareGmm1Input, shareGmm1WeightScaleOptional, \
+        shareGmm2Input, shareGmm2WeightScaleOptional, \
         expertSmoothScales, shareSmoothScales, xActiveMask, \
         gmm1BiasOptional, gmm2BiasOptional, \
         shareGmm1BiasOptional, shareGmm2BiasOptional, \
