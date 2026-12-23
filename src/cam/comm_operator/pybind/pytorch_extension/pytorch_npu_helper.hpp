@@ -402,6 +402,58 @@ inline aclTensorList *ConvertType(const at::TensorList &at_tensor_list)
     return acl_tensor_list;
 }
 
+// FusedDeepMoe requires one descriptor even when the shared expert is disabled.
+struct FusedDeepMoeShareWeight {
+    const at::Tensor &weight;
+    bool placeholder;
+};
+
+inline aclTensorList *ConvertType(const FusedDeepMoeShareWeight &input)
+{
+    if (!input.placeholder) {
+        return ConvertType(at::TensorList(&input.weight, 1));
+    }
+
+    static const auto aclCreateTensor = GET_OP_API_FUNC(aclCreateTensor);
+    static const auto aclCreateTensorList = GET_OP_API_FUNC(aclCreateTensorList);
+    static const auto aclDestroyTensor = GET_OP_API_FUNC(aclDestroyTensor);
+    TORCH_CHECK(aclCreateTensor != nullptr && aclCreateTensorList != nullptr && aclDestroyTensor != nullptr,
+                "Cannot create FusedDeepMoe shared weight placeholder.");
+    const auto &weight = input.weight;
+    const auto dtype = kATenScalarTypeToAclDataTypeTable[static_cast<int64_t>(weight.scalar_type())];
+    TORCH_CHECK(dtype != ACL_DT_UNDEFINED, "Unsupported FusedDeepMoe shared weight placeholder dtype.");
+
+    c10::SmallVector<int64_t, 5> viewDims{0};
+    c10::SmallVector<int64_t, 5> strides{1};
+    c10::SmallVector<int64_t, 5> storageDims{0};
+    int64_t storageOffset = 0;
+    aclFormat format = ACL_FORMAT_ND;
+    if (!IsOpInputBaseFormat(weight)) {
+        const auto &desc = umdk::NPUBridge::GetNpuStorageImpl(weight)->npu_desc_;
+        const auto sizes = weight.sizes();
+        const auto weightStrides = weight.strides();
+        TORCH_CHECK(!sizes.empty(), "FusedDeepMoe requires a ranked weight for a non-base format.");
+        // Keep the routed view rank and strides consistent with the stored format.
+        viewDims.assign(sizes.begin(), sizes.end());
+        viewDims.front() = 0;
+        strides.assign(weightStrides.begin(), weightStrides.end());
+        storageOffset = weight.storage_offset();
+        format = desc.npu_format_;
+        storageDims = desc.storage_sizes_;
+    }
+    // Tiling treats the zero-length view as an absent shared weight.
+    const aclTensor *empty = aclCreateTensor(viewDims.data(), viewDims.size(), dtype, strides.data(),
+        storageOffset, format, storageDims.data(), storageDims.size(),
+        const_cast<void *>(weight.storage().data()));
+    TORCH_CHECK(empty != nullptr, "Cannot create FusedDeepMoe empty shared weight descriptor.");
+    auto *list = aclCreateTensorList(&empty, 1);
+    if (list == nullptr) {
+        aclDestroyTensor(empty);
+    }
+    TORCH_CHECK(list != nullptr, "Cannot create FusedDeepMoe shared weight list.");
+    return list;
+}
+
 inline aclTensor *ConvertType(const c10::optional<at::Tensor> &opt_tensor)
 {
     if (opt_tensor.has_value() && opt_tensor.value().defined()) {

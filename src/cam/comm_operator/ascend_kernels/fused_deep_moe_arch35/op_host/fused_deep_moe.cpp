@@ -27,8 +27,7 @@ namespace {
 //    9  | FP16  | FP4 E2M1      | FP8 E4M3      | ND   <- mixed: routed W4A8 + shared W8A8
 //
 // Columns 6-7 keep the shared weight at FP4 so that "W4A8 without a shared expert"
-// still has a column (share_gmm1_weight is a DYNAMIC input and is an empty list when
-// absent). A shared expert whose weight is actually FP4 is rejected by the host
+// can supply FP4 placeholders. A shared expert whose weight is actually FP4 is rejected by the host
 // (see CheckW4A8ShareExpertDtypes); mixed precision goes through columns 8-9.
 #define FUSED_DEEP_MOE_ACT_DTYPES                                                                               \
     ge::DT_BF16, ge::DT_BF16, ge::DT_FLOAT16, ge::DT_FLOAT16, ge::DT_BF16,                                      \
@@ -97,11 +96,9 @@ public:
         // DYNAMIC rather than OPTIONAL on purpose: the binary-generation step
         // de-duplicates kernels by the dtype/format of REQUIRED and DYNAMIC inputs
         // only, so an OPTIONAL share weight cannot distinguish columns 8-9 from
-        // 6-7 and the mixed-precision kernel would never be emitted. DYNAMIC keeps
-        // the "may be absent" semantics (an empty list, same as
-        // gmm1_bias_optional) while still taking part in that de-duplication.
-        // Callers still pass one tensor: pybind packs None into an empty list and
-        // a single shared-expert weight into a one-element list.
+        // 6-7 and the mixed-precision kernel would never be emitted.
+        // The binding passes a one-element list with either the shared weight
+        // or a zero-length descriptor when the caller passes None.
         this->Input("share_gmm1_weight")
             .ParamType(DYNAMIC)
             .DataType({FUSED_DEEP_MOE_SHARE_WEIGHT_DTYPES})

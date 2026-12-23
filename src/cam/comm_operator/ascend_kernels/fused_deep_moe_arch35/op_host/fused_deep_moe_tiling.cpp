@@ -493,8 +493,8 @@ static ge::graphStatus SetMxActStorageFromGmmWeight(const gert::TilingContext &c
 //
 // Columns 8-9 of the op registration are the only ones pairing an FP4 routed weight
 // with an FP8 shared weight. Columns 6-7 pair FP4 with FP4 and exist solely for
-// "W4A8 without a shared expert" (share_gmm1_weight is a DYNAMIC input and is an
-// empty list when absent). This check rejects the FP4/FP4 pairing that columns 6-7
+// "W4A8 without a shared expert", where the shared weights are zero-length FP4
+// placeholders. This check rejects the FP4/FP4 pairing that columns 6-7
 // would otherwise let through once a shared expert is present.
 static ge::graphStatus CheckW4A8ShareExpertDtypes(const gert::TilingContext &context, const char *nodeName,
                                                   bool isW4A8)
@@ -850,9 +850,19 @@ static ge::graphStatus FusedDeepMoeTilingFuncImpl(gert::TilingContext &context)
             OPS_LOG_E(nodeName, "CheckXActiveMaskShape failed."),
             return ge::GRAPH_FAILED);
     }
-    // share_gmm1_weight is DYNAMIC now, so "absent" means an empty tensor list
-    // rather than a null optional.
-    bool calShareExpert = (CountTensorListLen(context, INPUT_SHARE_GMM1_WEIGHT_INDEX) > 0);
+    // A zero-length tensor keeps each dynamic input slot present in ACLNN.
+    const auto hasSharedWeight = [&](int index) {
+        const auto *weight = context.GetDynamicInputTensor(index, 0);
+        if (weight == nullptr) {
+            return false;
+        }
+        const auto &shape = weight->GetOriginShape();
+        return shape.GetDimNum() == 0 || shape.GetDim(0) != 0;
+    };
+    const bool calShareExpert = hasSharedWeight(INPUT_SHARE_GMM1_WEIGHT_INDEX);
+    OPS_ERR_IF(calShareExpert != hasSharedWeight(INPUT_SHARE_GMM2_WEIGHT_INDEX),
+        OPS_LOG_E(nodeName, "FusedDeepMoe requires both shared weights or neither."),
+        return ge::GRAPH_FAILED);
     if (calShareExpert) {
         // Mixed precision: routed experts run W4A8 while the shared expert stays on
         // W8A8. The routed side is already validated in SetMxActStorageFromGmmWeight.
