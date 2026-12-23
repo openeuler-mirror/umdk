@@ -45,7 +45,7 @@ The URMA component is a high-performance communication component consisting of u
 1. Install build tools and packages
 
    ```bash
-   yum install -y git rpm-build make cmake gcc gcc-c++ glibc-devel kernel-devel libnl3-devel openssl-devel
+   yum install -y git rpm-build make cmake gcc gcc-c++ glibc-devel libnl3-devel
    ```
 
 2. Download the source code, navigate to `src/`, and create and enter a `build` directory
@@ -98,6 +98,8 @@ Before compiling the kernel-mode components separately, you must run a full kern
    ```bash
    yum install -y dpkg dpkg-devel openssl openssl-devel
    yum install -y ncurses ncurses-devel bison flex bc libdrm build elfutils-libelf-devel
+   # kernel-devel is a URMA kernel-mode compilation dependency (must match the target kernel version)
+   yum install -y kernel-devel
    ```
 
 2. Navigate to the kernel source directory
@@ -193,11 +195,12 @@ yum install -y cmake
 yum install -y gcc
 yum install -y gcc-c++
 yum install -y glibc-devel
-yum install -y openssl-devel
-yum install -y glib2-devel
 yum install -y libnl3-devel
-# To also build the UMS kernel module, install the development package matching the target kernel
-# yum install -y kernel-devel
+# openssl-devel and glib2-devel are only required when building other UMDK components such as UMS, URPC, or DLock; they are not needed when building or installing URMA only
+# yum install -y openssl-devel
+# yum install -y glib2-devel
+# kernel-devel is a URMA kernel-mode compilation dependency (must match the target kernel version)
+yum install -y kernel-devel
 # The following dependencies are required to build and run RPM packages with UDMA enabled by default
 yum install -y libummu-devel libummu
 ```
@@ -267,7 +270,7 @@ URMA is installed via RPM and requires root privileges.
 
 1. URMA components include kernel modules such as ubcore, and each driver version (e.g., liburma-udma.so) must be strictly paired with the corresponding kernel version.
 
-2. It is recommended to install URMA using RPM packages. User-mode components (including liburma.so, liburma_common.so, etc.) are installed by default under `/usr/lib64/`, and user-mode drivers (liburma-udma.so) are installed by default under `/usr/lib64/urma/`.
+2. It is recommended to install URMA using RPM packages. User-mode components (including liburma.so, liburma_common.so, libtpsa.so, etc.) are installed by default under `/usr/lib64/`, and user-mode drivers (liburma-udma.so and liburma_ubagg.so) are installed by default under `/usr/lib64/urma/`.
 
 3. Since liburma.so of the URMA subsystem loads drivers from the `urma` subdirectory at the same level as the installation path, if the application needs to specify a URMA installation directory, the driver must be installed in the following format:
 
@@ -344,12 +347,12 @@ Example output:
 ```
 num  ubep_dev            tp_type     eid                                             link
 ---  ----------------    --------    --------------------------------------------    --------
-0 udma3 UB eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1001 ACTIVE
-1 udma3 UB eid1 0000:0000:0000:00xx:00xx:00xx:00xx:1002 ACTIVE
-2 udma5 UB eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1003 ACTIVE
-3 udma5 UB eid1 0000:0000:0000:00xx:00xx:00xx:00xx:1004 ACTIVE
-4 udma2 UB eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1005 ACTIVE
-5 udma4 UB eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1006 ACTIVE
+0    udma3               UB          eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1001    ACTIVE
+1    udma3               UB          eid1 0000:0000:0000:00xx:00xx:00xx:00xx:1002    ACTIVE
+2    udma5               UB          eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1003    ACTIVE
+3    udma5               UB          eid1 0000:0000:0000:00xx:00xx:00xx:00xx:1004    ACTIVE
+4    udma2               UB          eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1005    ACTIVE
+5    udma4               UB          eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1006    ACTIVE
 ```
 
 ## 4.2 Performance Test Example
@@ -365,4 +368,4 @@ urma_perftest send_bw -d bonding_dev_0 -s 2 -n 10 -I 128 -p 1
 urma_perftest send_bw -d bonding_dev_0 -s 2 -n 10 -I 128 -p 1 -S <server_ip>
 ```
 
-> `-p 1` sets the transport mode to RC. To specify a port, use `-P <port>`; the default port is 21115. For more parameters, refer to `urma_perftest --help`.
+> `-p 1` sets the transport mode to RC. When the management protocol is TCP (the default), `-P <port>` specifies the server port, and the default port is 21115; when the management protocol is UB, `-P` specifies the server management jetty ID. For more parameters, refer to `urma_perftest --help`.

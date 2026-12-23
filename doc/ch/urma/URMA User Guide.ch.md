@@ -167,6 +167,7 @@ UB over Ethernet, UBoE是指UB事务层和传输层语义承载在Ethernet/IP上
 2. 打包源码：
 
    ```bash
+   mkdir -p /root/rpmbuild/SOURCES/
    tar -czf /root/rpmbuild/SOURCES/umdk-26.06.0.tar.gz --exclude=.git `ls -A`
    ```
 
@@ -190,11 +191,15 @@ UB over Ethernet, UBoE是指UB事务层和传输层语义承载在Ethernet/IP上
 3. 配置并编译安装：
 
    ```bash
-   cmake .. -D BUILD_ALL=disable -D BUILD_URMA=enable
+   cmake .. -D BUILD_ALL=disable -D BUILD_URMA=enable -D BUILD_UDMA=disable
    make install -j
    ```
 
+   说明：如需同时编译 UDMA 用户态驱动，请先安装 libummu-devel，并移除上述 `-D BUILD_UDMA=disable` 参数。
+
 ## 3.2 URMA RPM安装
+
+以下命令以 aarch64 平台为例，x86_64 平台请将路径中的 aarch64 替换为 x86_64。
 
 ```bash
 rpm -ivh /root/rpmbuild/RPMS/aarch64/umdk-urma-*.rpm
@@ -450,7 +455,7 @@ URMA管控面负责针对可靠连接模式提供建链管理手段，此协议�
 * @param[in && out] [Required] tp_cnt: tp_cnt is the length of tp_list buffer as in parameter;
 * tp_cnt is the number of tp as out parameter;
 * @param[out] [Required] tp_list: tp list to get, the buffer is allocated by user;
-* Return: 0 on success, other value on error
+* Return: 0 on success, URMA_* error code on error
 */
 urma_status_t urma_get_tp_list(urma_context_t *ctx, urma_get_tp_cfg_t *cfg, uint32_t *tp_cnt,
 urma_tp_info_t *tp_list);
@@ -463,7 +468,7 @@ urma_tp_info_t *tp_list);
 * trans_mode same to create_jetty trans_mode;
 * @param[in] [Required] token_value: token to put into output jetty protection table;
 * @param[in] [Required] cfg: tp active configuration to exchange with target;
-* Return: the address of target jetty, not NULL on success, NULL on error
+* Return: the address of target jetty, not NULL on success, NULL on error, errno indicates the error
 */
 urma_target_jetty_t *urma_import_jetty_ex(urma_context_t *ctx, urma_rjetty_t *rjetty,
 urma_token_t *token_value, urma_import_jetty_ex_cfg_t *cfg);
@@ -498,7 +503,7 @@ urma_bind_jetty_ex_cfg_t *cfg);
 * @param[in] [Required] rjetty: information of remote jetty to import, including jetty id and trans_mode,
 * trans_mode same to create_jetty trans_mode;
 * @param[in] [Required] token_value: token to put into output jetty protection table;
-* Return: the address of target jetty, not NULL on success, NULL on error
+* Return: the address of target jetty, not NULL on success, NULL on error, errno indicates the error
 */
 urma_target_jetty_t *urma_import_jetty(urma_context_t *ctx, urma_rjetty_t *rjetty,
 urma_token_t *token_value);
@@ -615,7 +620,7 @@ URMA执行资源管理通过Jetty进行管理。Jetty为URMA软件操作对象�
 
 #### 概述
 
-Segment是URMA对被内存事务指令访问的内存进行管理和访问的抽象数据结构。Segment是一段连续的UBA地址空间，同时分配物理内存来对应到一个segment。在URMA单边内存访问的编程模型中，Segment是基础的内存管理对象，Target侧创建Segment并注册，Initiator侧申请使用远端的Segment，构造出Target Segment（包含TokenId，ubva等），然后才能继续访问远端内存。
+Segment是URMA对被内存事务指令访问的内存进行管理和访问的抽象数据结构。Segment是一段连续的UBVA地址空间，同时分配物理内存来对应到一个segment。在URMA单边内存访问的编程模型中，Segment是基础的内存管理对象，Target侧创建Segment并注册，Initiator侧申请使用远端的Segment，构造出Target Segment（包含TokenId，ubva等），然后才能继续访问远端内存。
 
 #### 应用场景
 
@@ -823,22 +828,22 @@ UB设备属性大致分为三类：只读且不变的设备资源规格、可读
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | eid | √ | √ | √ | 设备eid | √ | √ | √ |
 | guid | √ | x | x | 设备guid | √ | x | x |
-| feature | √ | x | x | 设备支持的feature，包含OOO(out_of_order)、jfc_per_wr、stride_op、load_store_op、non_pin、pmem（persistence_mem）等 | √ | √ | √ |
+| feature | √ | x | x | 设备支持的feature，包含OUT_OF_ORDER、JFC_PER_WR、STRIDE_OP、LOAD_STORE_OP、NON_PIN、PERSISTENCE_MEM等 | √ | √ | √ |
 | max_jfc | √ | x | x | 设备支持创建JFC的最大个数 | √ | √ | √ |
 | max_jfs | √ | x | x | 设备支持创建JFS的最大个数 | √ | √ | √ |
 | max_jfr | √ | x | x | 设备支持创建JFR的最大个数 | √ | √ | √ |
 | max_jfc_depth | √ | x | x | JFC支持配置队列深度的最大值 | √ | √ | √ |
 | max_jfs_depth | √ | x | x | JFS支持配置队列深度的最大值 | √ | √ | √ |
 | max_jfr_depth | √ | x | x | JFR支持配置队列深度的最大值 | √ | √ | √ |
-| max_jfs_inline_len | √ | x | x | JFS支持消息inline的最大值，单位byte | √ | √ | x |
+| max_jfs_inline_size | √ | x | x | JFS支持消息inline的最大值，单位byte | √ | √ | x |
 | max_jfs_sge | √ | x | x | JFS支持单个WR里面包含SGE的最大个数 | √ | √ | √ |
 | max_jfr_sge | √ | x | x | JFR支持单个WR里面包含SGE的最大个数 | √ | √ | √ |
 | max_msg_size | √ | x | x | 设备支持传输消息的最大值，单位byte | √ | √ | x |
-| tp_mode | √ | x | x | 设备传输层模式，枚举值：SRM（shared reliable message）、RC（reliable connection）、UM（unreliable message） | √ | √ | √ |
+| trans_mode | √ | x | x | 设备传输层模式，枚举值：RM（reliable message）、RC（reliable connection）、UM（unreliable message） | √ | √ | √ |
 | port_count | √ | x | x | 设备拥有的port数 | √ | √ | √ |
 | max_mtu | √ | x | x | 端口可配置的最大MTU值，枚举值：MTU_256, MTU_512, MTU_1024等 | √ | √ | √ |
 | state | √ | x | √ | 端口状态，枚举值：PORT_DOWN, PORT_INIT, PORT_ARMED, PORT_ACTIVE, PORT_ACTIVE_DEFER | √ | √ | √ |
-| active_width | √ | x | √ | 端口活跃的链路带宽，枚举值：WIDTH_X1, WIDTH_X2, WIDTH_X4 | √ | √ | x |
+| active_width | √ | x | √ | 端口活跃的链路带宽，枚举值：LINK_X1, LINK_X2, LINK_X4 | √ | √ | x |
 | active_speed | √ | x | √ | 端口活跃的速率，枚举值：SP_10M, SP_100M, SP_1G, SP_10G, SP_25G, SP_40G, SP_100G等 | √ | √ | x |
 | active_mtu | √ | x | √ | 网卡设备端口活跃的MTU值，枚举值：MTU_256, MTU_512, MTU_1024等 | √ | √ | √ |
 
@@ -930,7 +935,7 @@ UMDK单边操作缓存支持本端连续内存、非连续内存和远端连续�
 
 UMDK支持立即数的写操作，见urma_post_jfs_wr接口，所写的立即数将出现在接收端的完成记录（completion record）中。
 
-根据UB协议，write和read操作只支持一个远端sge。因此对于write操作，dst.num_sge必须为1，对于read操作，src.num_sge必须为1。超出部分sge网卡将忽略。
+根据UB协议，write和read操作只支持一个远端SGE。因此对于write操作，dst.num_sge必须为1，对于read操作，src.num_sge必须为1。超出部分SGE可能被网卡忽略，也可能导致数据面操作失败，取决于底层硬件的实现。
 
 单边操作的write操作中，需要设置urma_jfs_wr_flag中的fence标志开启是否保序，单边操作最大值可以在环境上通过`cat /sys/class/ubcore/udma1/max_write_size`查看。
 
@@ -966,7 +971,7 @@ UMDK单边读/写的过程为：
 
 - **urma_read**：这个函数允许应用程序从远程内存中读取数据，同样不需要远程进程的参与。
 
-- **urma_write**：这个函数允许应用程序向远程内存写入数据，同样不需要远程进程的响应。注意，URMA的单边写操作不支持notify远端，但支持携带IMM（Immediate）数据，这是一种可以附加到消息中的小块数据，用于传递额外的信息。
+- **urma_write**：这个函数允许应用程序向远程内存写入数据，同样不需要远程进程的响应。该接口本身不携带立即数，也不支持notify远端；如需携带立即数或通知远端，需通过urma_post_jfs_wr分别提交URMA_OPC_WRITE_IMM或URMA_OPC_WRITE_NOTIFY操作。
 
 ![](figures/urma-arch-data-one-sided-03.png)
 
@@ -1018,7 +1023,7 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 
 - **urma_recv**：接收方使用这个函数从远程内存接收数据。
 
-- **urma_send**：发送方使用这个函数向远程内存发送数据，支持携带IMM数据，并且可以设置为with invalidate，此时发送操作会使指定的目标段（tseg）失效。
+- **urma_send**：发送方使用这个函数向远程内存发送数据。该接口本身不携带立即数，也不支持with invalidate；如需携带立即数或发送使指定目标段（tseg）失效的with invalidate消息，需通过urma_post_jfs_wr提交URMA_OPC_SEND_IMM或URMA_OPC_SEND_INVALIDATE操作。
 
 ![](figures/urma-arch-data-two-sided-01.png)
 
@@ -1036,7 +1041,7 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 
 #### 注意事项
 
-（1）用户调用urma_recv时，接收完成时总会产生一个完成记录。用户调用urma_read/write/cas/fao/send时，默认操作将会产生一个完成记录；如果JFC处于事件使能状态（armed）也默认将产生一个完成事件；
+（1）用户调用urma_recv时，接收完成时总会产生一个完成记录。用户调用urma_read/write/cas/faa/send时，默认操作将会产生一个完成记录；如果JFC处于事件使能状态（armed）也默认将产生一个完成事件；
 
 （2）如果用户使用urma_post_jfs_wr批量发送请求时，用户可以指定是否产生完成记录或者完成事件；
 
@@ -1078,7 +1083,7 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 
 （5）如果notify_data标志位使能，则完成记录中还携带了立即数；
 
-（6）用户通过完成记录的completion_record_data中的操作上下文（例如urma_read api中的user_ctx参数），关联到具体某个操作。
+（6）用户通过完成记录中的user_ctx（操作上下文，例如urma_read API中的user_ctx参数），关联到具体某个操作。
 
 **中断接口推荐顺序：**
 
@@ -1156,7 +1161,6 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 | 管理面接口 | JFR基础能力管理 | modify_jfr | rx_threshold | — | 修改RX WQ的最低水位 | √ | √ |
 | 管理面接口 | JFR基础能力管理 | modify_jfr | state | — | 修改JFR的状态机 | √ | √ |
 | 管理面接口 | JFR基础能力管理 | import/unimport_jfr | — | — | 导入/反导入远端JFR | √ | √ |
-| 管理面接口 | JFR基础能力管理 | import_jfr_async | — | — | 异步导入源端JFR | √ | √ |
 | 管理面接口 | Jetty基础能力管理 | create/delete_jetty | 基本能力 | — | 创建/删除Jetty | √ | √ |
 | 管理面接口 | Jetty基础能力管理 | create/delete_jetty | jetty_cfg | — | 配置特性与JFS&JFR一致 | √ | √ |
 | 管理面接口 | Jetty基础能力管理 | create/delete_jetty | jetty_id | — | 指定Jetty ID | √ | √ |
@@ -1281,9 +1285,9 @@ UMDK支持向接收端发送立即数，见urma_post_jfs_wr接口，所发送的
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfr | 硬件支持创建JFR数上限 | √ | √ |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jetty | 硬件支持创建Jetty个数上限 | √ | √ |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jetty_in_jetty_grp | 硬件支持创建Jetty Group个数上限 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | jfc_depth | 硬件支持创建JFC最大深度 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | jfs_depth | 硬件支持创建JFS最大深度 | √ | √ |
-| DFX接口 | urma_admin查询 | 设备属性 | device_cap | jfr_depth | 硬件支持创建JFR最大深度 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfc_depth | 硬件支持创建JFC最大深度 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs_depth | 硬件支持创建JFS最大深度 | √ | √ |
+| DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfr_depth | 硬件支持创建JFR最大深度 | √ | √ |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs_inline_size | 硬件支持最大发送inline大小 | √ | √ |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs_sge | 硬件支持JFS中最大SGE个数 | √ | √ |
 | DFX接口 | urma_admin查询 | 设备属性 | device_cap | max_jfs_rsge | 硬件支持JFS中最大rseg个数 | √ | √ |
@@ -1664,7 +1668,7 @@ urma_perftest write_bw -d bonding_dev_0 --ctp --bond_mode balance --bond_level p
 
 关于tp类型：并非所有环境都支持tp，大部分环境都支持CTP，建议在命令中显式加上`--ctp`。可以使用`urma_admin show -w`查看设备支持的tp类型。
 
-两端建链后交换配置并做一致性校验，以下字段不一致会报错退出：测试命令（cmd）、`all`、`atomic_type`、`duration`、运行模式（按迭代次数/按时长/infinite）、`jettys`（多对多模式除外）、`token_policy`、`iters`。因此`-n`、`-D`、`-y`、`-B`、`-a`等影响测试规模的参数两端必须一致。
+两端建链后交换配置并做一致性校验，以下字段不一致会报错退出：测试命令（cmd）、`all`、`atomic_type`、`duration`、运行模式（按迭代次数/按时长/infinite）、`jettys`（多对多模式除外）、`token_policy`、`iters`、jetty模式（duplex/simplex）、`size`、`trans_mode`、`use_flat_api`、`order_type`、`enable_ipv6`、`enable_credit`、`seg_pre_jetty`、`enable_imm`、`inf_period_ms`、`enable_err_continue`、`enable_user_tp`、`sge_num`、`write_dirty_period`。因此`-n`、`-D`、`-y`、`-s`、`-p`、`-a`等参数两端必须一致。
 
 #### 参数说明
 
@@ -1698,15 +1702,18 @@ Options:
   -L, --lock_free             Jetty's interior is unlocked.
   -O, --priority              set the priority of JFS, ranging from [0, 15].
   -p, --trans_mode <mode>     Transport mode: 0 for RM(default), 1 for RC, 2 for UM.
-  -P, --port <id>             Server port for bind or connect, default 21115.
+  -P, --port <id>             TCP mode: server port, default 21115.
+                              UB mode: required server mgmt jetty id, same value on both sides.(recommended range: 3~1023)
   -Q, --cq_mod <num>          Generate Cqe only after <--cq_mod> completion.
   -r, --jfr_post_list <size>  Post list of receive WQEs of <list size> size.
   -R, --jfr_depth <dep>       Size of jfr depth (default 512 for BW, 1 for LAT).
   -s, --size <size>           Size of message to exchange (default 2 for lat, 65536 for bw).
-  -S, --server <ip>           Server ip for bind or connect, default: 127.0.0.1 .
+  -S, --server <addr>         TCP mode: server ip for bind or connect, default: 127.0.0.1.
+                              UB mode: server mgmt eid (required for client).
   -T, --jfs_depth <dep>       Size of jfs depth (default 128 for BW, 1 for LAT).
   -u, --uboe                  Enable uboe (default false), the parametre sip, dip are required.
                                                                             dscp, vlan, sl are optional
+  -V, --version               Show the version.
   -w, --warm_up               Choose to use warm_up function, only for read/write/atomic bw test.
   -y, --infinite[second]      Run perftest infinitely, only available for BW test.
                               Print period for infinite mode, default 2 seconds.
@@ -1718,7 +1725,7 @@ Options:
   --burst_size <size>         Set the amount of pkts to send in a burst when using rate limiter.
   --order_type <type>         Order type: 0 for default order,
                    1 for OT (target order), 2 for OI(init order), 3 for OL(layer order), 4 for NO(no order).
-  --enable_ipv6               enable ipv6 for server ip. default disable.
+  --mgmt_proto <tcp|ub>       Management channel protocol, default: tcp.
   --enable_credit             enable send credit, default: disable.
   --credit_threshold <num>    Exceed the threshold and do not send, default: jfr_depth * 3 / 4.
   --credit_notify_cnt <num>   Notify the send side after recv packets, default: jfr_depth / 4.
@@ -1729,8 +1736,7 @@ Options:
                               Recommend also setting --error_suspend true.
   --error_suspend <true/false> Enable error suspend for jetty or jfs, default: false.
                               Recommend enabling with --enable_err_continue.
-  --enable_notify            Enable write_with_notify for WRITE tests, default: disable.
-  --enable_sync_stream       Enable synchronized multi-stream in multi-Jetty bandwidth tests, default: disable.
+  --enable_notify             Enable write_with_notify, default: disable.
   --enable_user_tp            Enable user tp for UB device, if enable,UVS is not required. default: disable.
   --oor_en                    Enable out of order for user_tp, default: disable.
   --spray_en                  Enable multipathing for user_tp, default: disable.
@@ -1752,17 +1758,25 @@ Options:
   --ctp                       Use ctp, default: disable.
   --jetty_id                  Set the jetty_id, default: 0.
   --wait_jfc_timeout          Set timeout parameter for urma_wait_jfc (in milliseconds),
-                              timeout = 0: return immediately even if no events are ready,
-                              timeout = -1: an infinite timeout,
-                              default: 1000(1s).
+                                                timeout = 0: return immediately even if no events are ready,
+                                                timeout = -1: an infinite timeout,
+                                                default: 1000(1s).
   --page_size                 Set page size, default: 4096.
   --hugepage_size <size>      Page size for allocated memory. Only support 2MB or 1GB currently.
-  --bind_ip <ip>              The ip for bind.
+  --mgmt_addr <eid>           UB only: local eid string for mgmt channel (required in UB mode).
+  --enable_sync_stream        Enable synchronized multi-stream transmission.
+  --bw_unit <unit>            Set bandwidth display unit: KB, MB, GB, KiB, MiB, or GiB (default: MiB).
+                              KB/MB/GB use powers of 1000; KiB/MiB/GiB use powers of 1024.
+  --va <address>              Allow user to set address for local_buf, (Both decimal and hexadecimal).
+  --share_jfs                 Create ONLY ONE jfs in multi-play-multi mode bw test.
+  --min_size                  Set min size in random io size, only for bw mode.
+  --max_size                  Set max size in random io size, only for bw mode.
   --bond_mode                 Set bonding device mode, support: standalone, active_backup, balance.
-  --bond_level                Set bonding device level, support: iodie, port.
+                                                       default: standalone.
+  --bond_level                Set bonding device level, support: iodie, port, default: iodie.
 ```
 
-`-h`输出中未列出、但工具已支持的参数（`--mgmt_proto`、`--mgmt_addr`、`--aggr_mode`、`--single_path`、`--min_size`、`--max_size`、`--bw_unit`、`--va`、`--stdout`等）以下表为准。
+`-h`输出中未列出、但工具已支持的参数（`--enable_ipv6`、`--bind_ip`、`--aggr_mode`、`--single_path`、`--stdout`等）以下表为准。
 
 **默认取值**
 
@@ -1807,7 +1821,7 @@ Options:
 | -N | no_peak | bool | 取消带宽的峰值计算，注意该参数仅用于带宽测试 | 否 | \- | 关闭 |
 | -O | priority | uint8_t | 配置jfs的优先级。不指定时自动选择：设备不支持tp能力查询时取0；否则按RTP（配置\--ctp时按CTP）在设备能力表中查找第一个匹配的优先级。指定时校验该优先级是否支持所选tp类型 | 可选 | 0\~15 | 自动选择 |
 | -p | trans_mode | uint32_t | 配置urma的传输模式，0是RM模式，1是RC模式，2是UM模式。UM仅支持SEND，且未配置\--ctp时自动使用UTP | 是 | 0\~2 | 0 |
-| -P | port | uint16_t | TCP模式下socket连接使用的端口号；UB模式下为server端管理jetty id，两端必须一致且小于1024 | 是 | 无限定 | 21115 |
+| -P | port | uint16_t | TCP模式下socket连接使用的端口号；UB模式下为server端管理jetty id，两端必须一致，推荐范围为3\~1023 | 是 | 无限定 | 21115 |
 | -Q | cq_mod | uint32_t | 发送端每隔多少次完成产生一次cq。超过jfs_depth时会被自动降低 | 是 | 1\~1024 | 100 |
 | -r | jfr_post_list | uint32_t | 接收端一次post的WQE的数量。仅带宽测试和send_lat支持 | 是 | 大于0 | 1 |
 | -R | jfr_depth | uint32_t | 接收端jetty的深度。实际上是32768与真实芯片最大jfr深度的最大值，两者取小值作为上限。该参数会同步调整credit_threshold和credit_notify_cnt的默认值 | 是 | 1\~32768 | send / write测试：512 / 其他测试：1 |
@@ -1979,8 +1993,6 @@ SEND类测试的报文大小限制：
 
 - send_imm测试，DPU智能网卡等部分芯片不支持。
 
-- -h输出中-C的默认值写的是时延测试为1，代码中时延测试的实际默认值为512，以本文档为准。
-
 - 并非所有环境都支持tp，大部分环境都支持CTP，建议显式加上\--ctp。
 
 #### 示例
@@ -2122,6 +2134,7 @@ urma_admin npu <NPU_ID> show dev <dev> rc [RC_ID]                查询NPU侧RC�
 urma_admin npu <NPU_ID> show dev <dev> tp [TP_ID]                查询NPU侧TPID列表或单个TPID状态
 urma_admin npu <NPU_ID> show dev <dev> tpreuse                   查询NPU侧TPID复用表项
 urma_admin npu <NPU_ID> set log_level <0-7>                      设置NPU日志级别
+urma_admin npu <NPU_ID> set ratelimit_burst <0-2147483647>       设置NPU日志速率突发上限
 urma_admin perf start                                            启动DFX采集
 urma_admin perf stop                                             停止DFX采集
 urma_admin perf show                                             查询DFX统计结果
@@ -2153,6 +2166,7 @@ urma_admin perf show                                             查询DFX统计
 | {on\|off} | 共享开关 | system set dev_sharing/eid_sharing场景必选 | on/off | 无 |
 | {static\|dynamic} | EID模式 | eid set mode场景必选 | static/dynamic | 无 |
 | log_level | NPU日志级别 | npu set必选 | 0~7 | 无 |
+| ratelimit_burst | NPU日志速率突发上限 | npu set必选 | 0~2147483647 | 无 |
 
 []为可选参数，<\>为必选参数。
 
@@ -2183,9 +2197,11 @@ urma_admin show -w参数说明：
 
     fetch_and_sub，取值为8；
 
-    fetch_and_or，取值为16；
+    fetch_and_and，取值为16；
 
-    fetch_and_xor，取值为32；
+    fetch_and_or，取值为32；
+
+    fetch_and_xor，取值为64；
 
     例如atomic_feature取值为0x5，表示[compare_and_swap(1) fetch_and_add(4)]
 
@@ -2205,21 +2221,23 @@ urma_admin show -w参数说明：
 
     DCQCN，取值为2
 
-    DCQCN_AND_NETWORK_CC，取值为4
+    CAQM，取值为4
 
     LDCP，取值为8
 
-    LDCP_AND_CAQM，取值为16
+    LDCP_L2_HEADER，取值为16
 
-    LDCP_AND_OPEN_CC，取值为32
+    LDCP_TP_HEADER，取值为32
 
-    HC3，取值为64
+    DIP，取值为64
 
-    DIP，取值为128
+    ACC，取值为128
 
-    ACC，取值为256
+    CUSTOM_1，取值为256
 
-    例如congestion_ctrl_alg取值为0x13，表示[NONE(1) DCQCN(2) LDCP_AND_CAQM(16)]
+    CUSTOM_2，取值为512
+
+    例如congestion_ctrl_alg取值为0x13，表示[NONE(1) DCQCN(2) LDCP_L2_HEADER(16)]
 
 **全局选项**
 
@@ -2272,7 +2290,7 @@ urma_admin show -w参数说明：
 |---|---|---|
 | `add_eid <-d dev> <-i idx> [-n ns]` | 添加EID，仅uvs使用，管控面不支持 | `eid add` |
 | `del_eid <-d dev> <-i idx>` | 删除EID，仅uvs使用，管控面不支持 | `eid del` |
-| `set_eid_mode <-d dev> [-m]` | 切换MUE设备的EID模式，带-m为dynamic | `eid set <dev> <idx> mode` |
+| `set_eid_mode <-d dev> [-m]` | 切换MUE设备的EID模式，带-m为dynamic，仅uvs使用，管控面不支持 | `eid set <dev> <idx> mode` |
 | `show_stats <-d dev> <-R type> <-k key>` | 查询设备运行统计，管控面不支持 | \- |
 | `show_res <-d dev> <-R type> [-k key] [-K key_ext] [-C key_cnt]` | 查询设备资源 | `show dev <DEV> <resource>` |
 | `list_res <-d dev> <-R type> [...]` | 列出设备资源 | `show dev <DEV> <resource>` |
@@ -2303,6 +2321,8 @@ perf show的输出包含两部分：
 system show输出DEV_NS_SHARED和EID_NS_SHARED两项，取值为on/off，内核未上报时显示unknown。
 
 #### 示例
+
+注：示例中的 `add_eid`、`del_eid`、`set_eid_mode`、`show_stats`、`show_res`、`list_res`、`set_ns_mode` 为已废弃的 Legacy 命令（仅为兼容保留，其中 add_eid/del_eid/set_eid_mode 仅用于 UVS 场景），建议优先使用 `eid`、`dev` 等新命令。
 
 ```
 # urma_admin add_eid --dev ubep_beta --idx 1
@@ -2361,7 +2381,7 @@ urma_admin perf show
 
 ![](figures/urma_caution.png)
 
-1. urma_admin的操作依赖rsyslog将日志重定向到/var/log/umdk/urma/urma_admin.log文件中。按大小切割、压缩和保留依赖logrotate工具。如果短期频繁调用命令，会导致日志无法切割。
+1. urma_admin的操作依赖rsyslog将日志重定向到/var/log/umdk/urma/urma_admin.log文件中。日志的切割、压缩和保留依赖logrotate工具，轮转大小阈值为10MB，由小时级定时任务（/etc/cron.hourly/urma-logrotate）检查并执行轮转。短时间内大量产生日志时，实际日志文件大小可能超过该阈值。
 
 2. `urma_admin show dev <DEV> jfc/jfs/jfr/jetty/jetty_group/rc/seg [ID]` 命令不支持在NPU上查询，NPU侧查询请使用`urma_admin npu <NPU_ID> show dev <DEV> ...`。
 
@@ -2426,7 +2446,7 @@ EID解析规则：
 
 运行行为：
 
-- 发送后先post接收WR，再等待应答。收到的应答序列号不匹配时会丢弃并继续等待。
+- 接收WR在发送报文前预先下发；每收到一个应答后补充下发新的接收WR。收到的应答序列号不匹配时会丢弃并继续等待。
 
 - 应答超时输出`Request timeout for seq=N`，该报文计入丢包。
 
@@ -2734,16 +2754,21 @@ UMS两节点之间的建链，用于确认两节点间UMS通信能力，若一�
 
 ### 模块安装
 
-UMS内核模块包含在umdk-ums的RPM安装包中，用户态工具在umdk-ums-tools的RPM安装包中。在安装之前请先确保URMA已安装。安装完UMS的RPM安装包之后，可以使用命令`modprobe ums`来加载UMS内核模块。执行完`modprobe`命令之后，可以通过`dmesg`命令来查看内核日志，如输出以下内容则代表UMS内核模块被成功加载：
+UMS内核模块包含在umdk-ums的RPM安装包中，用户态工具在umdk-ums-tools的RPM安装包中，UMS代理（ums_agent）在umdk-ums-agent的RPM安装包中。在安装之前请先确保URMA已安装。安装完UMS的RPM安装包之后，可以使用命令`modprobe ums`来加载UMS内核模块。执行完`modprobe`命令之后，可以通过`dmesg`命令来查看内核日志，如输出以下内容则代表UMS内核模块被成功加载：
 
 ![](figures/urma-eco-ums-07.png)
 
-UMS支持在使用命令`modprobe ums`加载模块时通过模块参数对各项配置进行动态调整，如`modprobe ums jfc_work_mode=x`，当前支持的模块参数如下：
+UMS支持在使用命令`modprobe ums`加载模块时通过模块参数对各项配置进行动态调整，如`modprobe ums ub_token_mode=x`，当前支持的模块参数如下：
 
 | 参数名 | 描述 | 类型 | 取值 | 配置说明 |
 |---|---|---|---|---|
-| ub_token_disable | ub token开关,默认开启 | bool | 0x0：false | UMS数据面UB连接默认开启ub token能力，用于Jetty和SEG访问权限校验 |
-| ub_token_disable | ub token开关,默认开启 | bool | 0x1：true | 该值设置为true时,关闭本端ub token能力 |
+| ub_token_mode | UB token交换模式，默认secure | uint | 0：secure | 默认值。通过ums_agent的TLS通道带外交换token，安全性最高 |
+| ub_token_mode | UB token交换模式，默认secure | uint | 1：legacy | 通过CLC消息带内明文交换token |
+| ub_token_mode | UB token交换模式，默认secure | uint | 2：disable | 关闭UB token访问控制 |
+| ub_token_disable | UB token开关（已废弃，建议使用ub_token_mode） | uint | 0：legacy | 等效于ub_token_mode=1，UB连接开启token能力，用于Jetty和SEG访问权限校验 |
+| ub_token_disable | UB token开关（已废弃，建议使用ub_token_mode） | uint | 1：disable | 等效于ub_token_mode=2，关闭本端UB token能力 |
+| ums_agent_uid | 注册为UMS agent进程的期望UID | uint | 合法UID值 | 默认0（仅root）；agent在线时不允许修改 |
+| ums_agent_gid | 注册为UMS agent进程的期望GID | uint | 合法GID值 | 默认0（仅root）；agent在线时不允许修改 |
 
 加载完UMS内核模块之后，应用中发送的AF_SMC类型的socket（示例：socket(AF_SMC, SOCK_STREAM, 0)）将会被UMS劫持。这种方式需要client/server端的socket同步修改，可仅修改部分需要走UB的socket。
 
@@ -2785,7 +2810,7 @@ UMS支持在使用命令`modprobe ums`加载模块时通过模块参数对各项
 | URPC 云存储 | 云存储部署规模 | 计算侧节点数 | 8K | — |
 | DLock | 基于Mlx网卡的锁操作时延 | 基于Mlx网卡提供基于URMA的分布式锁操作时延 | 20us | 业界zookeeper是1000us，redis是100us |
 | DLock | 基于Mlx网卡的锁操作吞吐量 | 基于Mlx网卡提供基于URMA的分布式锁操作吞吐量 | 1Mops | — |
-| DLock | 分布式对象CAS/FAA操作时延 | 每秒20万次吞吐场景下端到端时延 | 5us | — |
+| DLock | 分布式状态对象CAS/FAA操作时延 | 每秒20万次吞吐场景下端到端时延 | 5us | — |
 | UMS | 单流性能 | 典型包长8KB/16KB平均延迟比TCP缩短30% | — | — |
 | UMS | 多流性能 | 10条连接，典型包长8KB/16KB平均延迟比TCP缩短30% | — | — |
 
