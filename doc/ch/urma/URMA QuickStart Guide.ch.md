@@ -45,7 +45,7 @@ URMA组件是一个高性能通信组件，分为用户态和内核态两部分�
 1. 安装编译工具和软件包
 
    ```bash
-   yum install -y git rpm-build make cmake gcc gcc-c++ glibc-devel kernel-devel libnl3-devel openssl-devel
+   yum install -y git rpm-build make cmake gcc gcc-c++ glibc-devel libnl3-devel
    ```
 
 2. 下载源码，进入源码 `src/` 路径下，创建并进入 `build` 构建目录
@@ -98,6 +98,8 @@ URMA组件是一个高性能通信组件，分为用户态和内核态两部分�
    ```bash
    yum install -y dpkg dpkg-devel openssl openssl-devel
    yum install -y ncurses ncurses-devel bison flex bc libdrm build elfutils-libelf-devel
+   # kernel-devel 是 URMA 内核态编译依赖（需与目标内核版本匹配）
+   yum install -y kernel-devel
    ```
 
 2. 进入内核源码目录
@@ -193,11 +195,12 @@ yum install -y cmake
 yum install -y gcc
 yum install -y gcc-c++
 yum install -y glibc-devel
-yum install -y openssl-devel
-yum install -y glib2-devel
 yum install -y libnl3-devel
-# 如果同时构建 UMS 内核模块，需额外安装与目标内核匹配的开发包
-# yum install -y kernel-devel
+# openssl-devel、glib2-devel 仅构建 UMS/URPC/DLock 等其他 UMDK 组件时需要，仅构建/安装 URMA 时无需安装
+# yum install -y openssl-devel
+# yum install -y glib2-devel
+# kernel-devel 是 URMA 内核态编译依赖（需与目标内核版本匹配）
+yum install -y kernel-devel
 # 以下依赖用于默认启用 UDMA 的 RPM 构建及运行
 yum install -y libummu-devel libummu
 ```
@@ -267,7 +270,7 @@ URMA的安装通过RPM的方式，安装需要root权限。
 
 1. URMA组件包含ubcore等内核模块，liburma-udma.so等各驱动版本需要与对应的内核版本强配套使用。
 
-2. URMA推荐使用rpm包的方式安装，用户态组件（包含liburma.so、liburma_common.so等）默认安装在 `/usr/lib64/` 下，用户态驱动（liburma-udma.so）默认安装在 `/usr/lib64/urma/` 目录下。
+2. URMA推荐使用rpm包的方式安装，用户态组件（包含liburma.so、liburma_common.so、libtpsa.so等）默认安装在 `/usr/lib64/` 下，用户态驱动（liburma-udma.so、liburma_ubagg.so）默认安装在 `/usr/lib64/urma/` 目录下。
 
 3. 由于URMA子系统的组件liburma.so会从安装路径同级的 `urma` 子目录加载驱动，如果应用需要指定URMA安装目录，驱动需要按照以下格式安装：
 
@@ -342,12 +345,12 @@ urma_admin show --all
 ```
 num  ubep_dev            tp_type     eid                                             link
 ---  ----------------    --------    --------------------------------------------    --------
-0 udma3 UB eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1001 ACTIVE
-1 udma3 UB eid1 0000:0000:0000:00xx:00xx:00xx:00xx:1002 ACTIVE
-2 udma5 UB eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1003 ACTIVE
-3 udma5 UB eid1 0000:0000:0000:00xx:00xx:00xx:00xx:1004 ACTIVE
-4 udma2 UB eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1005 ACTIVE
-5 udma4 UB eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1006 ACTIVE
+0    udma3               UB          eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1001    ACTIVE
+1    udma3               UB          eid1 0000:0000:0000:00xx:00xx:00xx:00xx:1002    ACTIVE
+2    udma5               UB          eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1003    ACTIVE
+3    udma5               UB          eid1 0000:0000:0000:00xx:00xx:00xx:00xx:1004    ACTIVE
+4    udma2               UB          eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1005    ACTIVE
+5    udma4               UB          eid0 0000:0000:0000:00xx:00xx:00xx:00xx:1006    ACTIVE
 ```
 
 ## 4.2 性能测试示例
@@ -363,4 +366,4 @@ urma_perftest send_bw -d bonding_dev_0 -s 2 -n 10 -I 128 -p 1
 urma_perftest send_bw -d bonding_dev_0 -s 2 -n 10 -I 128 -p 1 -S <server_ip>
 ```
 
-> `-p 1` 表示传输模式为 RC；如需指定端口，请使用 `-P <port>`，默认端口为 21115。更多参数说明请参考 `urma_perftest --help`。
+> `-p 1` 表示传输模式为 RC；管理协议为 TCP（默认）时，`-P <port>` 用于指定服务端口，默认端口为 21115；管理协议为 UB 时，`-P` 用于指定服务端管理 jetty ID。更多参数说明请参考 `urma_perftest --help`。
