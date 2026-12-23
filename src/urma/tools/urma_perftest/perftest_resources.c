@@ -2998,12 +2998,20 @@ static void du_build_sqe_tpl(perftest_context_t *ctx, const perftest_config_t *c
 
 static int du_refresh_tpl(perftest_context_t *ctx, perftest_config_t *cfg)
 {
+    uint32_t max_inline_size;
+
     if (cfg->du == false) {
         return 0;
     }
 
-    ctx->du_inline_mode = (cfg->size <= cfg->inline_size) &&
-        (cfg->size <= ctx->du_jfs[0].max_inline_size);
+    max_inline_size = ctx->du_jfs[0].max_inline_size;
+    if (max_inline_size == 0) {
+        max_inline_size = ctx->dev_attr.dev_cap.max_jfs_inline_len;
+    }
+    /* Auto-inline small writes; keep explicit --inline_size for larger sizes. */
+    ctx->du_inline_mode = ((cfg->size <= cfg->inline_size) ||
+        (cfg->size <= URMA_DU_AUTO_INLINE_MAX)) &&
+        cfg->size <= max_inline_size;
     if (ctx->du_inline_mode &&
         cfg->size > URMA_DU_MAX_SQE_BB_NUM * URMA_DU_WQEBB - URMA_DU_SQE_NORMAL_CTL_LEN) {
         LOG_ERROR("du inline size %u exceeds template capacity %u.\n", cfg->size,
