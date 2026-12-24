@@ -502,9 +502,6 @@ static void *run_send_lat_simplex(void *arg)
         goto free_cr;
     }
 
-    uint32_t recv_inflight_baseline =
-        (cfg->jfr_depth / cfg->jfr_post_list) * cfg->jfr_post_list * rqe_multiple;
-
     /*
      * Sync between the client and server so the client won't send packets
      * before the server has posted his receive wqes.
@@ -551,15 +548,10 @@ static void *run_send_lat_simplex(void *arg)
                     rcnt += (uint64_t)cqe_cnt;
                     cqe_expected -= cqe_cnt;
 
-                    /*
-                     * if we're in duration mode or there is enough space in the rx_depth,
-                     * post that you received a packet.
-                     */
+                    /* Count only one queue's depth: all remaining packets may arrive on one port. */
                     used_recv_wr += (uint64_t)cqe_cnt;
                     if (used_recv_wr >= cfg->jfr_post_list &&
-                        (cfg->time_type.bs.duration == 1 ||
-                         rcnt + recv_inflight_baseline - used_recv_wr <
-                         cfg->iters + (uint64_t)recv_inflight_baseline)) {
+                        (cfg->time_type.bs.duration == 1 || rcnt + cfg->jfr_depth - used_recv_wr < cfg->iters)) {
                         if (send_lat_post_recv(ctx, cfg, id, used_recv_wr / cfg->jfr_post_list) != 0) {
                             goto free_cr;
                         }
@@ -1664,9 +1656,6 @@ static void *run_send_lat_duplex(void *arg)
         goto free_cr;
     }
 
-    uint32_t recv_inflight_baseline =
-        (cfg->jfr_depth / cfg->jfr_post_list) * cfg->jfr_post_list * rqe_multiple;
-
     /*
      * Sync between the client and server so the client won't send packets
      * before the server has posted his receive wqes.
@@ -1713,15 +1702,10 @@ static void *run_send_lat_duplex(void *arg)
                     rcnt += (uint64_t)cqe_cnt;
                     cqe_expected -= cqe_cnt;
 
-                    /*
-                     * if we're in duration mode or there is enough space in the rx_depth,
-                     * post that you received a packet.
-                     */
+                    /* Count only one queue's depth: all remaining packets may arrive on one port. */
                     used_recv_wr += (uint64_t)cqe_cnt;
                     if (used_recv_wr >= cfg->jfr_post_list &&
-                        (cfg->time_type.bs.duration == 1 ||
-                         rcnt + recv_inflight_baseline - used_recv_wr <
-                         cfg->iters + (uint64_t)recv_inflight_baseline)) {
+                        (cfg->time_type.bs.duration == 1 || rcnt + cfg->jfr_depth - used_recv_wr < cfg->iters)) {
                         if (send_lat_post_jetty_recv(ctx, cfg, id, used_recv_wr / cfg->jfr_post_list) != 0) {
                             goto free_cr;
                         }
