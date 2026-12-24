@@ -193,13 +193,17 @@ static_assert(RECV_FLAG_STAGE_BYTES >= Cam::FdmRecvState::GROUP_BYTES);
 // strided publish below possible -- with a 32B slot only C[0][0] is meaningful and all 47 readers end
 // up polling that one word.
 constexpr uint32_t FIRST_EXPERT_CORE_SLOT = Cam::FdmRecvState::MAX_CORES;
+// Only the payload partition changes. Prefix publication and both epilogues
+// still have one worker per original core pair.
+constexpr uint32_t PAYLOAD_RECV_CORES = 12;
+static_assert(PAYLOAD_RECV_CORES > 0 && PAYLOAD_RECV_CORES <= FIRST_EXPERT_CORE_SLOT);
 constexpr uint32_t FIRST_EXPERT_C0_BYTES = 32;
 constexpr uint32_t FIRST_EXPERT_FRACTAL_BYTES = 512;
 constexpr uint32_t FIRST_EXPERT_SLOT_BYTES = FIRST_EXPERT_FRACTAL_BYTES;
 constexpr uint32_t FIRST_EXPERT_SLOT_INTS = FIRST_EXPERT_SLOT_BYTES / sizeof(int32_t);
 constexpr uint32_t FIRST_EXPERT_MMA_M = 16;
 constexpr uint32_t FIRST_EXPERT_MMA_N = 16;
-constexpr uint32_t FIRST_EXPERT_MMA_K = FIRST_EXPERT_CORE_SLOT * FIRST_EXPERT_C0_BYTES;  // 768 int8 bytes
+constexpr uint32_t FIRST_EXPERT_MMA_K = PAYLOAD_RECV_CORES * FIRST_EXPERT_C0_BYTES;
 // Catlass hands a RowMajor layout's ldm straight to the fixpipe's dstStride, so one instruction can
 // scatter the M equal rows of C onto M separate cache lines. Three such writes cover every reader of
 // group 0 -- the 23 other cubes and the 24 vector cores that run the epilogue -- one line each, so the
@@ -553,7 +557,6 @@ public:
         }
 
         recvCoreNum = aiCoreGroupNum;
-        sendCoreNum = aiCoreGroupNum;
         if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
             shareQuantCoreNum = recvCoreNum;
         }
@@ -569,7 +572,6 @@ public:
             isRecvCore = ((aivIdx % ODD_EVEN_BASE) == 0);
             recvCoreIdx = aiCoreGroupIdx;
             isSendCore = ((aivIdx % ODD_EVEN_BASE) == 1);
-            sendCoreIdx = aiCoreGroupIdx;
             if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
                 isShareQuantCore = isRecvCore;
                 shareQuantCoreIdx = recvCoreIdx;
@@ -608,6 +610,11 @@ public:
         }
     }
 
+    __aicore__ inline uint32_t PayloadRecvCount() const
+    {
+        return useFirstExpertPrivate ? PAYLOAD_RECV_CORES : recvCoreNum;
+    }
+
     // Byte sum one launch's complete set of first-expert slots adds up to. C[m][n] is the sum of A's
     // row m, and a slot is one 16x32B fractal, so a slot puts FIRST_EXPERT_C0_BYTES -- not its whole
     // FIRST_EXPERT_SLOT_BYTES -- on any single row: the other 15/16 of it lands on the other 15 rows,
@@ -624,13 +631,13 @@ public:
     // B never changes and every one of its bytes is 1, so its fractal order cannot affect the sum.
     // blockNum must be set: each repeat writes blockNum * 512B into L0B, so the default 0 writes
     // nothing and the byte sum could never reach the target. One 512B block per repeat over
-    // FIRST_EXPERT_CORE_SLOT repeats is the whole K tile. The instruction retires on PIPE_MTE1;
+    // PAYLOAD_RECV_CORES repeats fill the active K tile. The instruction retires on PIPE_MTE1;
     // PIPE_ALL drains it before Mmad reads L0B. The base is 512B-aligned (L0B offset 32KB).
     CATLASS_DEVICE
     void FillFirstExpertOnes(AscendC::LocalTensor<int8_t> &l0Ones)
     {
         AscendC::InitConstValueParams<int16_t> onesParams;
-        onesParams.repeatTimes = static_cast<uint16_t>(FIRST_EXPERT_CORE_SLOT);
+        onesParams.repeatTimes = static_cast<uint16_t>(PAYLOAD_RECV_CORES);
         onesParams.blockNum = 1;
         onesParams.dstGap = 0;
         onesParams.initValue = 0x0101;
@@ -653,7 +660,7 @@ public:
         // The slots are whole fractals laid back to back, so the record load is one flat copy. A 32B
         // slot would need a strided descriptor to drop each record on row 0 of its fractal, and would
         // leave the other 15 rows holding whatever was in L1.
-        constexpr uint32_t RECORD_ELEMENTS = FIRST_EXPERT_CORE_SLOT * FIRST_EXPERT_SLOT_BYTES;
+        constexpr uint32_t RECORD_ELEMENTS = PAYLOAD_RECV_CORES * FIRST_EXPERT_SLOT_BYTES;
         AscendC::DataCopy(l1Records, gmRecords, RECORD_ELEMENTS);
         AscendC::SetFlag<AscendC::HardEvent::MTE2_MTE1>(FIRST_EXPERT_MTE2_MTE1_EVENT);
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_MTE1>(FIRST_EXPERT_MTE2_MTE1_EVENT);
@@ -685,7 +692,7 @@ public:
     }
 
     // Fold the per-core first-expert slots with one int8 matmul, then publish the result into one
-    // private line per reader. A's K axis is the 24 slots (32B of K each, zN order), B is a constant
+    // private line per reader. A's K axis spans the active slots (32B of K each, zN order), B is a constant
     // all-ones tile, so C[m][n] is the byte sum of A's row m -- and because every byte of a slot is the
     // same flag byte, every row of A holds the same bytes and all of C carries the same sum. Three
     // strided fixpipe writes then spread that one value over FIRST_EXPERT_SLOT_TOTAL cache lines.
@@ -709,7 +716,7 @@ public:
 
         AscendC::GlobalTensor<int8_t> gmRecords;
         gmRecords.SetGlobalBuffer((__gm__ int8_t *)(statusDataSpaceGm + Cam::FdmRecvState::ACK_BASE),
-                                  FIRST_EXPERT_CORE_SLOT * FIRST_EXPERT_SLOT_BYTES);
+                                  PAYLOAD_RECV_CORES * FIRST_EXPERT_SLOT_BYTES);
         AscendC::GlobalTensor<int32_t> gmOut;
         gmOut.SetGlobalBuffer((__gm__ int32_t *)(statusDataSpaceGm + Cam::FdmRecvState::OUT_BASE),
                               FIRST_EXPERT_SLOT_TOTAL * FIRST_EXPERT_OUT_STRIDE_INTS);
@@ -1035,10 +1042,10 @@ public:
         localExpertNum = moeExpertNumPerRank;
         epRankSize = params.epRankSize;
         gmReserved_ = params.gmReserved;
-        uint32_t coreNumPerGroup = recvCoreNum;
         // The slot array and the fold's matmul shape are both sized for exactly this many cores, and the
         // token count is taken from the receive-prefix record, which only the split path publishes.
         useFirstExpertPrivate = (aiCoreGroupNum == FIRST_EXPERT_CORE_SLOT) && UseSplitRecvCount();
+        const uint32_t coreNumPerGroup = PayloadRecvCount();
 
         BlockScheduler blockScheduler;
         BlockMmad blockMmad(resource);
@@ -1570,6 +1577,10 @@ public:
     CATLASS_DEVICE
     void SendToMoeExprt(GM_ADDR gmX, GM_ADDR gmExpandIdx, GM_ADDR gmMoeSmoothScales)
     {
+        const uint32_t recvCount = PayloadRecvCount();
+        const uint32_t sendToMoeAivNum = aivNum - recvCount;
+        // Keep sub1 contiguous. Borrowed sub0 lanes follow the original send workers.
+        const uint32_t sendCoreIdx = isSendCore ? aiCoreGroupIdx : aiCoreGroupNum + recvCoreIdx - recvCount;
         uint32_t sendTokenNum = expertIdsCnt / sendToMoeAivNum;
         uint32_t remainderTokenNum = expertIdsCnt % sendToMoeAivNum;
         uint32_t startTokenId = sendTokenNum * sendCoreIdx;
@@ -1782,7 +1793,6 @@ public:
     {
         // The expert-id copy and the count sweep already ran for every AIV in PrepareAndSendTokenCount,
         // so ubOffset carries on from there and SendToMoeExprt reuses the same base.
-        sendToMoeAivNum = sendCoreNum;
         AscendC::SetDeqScale((half)1.000000e+00f);
         SendToMoeExprt(gmX, gmExpandIdx, gmMoeSmoothScales);
         AscendC::PipeBarrier<PIPE_ALL>();
@@ -2420,21 +2430,39 @@ public:
         return progressed;
     }
 
-    // Reconstruct the same rotating assignment for receiving and for the later flag cleanup.
+    // Payload and cleanup each rotate within their own worker set.
     CATLASS_DEVICE
-    void GetRecvAssignment(uint32_t expertStart, uint32_t expertEnd, uint32_t startCoreIdx,
+    void GetRecvAssignment(uint32_t expertStart, uint32_t expertEnd, uint32_t startCoreIdx, uint32_t workers,
                            uint32_t &startTokenIdx, uint32_t &coreTokenCount)
     {
         uint32_t currentM = expertEnd - expertStart;
-        uint32_t logicalCoreIdx = (recvCoreIdx + recvCoreNum - startCoreIdx) % recvCoreNum;
-        uint32_t tokensPerCore = currentM / recvCoreNum;
-        uint32_t remainder = currentM % recvCoreNum;
+        uint32_t logicalCoreIdx = (recvCoreIdx + workers - startCoreIdx) % workers;
+        uint32_t tokensPerCore = currentM / workers;
+        uint32_t remainder = currentM % workers;
         startTokenIdx = expertStart + logicalCoreIdx * tokensPerCore +
                         (logicalCoreIdx < remainder ? logicalCoreIdx : remainder);
         coreTokenCount = tokensPerCore + (logicalCoreIdx < remainder ? 1 : 0);
     }
 
-    // Each core clears only the tokens it received, after its receive loop for all experts has ended.
+    // The 24 cleanup slices need not coincide with the payload slices. Each receiver processes experts
+    // in order and drains its reads before notifying, so the last completion covers every
+    // token. GMM2 cannot clear the counter until all of these lanes finish quantization.
+    CATLASS_DEVICE
+    void WaitForPayloadBeforeClear()
+    {
+        if (PayloadRecvCount() == recvCoreNum) {
+            return;
+        }
+        if (localExpertNum == 1) {
+            WaitFirstExpertSlot(FIRST_EXPERT_AIV_SLOT_BASE + recvCoreIdx, PAYLOAD_RECV_CORES);
+            return;
+        }
+        AscendC::GlobalTensor<int32_t> lastGroup;
+        lastGroup.SetGlobalBuffer(reinterpret_cast<__gm__ int32_t *>(statusDataSpaceGm + GROUP_TOKEN_NUM_OFFSET)
+                                  + (localExpertNum - 1) * GROUP_INFO_SIZE);
+        WaitGroupTokenNumReady(lastGroup, PAYLOAD_RECV_CORES * vToCFlag);
+    }
+
     CATLASS_DEVICE
     void ClearRecvTokenFlags(AscendC::LocalTensor<int32_t> &tokenPrefix, int64_t ubOffset,
                              uint32_t maxCoreTokenCount)
@@ -2458,7 +2486,7 @@ public:
             const uint32_t expertEnd = static_cast<uint32_t>(tokenPrefix.GetValue(groupBase + epRankSize - 1));
             uint32_t startTokenIdx;
             uint32_t coreTokenCount;
-            GetRecvAssignment(expertStart, expertEnd, startCoreIdx, startTokenIdx, coreTokenCount);
+            GetRecvAssignment(expertStart, expertEnd, startCoreIdx, recvCoreNum, startTokenIdx, coreTokenCount);
             // Advance the same rotation as RecvCoreFunc even when this core owns no tokens.
             uint32_t bucketBegin = expertStart;
             startCoreIdx = (startCoreIdx + expertEnd - expertStart) % recvCoreNum;
@@ -2639,7 +2667,7 @@ public:
     {
         AscendC::PipeBarrier<PIPE_ALL>();
         if (useFirstExpertPrivate && groupId == 0) {
-            // Private slot, no atomics, so the 24 cores never serialise on one word. The slot is a
+            // Each payload receiver writes its own slot without atomics. The slot is a
             // whole fractal filled with the flag: the cube-side fold needs the flag on every row of
             // its A tile, and a slot whose every byte is the same value gives it that whatever
             // fractal order the load imposes. Nothing else goes in -- no group id, no count. The
@@ -2717,7 +2745,8 @@ public:
         auto notifyTensor = resource.ubBuf.template GetBufferByByte<int32_t>(notifyUbOffset);
         uint32_t startCoreIdx = 0;
         uint32_t expertStart = 0;
-        uint32_t maxCoreTokenCount = 0;
+        const uint32_t payloadReceivers = PayloadRecvCount();
+        uint32_t maxExpertRows = 0;
         int32_t prefixBase = 0;
         for (uint32_t groupId = 0; groupId < localExpertNum; ++groupId) {
             // Both Adds paths and all scalar readers share this 32-byte-aligned UB row.
@@ -2734,23 +2763,32 @@ public:
             } else {
                 expertEnd = static_cast<uint32_t>(groupPrefix.GetValue(epRankSize - 1));
             }
-            uint32_t currentM = expertEnd - expertStart;
+            const uint32_t currentM = expertEnd - expertStart;
+            maxExpertRows = currentM > maxExpertRows ? currentM : maxExpertRows;
+            // All 24 workers need these prefixes to clear their original slices.
+            if (recvCoreIdx >= payloadReceivers) {
+                expertStart = expertEnd;
+                continue;
+            }
             uint32_t startTokenIdx;
             uint32_t coreTokenCount;
-            GetRecvAssignment(expertStart, expertEnd, startCoreIdx, startTokenIdx, coreTokenCount);
+            GetRecvAssignment(expertStart, expertEnd, startCoreIdx, payloadReceivers, startTokenIdx, coreTokenCount);
             if (coreTokenCount > 0) {
-                maxCoreTokenCount = coreTokenCount > maxCoreTokenCount ? coreTokenCount : maxCoreTokenCount;
                 RecvToken(gmX1, gmX1Scale, groupId, expertStart, startTokenIdx, coreTokenCount,
                           groupPrefix, subUbOffset);
             }
 
-            // Every receive core notifies every expert, including empty assignments.
+            // All payload receivers notify, including those with an empty slice.
             NotifyExpertArrival(notifyTensor, groupId, coreTokenCount);
-            startCoreIdx = (startCoreIdx + currentM) % recvCoreNum;
+            startCoreIdx = (startCoreIdx + currentM) % payloadReceivers;
             expertStart = expertEnd;
         }
-        if (maxCoreTokenCount > 0) {
-            ClearRecvTokenFlags(tokenPrefix, subUbOffset, maxCoreTokenCount);
+        // Clear in the original 24-way rotation. Bound the staging size once,
+        // independently of whether this worker moved any payload.
+        if (maxExpertRows > 0) {
+            WaitForPayloadBeforeClear();
+            const uint32_t maxRows = (maxExpertRows + recvCoreNum - 1) / recvCoreNum;
+            ClearRecvTokenFlags(tokenPrefix, subUbOffset, maxRows);
         }
         if (recvCoreIdx == 0) {
             PublishEpSendCount(gmEpSendCount, tokenPrefix);
@@ -2768,7 +2806,7 @@ public:
                 __gm__ ElementDequantScale *gmShareX2Scale, __gm__ ElementOutput *gmShareX2,
                 LayoutOutput layoutShareOutput)
     {
-        uint32_t coreNumPerGroup = recvCoreNum;
+        const uint32_t coreNumPerGroup = PayloadRecvCount();
         int64_t gmGroupOffsetC = 0;
         int64_t gmGroupOffsetScale = 0;
         int64_t gmGroupOffsetPerTokenScale = 0;
@@ -3279,7 +3317,9 @@ public:
                 }
             }
             PrepareAndSendTokenCount((GM_ADDR)params.gmexpertIds, (GM_ADDR)params.gmXActiveMask);
-            if (isSendCore) {
+            // The borrowed sub0 workers must consume expert IDs before RecvCount
+            // reuses the same UB. They rejoin their original prefix and quant roles.
+            if (isSendCore || recvCoreIdx >= PayloadRecvCount()) {
                 SendCoreFunc((GM_ADDR)params.gmX, (GM_ADDR)params.gmexpertIds, (GM_ADDR)params.gmMoeSmoothScales,
                             (GM_ADDR)params.ptrA, (GM_ADDR)params.ptrPerTokenScale, (GM_ADDR)params.gmExpandIdx,
                             (GM_ADDR)params.gmXActiveMask);
@@ -3403,19 +3443,16 @@ private:
     uint32_t subBlockNum{0};
     uint32_t aicNum{0};
     uint32_t aivNum{0};
-    uint32_t sendCoreNum{0};
     uint32_t recvCoreNum{0};
     uint32_t compCoreNum{0};
     uint32_t shareQuantCoreNum{0};
     uint32_t aivIdx{0};
     uint32_t aicIdx{0};
-    uint32_t sendCoreIdx{0};
     uint32_t recvCoreIdx{0};
     uint32_t compCoreIdx{0};
     uint32_t shareQuantCoreIdx{0};
     uint32_t aivStateGlobalCoreIdx{0};
     uint32_t aicStateGlobalCoreIdx{0};
-    uint32_t sendToMoeAivNum{0};
     uint32_t sendToShareAivNum{0};
     // The expert this core publishes, and that expert's own record. The publishing core already holds
     // the answer in UB, so it must not round-trip through GM for it: the write it just issued is not
