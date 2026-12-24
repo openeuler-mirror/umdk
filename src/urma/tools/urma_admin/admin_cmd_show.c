@@ -61,7 +61,7 @@ static int cmd_show_usage(admin_config_t *cfg)
 
 #define UBAGG_DEV_MAX_NUM       (20)
 #define UBAGG_MAX_PORT_NUM      (9)
-#define ADMIN_V2P_RES_BUF_SIZE (64 * 1024)
+#define ADMIN_V2P_RES_BUF_SIZE (256 * 1024)
 
 enum admin_show_res_type {
     ADMIN_SHOW_RES_JETTY = 0,
