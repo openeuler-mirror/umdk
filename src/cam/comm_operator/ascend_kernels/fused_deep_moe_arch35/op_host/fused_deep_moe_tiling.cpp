@@ -30,8 +30,6 @@ constexpr const char *OPS_UTILS_LOG_PACKAGE_TYPE = "CAM_OPS";
 constexpr uint32_t OP_TYPE_ALL_TO_ALL = 8;
 constexpr uint32_t SYSTEM_NEED_WORKSPACE = 16 * 1024 * 1024;
 constexpr uint32_t GM_ALIGN_SIZE = 512;
-constexpr uint32_t QUANT_DTYPE_BYTE_SIZE = 1;
-constexpr uint32_t TOKEN_EXTRA_BYTE_SIZE = 512;
 constexpr uint32_t TOKEN_DTYPE_BYTE_SIZE = 2;
 constexpr uint32_t L1_TILE_BYTE_SIZE = 32 * 1024;
 constexpr uint32_t CUBE_WORKSPACE_STAGE = 4;
@@ -80,7 +78,10 @@ constexpr uint32_t MX_FP4_ELEMENTS_PER_BYTE = 2;
 constexpr uint32_t COMM_ENGINE_ID = 3;
 constexpr uint32_t BYTES_PER_KB = 1024;
 constexpr uint32_t MB_SIZE = 1024 * 1024;
-constexpr uint32_t DOUBLE_BUFFER = 2;
+// Ascend 950 GetBaseWindAddrByRankId reserves the state prefix and a per-rank offset.
+constexpr uint64_t MC2_STATE_BYTES = MB_SIZE;
+constexpr uint64_t MC2_RANK_STEP = 1024;
+constexpr uint32_t WINDOW_PARTS = 2;
 constexpr uint32_t MX_BLOCK_SIZE = 32;
 constexpr uint32_t MX_LAST_DIM = 2;
 }  // namespace
@@ -570,14 +571,11 @@ static ge::graphStatus CheckData(const char *nodeName, FusedDeepMoeTilingData &t
     uint32_t globalBatchSize = tilingData.fusedDeepMoeInfo.globalBs;
     uint32_t epRankSize = tilingData.fusedDeepMoeInfo.epRankSize;
     if (globalBatchSize == 0) {
-        globalBatchSize = epRankSize * batchSize;
-        tilingData.fusedDeepMoeInfo.globalBs = globalBatchSize;
+        tilingData.fusedDeepMoeInfo.globalBs = epRankSize * batchSize;
     } else {
-        OPS_ERR_IF(globalBatchSize < 0,
-            OPS_LOG_E(nodeName, "globalBatchSize must >= 0."),
-            return ge::GRAPH_FAILED);
-        OPS_ERR_IF(globalBatchSize % epRankSize > 0,
-            OPS_LOG_E(nodeName, "globalBatchSize must be divisible by epRankSize."),
+        OPS_ERR_IF(globalBatchSize % epRankSize != 0 || globalBatchSize / epRankSize < batchSize,
+            OPS_LOG_E(nodeName, "globalBs=%u must be divisible by epRankSize=%u and cover local bs=%u.",
+                globalBatchSize, epRankSize, batchSize),
             return ge::GRAPH_FAILED);
     }
 
@@ -598,13 +596,11 @@ static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &contex
     auto globalBsPtr = attrs->GetAttrPointer<int64_t>(ATTR_GLOBAL_BS_INDEX);
 
     uint32_t epRankSize = static_cast<uint32_t>(*epRankSizePtr);
-    uint32_t epRankId = static_cast<uint32_t>(*epRankIdPtr);
     uint32_t moeExpertNum = static_cast<uint32_t>(*moeExpertNumPtr);
+    OPS_ERR_IF(epRankSize == 0, OPS_LOG_E(nodeName, "epRankSize must > 0."), return ge::GRAPH_FAILED);
+    OPS_ERR_IF(epRankIdPtr == nullptr || *epRankIdPtr < 0 || *epRankIdPtr >= epRankSize,
+        OPS_LOG_E(nodeName, "epRankId must be in [0, %u).", epRankSize), return ge::GRAPH_FAILED);
     uint32_t moeExpertNumPerRank = moeExpertNum / epRankSize;
-
-    OPS_ERR_IF(epRankSize <= 0, OPS_LOG_E(nodeName, "epRankSize must > 0."), return ge::GRAPH_FAILED);
-    OPS_ERR_IF(epRankId < 0, OPS_LOG_E(nodeName, "epRankId must >= 0."), return ge::GRAPH_FAILED);
-    OPS_ERR_IF(epRankId >= epRankSize, OPS_LOG_E(nodeName, "epRankId must < epRankSize."), return ge::GRAPH_FAILED);
     OPS_ERR_IF(moeExpertNum > MAX_MOE_EXERT_NUM,
         OPS_LOG_E(nodeName, "moeExpertNum must <= %u.", MAX_MOE_EXERT_NUM),
         return ge::GRAPH_FAILED);
@@ -617,9 +613,12 @@ static ge::graphStatus GetAttrAndSetTilingData(const gert::TilingContext &contex
         return ge::GRAPH_FAILED);
     OPS_ERR_IF(quantModePtr == nullptr, OPS_LOG_E(nodeName, "quantModePtr is nullptr."), return ge::GRAPH_FAILED);
 
+    OPS_ERR_IF(globalBsPtr == nullptr || *globalBsPtr < 0 || *globalBsPtr > UINT32_MAX,
+        OPS_LOG_E(nodeName, "globalBs must be in [0, %u].", UINT32_MAX), return ge::GRAPH_FAILED);
+
     groupEp = std::string(groupEpPtr);
     tilingData.fusedDeepMoeInfo.epRankSize = epRankSize;
-    tilingData.fusedDeepMoeInfo.epRankId = epRankId;
+    tilingData.fusedDeepMoeInfo.epRankId = static_cast<uint32_t>(*epRankIdPtr);
     tilingData.fusedDeepMoeInfo.moeExpertNum = moeExpertNum;
     tilingData.fusedDeepMoeInfo.quantMode = static_cast<uint32_t>(*quantModePtr);
     tilingData.fusedDeepMoeInfo.globalBs = static_cast<uint32_t>(*globalBsPtr);
@@ -640,23 +639,24 @@ static void SetHcommCfg(const gert::TilingContext &context, FusedDeepMoeTilingDa
     mc2CcTilingConfig.GetTiling(tiling.mc2CcTiling);
 }
 
-static ge::graphStatus CheckHcclBufferSize(const char *nodeName, const FusedDeepMoeTilingData &tilingData)
+static ge::graphStatus CheckHcclBufferSize(const char *nodeName, FusedDeepMoeTilingData &tilingData)
 {
-    uint32_t moeExpertNumPerRank = tilingData.fusedDeepMoeInfo.moeExpertNumPerRank;
-    uint32_t globalBatchSize = tilingData.fusedDeepMoeInfo.globalBs;
-    uint32_t h = tilingData.fusedDeepMoeInfo.h;
-    uint64_t bufferDemand = moeExpertNumPerRank * globalBatchSize *
-        (h * QUANT_DTYPE_BYTE_SIZE + TOKEN_EXTRA_BYTE_SIZE) * DOUBLE_BUFFER;
-    uint64_t maxWindowSize = Mc2TilingUtils::GetMaxWindowSize();
-    OPS_ERR_IF(bufferDemand > maxWindowSize,
-        OPS_LOG_E(nodeName,
-            "HCCL_BUFFSIZE is too SMALL, globalBatchSize = %u, h = %u, moeExpertNumPerRank = %u,"
-            " NEEDED_HCCL_BUFFSIZE(moeExpertNumPerRank * globalBatchSize * "
-            "(h * QUANT_DTYPE_BYTE_SIZE + TOKEN_EXTRA_BYTE_SIZE) *"
-            " doubleBuffer) B=%luMB, HCCL_BUFFSIZE=%luMB.",
-            globalBatchSize, h, moeExpertNumPerRank, (bufferDemand + MB_SIZE - 1) / MB_SIZE,
-            maxWindowSize / MB_SIZE),
+    auto &info = tilingData.fusedDeepMoeInfo;
+    const uint64_t windowBytes = Mc2TilingUtils::GetMaxWindowSize();
+    // Both stages stride by an unquantized row, even when Dispatch sends fewer bytes.
+    const uint64_t dataBytes = static_cast<uint64_t>(info.moeExpertNumPerRank) * info.globalBs *
+                               info.h * TOKEN_DTYPE_BYTE_SIZE;
+    const uint64_t rankSkew = (info.epRankSize - 1U) * (MC2_RANK_STEP + FDM_RANK_OFFSET);
+    const uint64_t requiredBytes = MC2_STATE_BYTES + WINDOW_PARTS * (dataBytes + rankSkew);
+    OPS_ERR_IF(requiredBytes > windowBytes,
+        OPS_LOG_E(nodeName, "HCCL_BUFFSIZE too small for globalBs=%u, h=%u, experts per rank=%u. "
+            "Need %lu MB including state and rank offsets, got %lu MB.",
+            info.globalBs, info.h, info.moeExpertNumPerRank, (requiredBytes + MB_SIZE - 1) / MB_SIZE,
+            windowBytes / MB_SIZE),
         return ge::GRAPH_FAILED);
+
+    // A peer may start the next Dispatch before this rank finishes reading Combine.
+    info.combineWinOffset = (windowBytes - MC2_STATE_BYTES) / WINDOW_PARTS;
     return ge::GRAPH_SUCCESS;
 }
 
@@ -832,8 +832,6 @@ static ge::graphStatus FusedDeepMoeTilingFuncImpl(gert::TilingContext &context)
     OPS_ERR_IF(CheckWeightTensorList(context, *tilingData) != ge::GRAPH_SUCCESS,
         OPS_LOG_E(nodeName, "CheckWeightTensorList failed."),
         return ge::GRAPH_FAILED);
-    OPS_ERR_IF(CheckHcclBufferSize(nodeName, *tilingData) != ge::GRAPH_SUCCESS,
-           OPS_LOG_E(nodeName, "CheckHcclBuffSize failed."), return ge::GRAPH_FAILED);
     auto ascendcPlatform = platform_ascendc::PlatformAscendC(context.GetPlatformInfo());
     uint32_t aicNum = ascendcPlatform.GetCoreNumAic();
     uint32_t aivNum = ascendcPlatform.GetCoreNumAiv();
@@ -842,6 +840,8 @@ static ge::graphStatus FusedDeepMoeTilingFuncImpl(gert::TilingContext &context)
     OPS_ERR_IF(CheckData(nodeName, *tilingData) != ge::GRAPH_SUCCESS,
         OPS_LOG_E(nodeName, "CheckData failed."),
         return ge::GRAPH_FAILED);
+    OPS_ERR_IF(CheckHcclBufferSize(nodeName, *tilingData) != ge::GRAPH_SUCCESS,
+        OPS_LOG_E(nodeName, "CheckHcclBufferSize failed."), return ge::GRAPH_FAILED);
     const gert::StorageShape* xActiveMaskStorageShape = context.GetOptionalInputShape(
         INPUT_SHARE_X_ACTIVE_MASK_INDEX);
     bool xActiveMaskEnable = (xActiveMaskStorageShape != nullptr);

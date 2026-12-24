@@ -49,7 +49,6 @@ constexpr int32_t GATHER_SECOND_NUM = 2;
 constexpr uint32_t FLOAT_PAIR = 2;
 constexpr uint32_t MX_BLOCK_SIZE = 32;
 constexpr uint32_t MX_LAST_DIM = 2;
-#define OPT_RANK_OFFSET 512
 
 #define UB_BLOCK_SIZE (32)
 #define TOKEN_FLAG_1 (0x55555555)
@@ -367,8 +366,8 @@ public:
 
     __aicore__ inline GM_ADDR GetWindAddrByRankId(int64_t rankId)
     {
-        return Mc2Kernel::GetBaseWindAddrByRankId(winContext_, rankId, epRankId) + winDataSizeOffset +
-               rankId * OPT_RANK_OFFSET;
+        return Mc2Kernel::GetBaseWindAddrByRankId(winContext_, rankId, epRankId) +
+               rankId * FDM_RANK_OFFSET;
     }
 
     // W4A8: AIC pre-sets one "L1B buffer free" flag per B stage so V0's cast
@@ -1069,45 +1068,25 @@ public:
     CATLASS_DEVICE
     bool RecvCount(bool oneShot = false)
     {
-        uint32_t recStatusNumPerCore = expertCntUp;
-        uint32_t startStatusIndex = 0;  // every wait for all token counts
-
-        gatherTmpTensor.SetValue(0, 1);
-
-        uint32_t mask = 1;
-        uint64_t rsvdCnt = 0;
-        AscendC::SumParams sumParams{1, recStatusNumPerCore, recStatusNumPerCore};
-        float sumOfFlag = static_cast<float>(-1.0);
-        float minTarget = (sumTarget * recStatusNumPerCore) - (float)0.5;
-        float maxTarget = (sumTarget * recStatusNumPerCore) + (float)0.5;
-        AscendC::DataCopyParams intriParams{static_cast<uint16_t>(recStatusNumPerCore), 1, static_cast<uint16_t>(15),
-                                            0};
-        AscendC::GlobalTensor<float> windowInstatusFp32Tensor_;
-        windowInstatusFp32Tensor_.SetGlobalBuffer((__gm__ float *)GetWindStateAddrByRankId(epRankId));
-        AscendC::SetFlag<AscendC::HardEvent::S_V>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::S_V>(0);
-
-        uint32_t preRecvTokenCount = 0;
-        while ((sumOfFlag < minTarget) || (sumOfFlag > maxTarget)) {
-            AscendC::DataCopy(statusFp32Tensor_, windowInstatusFp32Tensor_[startStatusIndex *
-                                                                           stateOffset / sizeof(float)], intriParams);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
-            AscendC::GatherMask(gatherMaskOutTensor, statusFp32Tensor_, gatherTmpTensor, true, mask,
-                                {1, (uint16_t)recStatusNumPerCore, 1, 0}, rsvdCnt);
-            AscendC::PipeBarrier<PIPE_V>();
-            AscendC::Sum(statusSumOutTensor, gatherMaskOutTensor, sumTmpTensor, sumParams);
-            AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
-            AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
-            sumOfFlag = statusSumOutTensor.GetValue(0);
-            if ((sumOfFlag < minTarget) || (sumOfFlag > maxTarget)) {
-                if (oneShot) {
-                    return false;
-                }
-                SPIN_WAIT_CYCLES();
+        AscendC::GlobalTensor<int32_t> windowStatus;
+        windowStatus.SetGlobalBuffer((__gm__ int32_t *)GetWindStateAddrByRankId(epRankId));
+        const AscendC::DataCopyParams copyParams{static_cast<uint16_t>(expertCntUp), 1U,
+            static_cast<uint16_t>(stateOffset / UB_BLOCK_SIZE - 1), 0U};
+        const int32_t expectedFlag = state == 0 ? 0x3F800000 : 0;
+        while (true) {
+            AscendC::DataCopy(recvStatusTensor, windowStatus, copyParams);
+            AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(0);
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(0);
+            if (AllWindowFlagsReady(recvStatusTensor, expertCntUp, expectedFlag)) {
+                return true;  // GetCumSum uses the counts from this same copy.
             }
+            AscendC::SetFlag<AscendC::HardEvent::S_MTE2>(0);
+            AscendC::WaitFlag<AscendC::HardEvent::S_MTE2>(0);
+            if (oneShot) {
+                return false;  // W4A8 must resume sending before polling again.
+            }
+            SPIN_WAIT_CYCLES();
         }
-        return true;
     }
 
     CATLASS_DEVICE
@@ -1290,11 +1269,6 @@ public:
         gatherMaskOutTensor = resource.ubBuf.template GetBufferByByte<float>(recvOffset);
         gatherMaskOutCountTensor = gatherMaskOutTensor.template ReinterpretCast<int32_t>();
         recvOffset += CEIL_UP(expertCntUp * sizeof(float));
-
-        statusSumOutTensor = resource.ubBuf.template GetBufferByByte<float>(recvOffset);
-        recvOffset += CEIL_UP(UB_BLOCK_SIZE);
-        sumTmpTensor = resource.ubBuf.template GetBufferByByte<uint8_t>(recvOffset);
-        recvOffset += CEIL_UP(SUM_TMP_TENSOR_SIZE);
 
         xTmpTensor_ = resource.ubBuf.template GetBufferByByte<ElementA>(recvOffset);
         xOutFp32Tensor_ = xTmpTensor_[tokenLength].template ReinterpretCast<ElementMxScaleA>();
@@ -1511,19 +1485,16 @@ public:
         uint32_t maxAxisBs = params.globalBs / epRankSize;
 
         stateOffset = STATE_OFFSET;
-        expertPerSizeOnWin = maxAxisBs * tokenLength * sizeof(XType);
+        expertPerSizeOnWin = static_cast<uint64_t>(maxAxisBs) * tokenLength * sizeof(XType);
     }
 
     CATLASS_DEVICE
     void AivInitState()
     {
-        // state of data sapce
-        winDataSizeOffset = dataState * epRankSize * expertPerSizeOnWin * moeExpertNumPerRank;
         GM_ADDR statusSpaceGm_ = GetWindStateAddrByRankId(epRankId);
         AscendC::GlobalTensor<int32_t> selfStatusTensor;
         selfStatusTensor.SetGlobalBuffer((__gm__ int32_t *)(statusSpaceGm_ + SELF_STATE_OFFSET));
         state = FlushAndGetValue<int32_t>(selfStatusTensor, aivIdx * UB_ALIGN);
-        sumTarget = state == 0 ? 1.0f : 0.0f;
         tokenFlag = state == 0 ? TOKEN_FLAG_1 : TOKEN_FLAG_2;
         if (state == 0) {
             SetValueAndFlush<int32_t>(selfStatusTensor, aivIdx * UB_ALIGN, 0x3F800000);
@@ -1855,14 +1826,12 @@ private:
     int32_t dataState{0};    // data space state
     int32_t cvDataState{0};  // cv flag state
     int32_t state{0};        // count flag state
-    float sumTarget{0.0};
 
     // memory info
     __gm__ Mc2Kernel::HcclOpParam *winContext_;
     GM_ADDR statusDataSpaceGm;
     uint32_t stateOffset{0};
     uint64_t expertPerSizeOnWin{0};
-    uint64_t winDataSizeOffset{0};
 
     int64_t ubOffset;
 
@@ -1919,8 +1888,6 @@ private:
     AscendC::LocalTensor<float> statusFp32Tensor_;
     AscendC::LocalTensor<float> gatherMaskOutTensor;
     AscendC::LocalTensor<int32_t> gatherMaskOutCountTensor;
-    AscendC::LocalTensor<float> statusSumOutTensor;
-    AscendC::LocalTensor<uint8_t> sumTmpTensor;
     AscendC::LocalTensor<ElementA> xTmpTensor_;
     AscendC::LocalTensor<ElementMxScaleA> xOutFp32Tensor_;
     AscendC::LocalTensor<uint32_t> gatherTmpTensor;
