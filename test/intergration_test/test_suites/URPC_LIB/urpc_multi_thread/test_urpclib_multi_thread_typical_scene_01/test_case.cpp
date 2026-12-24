@@ -47,6 +47,7 @@ EXIT:
     args->result = (ret == 0) ? TEST_SUCCESS : TEST_FAILED;
     TEST_LOG_INFO("---thread end index:[%d] ret:[%d]----------\n", args->index, ret);
     pthread_barrier_wait(args->barrier);
+    return NULL;
 }
 
 static int run_test(test_urpc_ctx_t *ctx)
