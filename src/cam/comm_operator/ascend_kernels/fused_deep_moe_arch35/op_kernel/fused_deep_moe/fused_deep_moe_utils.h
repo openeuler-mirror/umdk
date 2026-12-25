@@ -12,6 +12,21 @@
 #include <kernel_operator.h>
 #include "../fused_deep_moe_base.h"
 
+namespace Cam {
+// Each packed 32-byte status record begins with the raw phase word. A float sum
+// can be NaN or hide a stale record, so validate the snapshot before consuming it.
+__aicore__ inline bool AllWindowFlagsReady(AscendC::LocalTensor<int32_t> &status, uint32_t count, int32_t expected)
+{
+    constexpr uint32_t WORDS_PER_RECORD = 32 / sizeof(int32_t);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (status.GetValue(i * WORDS_PER_RECORD) != expected) {
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace Cam
+
 namespace CVSoftSync {
     constexpr uint32_t SOFT_SYNC_SPACE_SIZE = 512;
 }

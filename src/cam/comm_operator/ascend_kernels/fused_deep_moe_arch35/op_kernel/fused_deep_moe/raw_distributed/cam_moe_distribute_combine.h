@@ -8,7 +8,6 @@
  */
 #ifndef CAM_MOE_DISTRIBUTE_COMBINE_H
 #define CAM_MOE_DISTRIBUTE_COMBINE_H
-#define OPT_RANK_OFFSET 512
 
 #include "kernel_operator.h"
 #include "kernel_tiling/kernel_tiling.h"
@@ -92,14 +91,14 @@ private:
     __aicore__ inline void SplitCoreCal();
     __aicore__ inline void SetStatus();
     __aicore__ inline void WaitDispatch();
-    __aicore__ GM_ADDR GetWinAddrByRankId(const int32_t rankId, const uint8_t domain, const uint8_t expertLocalId = 0U)
+    __aicore__ GM_ADDR GetWinAddrByRankId(const int32_t rankId, const uint8_t domain, const uint32_t expertLocalId = 0U)
     {
         if (domain == EP_DOMAIN) {
             return Mc2Kernel::GetBaseWindAddrByRankId(epWinContext_, rankId, epRankId_) + winDataSizeOffset_ +
-                   expertLocalId * expertPerSizeOnWin_ + rankId * OPT_RANK_OFFSET;
+                   expertLocalId * expertPerSizeOnWin_ + rankId * FDM_RANK_OFFSET;
         } else {
             return Mc2Kernel::GetBaseWindAddrByRankId(tpWinContext_, rankId, tpRankId_) + winDataSizeOffset_ +
-                   rankId * OPT_RANK_OFFSET;
+                   rankId * FDM_RANK_OFFSET;
         }
     }
 
@@ -136,7 +135,7 @@ private:
     GlobalTensor<ExpandXType> expandOutGlobal_;
     GlobalTensor<ExpandXType> rankWindow_;
     GlobalTensor<int32_t> rankStates_;
-    GlobalTensor<float> epStatusSpaceGlobalTensor_;
+    GlobalTensor<int32_t> epStatusSpaceGlobalTensor_;
     GlobalTensor<float> tpStatusSpaceGlobalTensor_;
     GlobalTensor<ExpandXType> tpRankWindow_;
     GlobalTensor<ExpandXType> rowTmpGlobal_;
@@ -177,7 +176,7 @@ private:
     uint32_t endTok_{0};
     __gm__ Mc2Kernel::HcclOpParam *epWinContext_{nullptr};
     __gm__ Mc2Kernel::HcclOpParam *tpWinContext_{nullptr};
-    uint32_t epDataOffsetOnWin_{0};
+    uint64_t epDataOffsetOnWin_{0};
     uint32_t tpDataOffsetOnWin_{0};
     uint32_t epStateOffsetOnWin_{0};
     uint32_t tpStateOffsetOnWin_{0};
@@ -192,7 +191,6 @@ private:
     uint32_t stateOffset_{0};
     uint64_t winDataSizeOffset_{0};
     uint64_t expertPerSizeOnWin_{0};
-    uint64_t totalWinSize_{0};
     TQueBind<QuePosition::VECIN, QuePosition::VECOUT, 1> moeQueue_;
     TQue<QuePosition::VECIN, 1> moeSumQueue_;
     TQueBind<QuePosition::VECIN, QuePosition::VECOUT, 1> gmTpSendCountQueue_;
@@ -211,9 +209,6 @@ private:
     TBuf<> gmTpSendCountFloatBuf_;
     TBuf<> tokenBuf_;
     TBuf<> statusBuf_;
-    TBuf<> gatherMaskOutBuf_;  // gather mask output buf
-    TBuf<> gatherTmpBuf_;
-    TBuf<> statusSumOutBuf_;
     TBuf<> xActMaskTBuf_;
     TBuf<> xActMaskCastTBuf_;
     TBuf<> xActMaskSumTBuf_;
@@ -258,15 +253,14 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::Init(
     moeSendNum_ = epWorldSize_ * moeExpertPerRankNum_;
     tpWorldSize_ = 1;
     tpRankId_ = 0;
-    totalWinSize_ = tilingData->fusedDeepMoeInfo.totalWinSize;
     stateOffset_ = (moeSendNum_ > 512) ? (STATE_OFFSET / 2) : STATE_OFFSET;
     expertPerSizeOnWin_ =
         static_cast<uint64_t>(axisMaxBs_) * static_cast<uint64_t>(axisH_) * static_cast<uint64_t>(sizeof(ExpandXType));
-    winDataSizeOffset_ = static_cast<uint64_t>(dataState_) * static_cast<uint64_t>(moeSendNum_) * expertPerSizeOnWin_;
+    winDataSizeOffset_ = tilingData->fusedDeepMoeInfo.combineWinOffset;
     epWindowGM_ = GetWinAddrByRankId(epRankId_, EP_DOMAIN);
     epStatusSpaceGm_ = GetWinStateAddrByRankId(epRankId_, EP_DOMAIN);
-    epStatusSpaceGlobalTensor_.SetGlobalBuffer((__gm__ float *)epStatusSpaceGm_);
-    epDataOffsetOnWin_ = epRankId_ * moeExpertPerRankNum_ * static_cast<uint32_t>(expertPerSizeOnWin_);
+    epStatusSpaceGlobalTensor_.SetGlobalBuffer((__gm__ int32_t *)epStatusSpaceGm_);
+    epDataOffsetOnWin_ = epRankId_ * moeExpertPerRankNum_ * expertPerSizeOnWin_;
     epStateOffsetOnWin_ = epRankId_ * stateOffset_;
     axisHFloatSize_ = axisH_ * sizeof(float);
     axisHExpandXTypeSize_ = axisH_ * sizeof(ExpandXType);
@@ -353,9 +347,6 @@ __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::AlltoAllBuf
     tpipe_->InitBuffer(sumFloatBuf_, axisHFloatSize_);
     tpipe_->InitBuffer(indexCountsBuf_, bsMulTopkSizeAligned);
     tpipe_->InitBuffer(moeSumQueue_, BUFFER_NUM, axisHExpandXTypeSize_);
-    tpipe_->InitBuffer(gatherMaskOutBuf_, epWorldSize_ * sizeof(float));
-    tpipe_->InitBuffer(gatherTmpBuf_, sizeof(uint32_t));
-    tpipe_->InitBuffer(statusSumOutBuf_, sizeof(float));
 
     if constexpr (EXEC_FLAG & EXEC_FLAG_X_ACTIVE_MASK) {
         axisBsAlignSize_ = Ceil(axisBS_ * sizeof(bool), UB_ALIGN) * UB_ALIGN;
@@ -568,35 +559,19 @@ template <TemplateMC2TypeClass>
 __aicore__ inline void CamMoeDistributeCombine<TemplateMC2TypeFunc>::WaitDispatch()
 {
     if (startRankId_ < epWorldSize_) {
-        LocalTensor<float> statusTensor = statusBuf_.Get<float>();
-        LocalTensor<float> gatherMaskOutTensor = gatherMaskOutBuf_.Get<float>();
-        LocalTensor<uint32_t> gatherTmpTensor = gatherTmpBuf_.Get<uint32_t>();
-        LocalTensor<float> statusSumOutTensor = statusSumOutBuf_.Get<float>();
+        LocalTensor<int32_t> statusTensor = statusBuf_.Get<int32_t>();
+        const DataCopyParams copyParams{static_cast<uint16_t>(sendRankNum_), 1U,
+            static_cast<uint16_t>(stateOffset_ / UB_ALIGN - 1), 0U};
+        const uint32_t start = startRankId_ * stateOffset_ / sizeof(int32_t);
         PipeBarrier<PIPE_ALL>();
-
-        gatherTmpTensor.SetValue(0, 1);
-        uint32_t mask = 1;  // gatherMask + sum
-        uint64_t rsvdCnt = 0;
-        DataCopyParams intriParams{static_cast<uint16_t>(sendRankNum_), 1,
-                                   static_cast<uint16_t>((moeSendNum_ > 512) ? 7 : 15), 0};  // srcStride is 15 blocks
-        float sumOfFlag = static_cast<float>(-1.0);
-        float minTarget = (sumTarget_ * sendRankNum_) - (float)0.5;
-        float maxTarget = (sumTarget_ * sendRankNum_) + (float)0.5;
-        SumParams sumParams{1, sendRankNum_, sendRankNum_};
-        SyncFunc<AscendC::HardEvent::S_V>();
-        while ((sumOfFlag < minTarget) || (sumOfFlag > maxTarget)) {
-            DataCopy<float>(statusTensor, epStatusSpaceGlobalTensor_[startRankId_ * stateOffset_ / sizeof(float)],
-                            intriParams);
-            SyncFunc<AscendC::HardEvent::MTE2_V>();
-            GatherMask(gatherMaskOutTensor, statusTensor, gatherTmpTensor, true, mask,
-                       {1, (uint16_t)sendRankNum_, 1, 0}, rsvdCnt);
-            PipeBarrier<PIPE_V>();
-            Sum(statusSumOutTensor, gatherMaskOutTensor, sumParams);
-            SyncFunc<AscendC::HardEvent::V_S>();
-            sumOfFlag = statusSumOutTensor.GetValue(0);
-            if ((sumOfFlag < minTarget) || (sumOfFlag > maxTarget)) {
-                SPIN_WAIT_CYCLES();
+        while (true) {
+            DataCopy(statusTensor, epStatusSpaceGlobalTensor_[start], copyParams);
+            SyncFunc<AscendC::HardEvent::MTE2_S>();
+            if (AllWindowFlagsReady(statusTensor, sendRankNum_, epStateValue_)) {
+                break;
             }
+            SyncFunc<AscendC::HardEvent::S_MTE2>();
+            SPIN_WAIT_CYCLES();
         }
     }
 

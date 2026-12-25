@@ -20,6 +20,8 @@
     #define ENABLE_REUSE_MEMORY
 #endif
 namespace Cam {
+constexpr uint64_t FDM_RANK_OFFSET = 512;  // Additional skew after GetBaseWindAddrByRankId.
+
 struct WorkSpaceOffset {
     // MM1/GMM1-Swiglu input
     int64_t shareX1TokenOffset;
@@ -60,7 +62,7 @@ struct FusedDeepMoeInfo {
     uint32_t aicNum;               // aicNum
     uint32_t aivNum;               // aivNum
     uint64_t totalUbSize;
-    uint64_t totalWinSize;
+    uint64_t combineWinOffset;  // Bytes from the per-rank data base, independent of globalBs.
     uint64_t gmm1HLen;
     uint64_t shareGmm1HLen;  // shared expert gmm1 hidden length
     bool isTensorList;
