@@ -2389,6 +2389,8 @@ urma_admin perf show
 
 4. agg add/del通过/dev/ubagg字符设备下发，需要保证该设备存在。
 
+5. 在使用NPU侧资源查询功能（如`urma_admin npu`命令）的时候，main UE EID是自动生成的，请不要用`urma_admin main_ue_eid`命令去配置或修改main UE EID，否则会导致NPU侧资源查询功能不可用。
+
 ### 6.4.3 urma_ping
 
 用于检测本端与对端之间的URMA链路是否可达，并测量往返时延（RTT）和丢包率。使用方式与IP ping类似，但基于URMA的SEND语义，目的地址是EID而不是IP地址。
