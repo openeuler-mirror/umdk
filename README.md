@@ -2,7 +2,7 @@
 
 ## 1. UMDK Introduction
 
-The Unified coMmunication Development Kit (UMDK) is a distributed communication software library centered around memory semantics. It provides high-performance communication interfaces for data center networks, within super nodes, and between cards inside servers, enabling and unleashing the hardware capabilities of the Lingqu bus.
+The Unified coMmunication Development Kit (UMDK) is a high-performance unified interconnect communication library for UnifiedBus superPODs and clusters. It provides high-performance communication interfaces for data center networks, within super nodes, and between cards inside servers, enabling and unleashing the hardware capabilities of the UnifiedBus.
 
 ![UMDK Component Diagram](./doc/images/UMDK_component_image.png)
 
@@ -11,11 +11,11 @@ The Unified coMmunication Development Kit (UMDK) is a distributed communication 
 1. URMA: Unifies memory semantics, provides remote memory operation methods such as unilateral, bilateral, and atomic operations, serving as the foundation for communication between applications.
 It offers two types of interfaces: one is the northbound application programming interface, which provides communication APIs for applications, and the other is the southbound driver programming interface, which offers APIs for driver developers to access the UMDK.
 
-2. CAM: SuperPOD communication acceleration library, providing high-performance training and inference communication acceleration based on Lingqu superPOD affinity. It can connect to mainstream communities such as vllm, SGlang, and VeRL in the northbound direction and connect to Ascend superPOD hardware and networking in the southbound direction.
+2. CAM: SuperPOD communication acceleration library, providing high-performance training and inference communication acceleration based on UnifiedBus superPOD affinity. It can connect to mainstream communities such as vllm, SGlang, and VeRL in the northbound direction and connect to Ascend superPOD hardware and networking in the southbound direction.
 
-3. URPC: Unified remote procedure call, supporting Lingqu-native high-performance RPC communication between hosts and between devices, as well as RPC acceleration.
+3. URPC: Unified remote procedure call, supporting UnifiedBus-native high-performance RPC communication between hosts and between devices, as well as RPC acceleration.
 
-4. ULOCK: Unified State synchronization, featuring native Lingqu high-performance state synchronization with distributed lock support (including DLock), accelerates global resource allocation for distributed applications such as databases.
+4. ULOCK: Unified State synchronization, featuring native UnifiedBus high-performance state synchronization with distributed lock support (including DLock), accelerates global resource allocation for distributed applications such as databases.
 
 5. USOCK: Builds the UB communication ecosystem. It is compatible with the standard socket API, enabling TCP applications to enhance network communication performance with zero modifications.
 
