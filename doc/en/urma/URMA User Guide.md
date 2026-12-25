@@ -2339,6 +2339,8 @@ urma_admin perf show
 
 4. agg add/del are issued through the /dev/ubagg character device, which must exist.
 
+5. When using NPU-side resource query functions (such as the `urma_admin npu` command), the main UE EID is generated automatically. Do not use the `urma_admin main_ue_eid` command to configure or modify the main UE EID; otherwise, the NPU-side resource query function will become unavailable.
+
 ### 6.4.3 urma_ping
 
 urma_ping checks whether the URMA link between the local side and the peer is reachable, and measures the round-trip time (RTT) and packet loss rate. It is used in a similar way to IP ping, but is based on the SEND semantics of URMA, and the destination address is an EID instead of an IP address.
