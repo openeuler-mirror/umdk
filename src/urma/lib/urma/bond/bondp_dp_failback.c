@@ -16,6 +16,7 @@
 
 #include "bondp_context_table.h"
 #include "bondp_cp_jetty.h"
+#include "bondp_datapath.h"
 #include "bondp_types.h"
 #include "bondp_worker.h"
 #include "ub_hmap.h"
@@ -342,6 +343,8 @@ static int bondp_rebuild_pjetty(bondp_comp_t *bdp_jetty, uint32_t local_idx, boo
     bondp_sync_pjetty_mapping(bdp_jetty, local_idx, &old_id);
     if (ret != URMA_SUCCESS) {
         URMA_LOG_WARN("Failed to delete old pjetty at idx=%d\n", local_idx);
+    } else if (!backup_rebuild) {
+        bondp_resend_remaining_wrs(bdp_jetty, local_idx);
     }
 
     URMA_LOG_WARN("Failback pjetty rebuilt, idx=%d old=" URMA_JETTY_ID_FMT " new=" URMA_JETTY_ID_FMT "\n",
