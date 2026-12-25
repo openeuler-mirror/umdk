@@ -24,6 +24,10 @@ struct jfs_wr_entry;
 int bondp_resend_jfs_wr(struct bondp_comp *bdp_comp, struct jfs_wr_entry *wr_entry,
                         uint32_t send_idx, uint32_t target_idx);
 
+/* Called after successful deletion, before the replacement path is enabled.
+ * Takes send_lock internally. */
+void bondp_resend_remaining_wrs(struct bondp_comp *comp, uint32_t old_send_idx);
+
 /* Replay WRs parked on the cold_pending queue after a COLD pjetty has been
  * promoted to HOT. Takes send_lock internally; caller must not hold it. */
 void bondp_coldhot_replay_pending(struct bondp_comp *bdp_comp);

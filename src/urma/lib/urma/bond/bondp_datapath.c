@@ -410,8 +410,7 @@ static urma_status_t schedule_send_wr(const urma_jfs_wr_t *wr, bondp_comp_t *bdp
  * try_failback() skip send_lock entirely. A health-check recovery that becomes
  * visible right after this check is picked up by the next post.
  */
-static void failback_resend_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *resend_wr_entry,
-                               uint32_t *moved_mask)
+static void failback_resend_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *resend_wr_entry)
 {
     if (resend_wr_entry->entry_type != WR_BUF_ENTRY_JFS ||
         resend_wr_entry->bdp_comp != bdp_comp ||
@@ -422,6 +421,10 @@ static void failback_resend_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *resend_wr
 
     uint32_t old_send_idx = resend_wr_entry->send_idx;
     uint32_t old_target_idx = resend_wr_entry->target_idx;
+    /* An invalid egress may still be reading outstanding WRs. */
+    if (old_send_idx >= URMA_UBAGG_DEV_MAX_NUM || !atomic_load(&bdp_comp->valid[old_send_idx])) {
+        return;
+    }
     uint32_t target_vjetty_id = resend_wr_entry->target_vjetty->v_tjetty.id.id;
     uint32_t new_send_idx = BONDP_INVALID_IDX;
     uint32_t new_target_idx = BONDP_INVALID_IDX;
@@ -447,114 +450,6 @@ static void failback_resend_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *resend_wr
                         target_vjetty_id, old_send_idx, old_target_idx, new_send_idx, new_target_idx);
         return;
     }
-    /* Record the local port the WR migrated off: its pjetty still holds the
-     * stale (non-retracted) copy of the WR. */
-    *moved_mask |= 1U << old_send_idx;
-}
-
-/* release_on_error == false: see bondp_resend_jfs_wr_impl. */
-static int bondp_resend_jfs_wr_impl(bondp_comp_t *bdp_comp, jfs_wr_entry_t *wr_entry,
-                                    uint32_t send_idx, uint32_t target_idx, bool release_on_error);
-
-/*
- * A pinned WR is exempt from the failback resend and may still be in flight
- * on a vacated egress although the target port it is pinned to is healthy;
- * the rebuild would flush it with an error CQE. Move each such WR to another
- * local exit that still reaches the pinned target (same as the failover
- * resend). A WR that cannot be moved (no reachable exit, or the resend itself
- * fails) stays on the vacated pjetty: its completion or the rebuild flush
- * then still reaches the caller through the normal completion handling.
- */
-static void failback_move_pinned_wrs(bondp_comp_t *bdp_comp, uint32_t moved_mask)
-{
-    for (uint32_t i = 0; i < bdp_comp->send_wr_buf.max_wr_num; ++i) {
-        jfs_wr_entry_t *wr_entry = (jfs_wr_entry_t *)__wr_buf_idx(&bdp_comp->send_wr_buf, i);
-        /* An entry waiting for a software RNR retry has no copy in flight (the
-         * hardware consumed it and the peer reported RNR); it already left the
-         * old egress accounting and its retry worker picks the egress. Moving
-         * it here would double-decrement and bypass the retry delay. */
-        if (wr_entry->entry_type != WR_BUF_ENTRY_JFS ||
-            wr_entry->bdp_comp != bdp_comp ||
-            !wr_entry->fixed_port ||
-            wr_entry->rnr_retry_pending ||
-            (moved_mask & (1U << wr_entry->send_idx)) == 0) {
-            continue;
-        }
-        const uint64_t wr_id = wr_entry->wr_id;
-        const uint32_t old_send_idx = wr_entry->send_idx;
-        const uint32_t old_target_idx = wr_entry->target_idx;
-        const uint32_t target_vjetty_id = wr_entry->target_vjetty->v_tjetty.id.id;
-        uint32_t new_send_idx = BONDP_INVALID_IDX;
-        /* The vacated egress is invalid already, so a hit is another exit. */
-        if (schedule_send_fixed(&wr_entry->target_vjetty->v_tjetty, bdp_comp,
-                                old_target_idx, &new_send_idx) != 0) {
-            URMA_LOG_DEBUG("No exit reaches the pinned target before vacated pjetty rebuild, "
-                           "wr_id=%lu, vjetty_id=%u, tjetty_id=%u, path=[%u, %u]\n",
-                           wr_id, bdp_comp->v_jetty.jetty_id.id, target_vjetty_id,
-                           old_send_idx, old_target_idx);
-            continue;
-        }
-        atomic_fetch_sub(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
-        if (bondp_resend_jfs_wr_impl(bdp_comp, wr_entry, new_send_idx,
-                                     old_target_idx, false) != 0) {
-            /* Keep the entry (and its old path accounting) so the copy still
-             * in flight on the vacated pjetty reports its completion or the
-             * rebuild flush through the normal completion handling. */
-            atomic_fetch_add(&bdp_comp->sqe_cnt[old_send_idx][old_target_idx], 1);
-            URMA_LOG_ERR("Failed to move pinned wr off vacated pjetty, wr_id=%lu, "
-                         "vjetty_id=%u, tjetty_id=%u, from=[%u, %u], to=[%u, %u]\n",
-                         wr_id, bdp_comp->v_jetty.jetty_id.id, target_vjetty_id,
-                         old_send_idx, old_target_idx, new_send_idx, old_target_idx);
-            continue;
-        }
-        URMA_LOG_WARN("Moved pinned wr off vacated pjetty before rebuild, wr_id=%lu, "
-                      "vjetty_id=%u, tjetty_id=%u, from=[%u, %u], to=[%u, %u]\n",
-                      wr_id, bdp_comp->v_jetty.jetty_id.id, target_vjetty_id,
-                      old_send_idx, old_target_idx, new_send_idx, old_target_idx);
-    }
-}
-
-/*
- * active_backup only: a failback resend does not retract the original WR
- * already posted on the vacated backup pjetty, so its jfs still holds the
- * stale copies until they complete. If the restored primary fails again
- * before that, the failover resends would double the backup jfs occupancy
- * and overflow it. Invalidate the vacated backup and rebuild its pjetty on
- * the worker (delay 0: the device itself is healthy) to flush the stale
- * copies. The task is flagged backup_rebuild so the mark-done step silently
- * republishes a still-healthy backup without another probe. Balance mode
- * is unchanged. A pinned WR still in flight on a vacated
- * egress is moved out first (failback_move_pinned_wrs), so only an
- * unrescuable one sees the rebuild flush.
- */
-static void failback_rebuild_vacated_pjetty(bondp_comp_t *bdp_comp, uint32_t moved_mask)
-{
-    for (uint32_t idx = 0; idx < URMA_UBAGG_DEV_MAX_NUM; ++idx) {
-        if ((moved_mask & (1U << idx)) == 0) {
-            continue;
-        }
-        atomic_store(&bdp_comp->valid[idx], false);
-    }
-
-    failback_move_pinned_wrs(bdp_comp, moved_mask);
-
-    for (uint32_t idx = 0; idx < URMA_UBAGG_DEV_MAX_NUM; ++idx) {
-        if ((moved_mask & (1U << idx)) == 0) {
-            continue;
-        }
-        int ret = bondp_fb_add_task(bdp_comp->bondp_ctx, bdp_comp->v_jetty.jetty_id.id, idx, 0, true);
-        if (ret != 0 && ret != -EEXIST) {
-            /* Restore only if still healthy. -EEXIST leaves this to the existing task. */
-            (void)bondp_fb_restore_path(bdp_comp, idx);
-            URMA_LOG_WARN_RL("Failed to add backup rebuild task after failback, vjetty_id=%u, "
-                             "pjetty_idx=%u, ret=%d\n",
-                             bdp_comp->v_jetty.jetty_id.id, idx, ret);
-            continue;
-        }
-        URMA_LOG_DEBUG_RL("Failback vacated backup path, schedule pjetty rebuild, vjetty_id=%u, "
-                          "local_idx=%u\n",
-                          bdp_comp->v_jetty.jetty_id.id, idx);
-    }
 }
 
 static void try_failback(bondp_comp_t *bdp_comp)
@@ -569,22 +464,19 @@ static void try_failback(bondp_comp_t *bdp_comp)
 
     pthread_spin_lock(&bdp_comp->send_lock);
 
-    if (bondp_fb_switch_path(bdp_comp) == 0) {
+    /* Restore the primary for new posts. In-flight WRs stay on the healthy backup. */
+    if (bondp_fb_switch_path(bdp_comp) == 0 ||
+        bdp_comp->bondp_ctx->bonding_mode == BONDP_BONDING_MODE_ACTIVE_BACKUP) {
         pthread_spin_unlock(&bdp_comp->send_lock);
         return;
     }
 
-    uint32_t moved_mask = 0;
     for (uint32_t i = 0; i < bdp_comp->send_wr_buf.max_wr_num; ++i) {
         jfs_wr_entry_t *wr_entry = (jfs_wr_entry_t *)__wr_buf_idx(&bdp_comp->send_wr_buf, i);
         if (wr_entry->entry_type != WR_BUF_ENTRY_JFS) {
             continue;
         }
-        failback_resend_wr(bdp_comp, wr_entry, &moved_mask);
-    }
-
-    if (bdp_comp->bondp_ctx->bonding_mode == BONDP_BONDING_MODE_ACTIVE_BACKUP) {
-        failback_rebuild_vacated_pjetty(bdp_comp, moved_mask);
+        failback_resend_wr(bdp_comp, wr_entry);
     }
     pthread_spin_unlock(&bdp_comp->send_lock);
 }
@@ -1923,6 +1815,70 @@ int bondp_resend_jfs_wr(bondp_comp_t *bdp_comp, jfs_wr_entry_t *wr_entry,
     return bondp_resend_jfs_wr_impl(bdp_comp, wr_entry, send_idx, target_idx, true);
 }
 
+static bool retry_timeout_individually(const bondp_comp_t *comp)
+{
+    const urma_jfs_cfg_t *cfg = comp->comp_type == BONDP_COMP_JFS ?
+        &comp->v_jfs.jfs_cfg : &comp->v_jetty.jetty_cfg.jfs_cfg;
+    return comp->bondp_ctx->enable_failover && !cfg->flag.bs.error_suspend && !bondp_coldhot_active(comp);
+}
+
+static int schedule_failover_wr(bondp_comp_t *comp, jfs_wr_entry_t *entry,
+                                uint32_t *send_idx, uint32_t *target_idx)
+{
+    urma_target_jetty_t *target = &entry->target_vjetty->v_tjetty;
+    if (entry->fixed_port) {
+        *target_idx = entry->target_idx;
+        return schedule_send_fixed(target, comp, *target_idx, send_idx);
+    }
+    return schedule_send(target, comp, send_idx, target_idx,
+                         entry->wr.flag.bs.has_drv_ext != 0 ? &entry->info : NULL);
+}
+
+/* Caller holds send_lock. Keep the original entry on failure so the poller
+ * can still return the original error CR. */
+static int resend_one_wr(bondp_comp_t *comp, jfs_wr_entry_t *entry, uint32_t send_idx, uint32_t target_idx)
+{
+    uint32_t old_send_idx = entry->send_idx;
+    uint32_t old_target_idx = entry->target_idx;
+    int ret = bondp_resend_jfs_wr_impl(comp, entry, send_idx, target_idx, false);
+    if (ret != URMA_SUCCESS) {
+        URMA_LOG_ERR_RL("Failed to resend wr_id=%lu, ret=%d\n", entry->wr_id, ret);
+        return ret;
+    }
+    atomic_fetch_sub(&comp->sqe_cnt[old_send_idx][old_target_idx], 1);
+    return URMA_SUCCESS;
+}
+
+static int resend_on_backup(bondp_comp_t *comp, jfs_wr_entry_t *entry)
+{
+    uint32_t send_idx = entry->send_idx;
+    uint32_t target_idx = entry->target_idx;
+    if (schedule_failover_wr(comp, entry, &send_idx, &target_idx) != 0 || send_idx == entry->send_idx) {
+        URMA_LOG_ERR_RL("No backup path for wr_id=%lu\n", entry->wr_id);
+        return URMA_FAIL;
+    }
+    return resend_one_wr(comp, entry, send_idx, target_idx);
+}
+
+void bondp_resend_remaining_wrs(bondp_comp_t *comp, uint32_t old_send_idx)
+{
+    if (!retry_timeout_individually(comp) || comp->modify_to_error) {
+        return;
+    }
+
+    pthread_spin_lock(&comp->send_lock);
+    for (uint32_t i = 0; i < comp->send_wr_buf.max_wr_num; i++) {
+        jfs_wr_entry_t *entry = (jfs_wr_entry_t *)__wr_buf_idx(&comp->send_wr_buf, i);
+        if (entry->entry_type != WR_BUF_ENTRY_JFS || entry->bdp_comp != comp ||
+            entry->send_idx != old_send_idx || entry->rnr_retry_pending) {
+            continue;
+        }
+
+        (void)resend_on_backup(comp, entry);
+    }
+    pthread_spin_unlock(&comp->send_lock);
+}
+
 static void resend_matched_jfs_wrs(bondp_comp_t *bdp_comp, uint64_t base_wr_id,
                                    uint32_t old_send_idx, uint32_t old_target_idx,
                                    uint32_t new_send_idx, uint32_t new_target_idx, const char *reason)
@@ -2393,16 +2349,12 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
         put_comp(bdp_comp);
         return CONVERT_SKIP;
     }
-    if (atomic_load(&bdp_comp->valid[idx]) == false) {
-        /*
-         * Path was invalidated by a previous failover CR, but this WR was not
-         * resent to a backup path (idx == send_idx). Return this CR to the
-         * user and release the WR entry instead of silently dropping it.
-         */
+    const bondp_context_t *comp_ctx = bdp_comp->bondp_ctx;
+    bool retry_timeout = cr->status == URMA_CR_ACK_TIMEOUT_ERR && retry_timeout_individually(bdp_comp);
+    if (!atomic_load(&bdp_comp->valid[idx]) && !retry_timeout) {
         goto CONVERT_CR;
     }
 
-    const bondp_context_t *comp_ctx = bdp_comp->bondp_ctx;
     if (comp_ctx->enable_rnr_retry && is_rnr_retry_cr(cr) && !bdp_comp->modify_to_error) {
         (void)pthread_spin_lock(&bdp_comp->send_lock);
         if (!is_send_wr_entry_matched(wr_entry, bdp_comp, wr_id, send_idx, target_idx)) {
@@ -2480,6 +2432,16 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
             URMA_LOG_WARN_RL("Ignore stale failover cr, wr_id=%lu, idx=%d, "
                              "send_idx=%u, target_idx=%u\n",
                              wr_id, idx, send_idx, target_idx);
+            put_comp(bdp_comp);
+            return CONVERT_SKIP;
+        }
+        /* A concurrent poller may have already switched this path. */
+        if (retry_timeout && !atomic_load(&bdp_comp->valid[idx])) {
+            int ret = resend_on_backup(bdp_comp, wr_entry);
+            pthread_spin_unlock(&bdp_comp->send_lock);
+            if (ret != URMA_SUCCESS) {
+                goto CONVERT_CR;
+            }
             put_comp(bdp_comp);
             return CONVERT_SKIP;
         }
@@ -2594,15 +2556,7 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
         /* choose the failover route(0 or 1) through send_idx and target_idx */
         uint32_t new_send_idx = send_idx;
         uint32_t new_target_idx = target_idx;
-        int schedule_ret;
-        if (fixed_port) {
-            schedule_ret = schedule_send_fixed(&wr_entry->target_vjetty->v_tjetty, bdp_comp,
-                                               new_target_idx, &new_send_idx);
-        } else {
-            schedule_ret = schedule_send(&wr_entry->target_vjetty->v_tjetty, bdp_comp,
-                                         &new_send_idx, &new_target_idx,
-                                         wr_entry->wr.flag.bs.has_drv_ext != 0 ? &wr_entry->info : NULL);
-        }
+        int schedule_ret = schedule_failover_wr(bdp_comp, wr_entry, &new_send_idx, &new_target_idx);
         if (schedule_ret != 0) {
             /*
              * When all ports are invalid and no port is available to resend the wr,
@@ -2629,6 +2583,18 @@ static cr_convert_ret_t handle_send_cr_with_store(bondp_context_t *bdp_ctx, int 
                       EID_ARGS(bdp_comp->v_jetty.jetty_id.eid),
                       EID_ARGS(wr_entry->target_vjetty->v_tjetty.id.eid));
         urma_ubagg_switch_inc();
+
+        /* After an ACK timeout the old pjetty may still DMA other WRs.
+         * Replay those only on their own timeout or after successful deletion. */
+        if (retry_timeout) {
+            int ret = resend_one_wr(bdp_comp, wr_entry, new_send_idx, new_target_idx);
+            pthread_spin_unlock(&bdp_comp->send_lock);
+            if (ret != URMA_SUCCESS) {
+                goto CONVERT_CR;
+            }
+            put_comp(bdp_comp);
+            return CONVERT_SKIP;
+        }
 
         /*
          * NOTE: aggregation-device failover does NOT guarantee strict WR

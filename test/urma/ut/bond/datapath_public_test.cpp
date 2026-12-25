@@ -679,27 +679,54 @@ TEST(UrmaBondTest, DatapathFailoverCrResendsBufferedJfsWrToBackupPath)
     fixture.phyJfs[0].jfs_id = physicalJfsId;
     fixture.phyJfs[0].jfs_cfg.jfc = &fixture.phyJfc;
     fixture.phyJfs[1].jfs_cfg.jfc = &fixture.phyJfc;
-    fixture.comp.sqe_cnt[1][1].store(1);
     ASSERT_EQ(0, bdp_p_vjetty_id_table_add_without_lock(
         &fixture.ctx.p_vjetty_id_table, physicalJfsId, JFS, fixture.comp.v_jfs.jfs_id.id, &fixture.comp));
 
-    wr.user_ctx = 0xbeef;
-    ASSERT_EQ(URMA_SUCCESS, bondp_post_jfs_wr_sched(&fixture.comp.v_jfs, &wr, &badWr));
-    EXPECT_EQ(1, urma_test::GetHwMockState().postJfsCount);
-    EXPECT_EQ(1U, fixture.comp.sqe_cnt[0][0].load());
+    fixture.comp.valid[1] = false;
+    for (uint64_t i = 0; i < 4; i++) {
+        wr.user_ctx = 0xbeef + i;
+        ASSERT_EQ(URMA_SUCCESS, bondp_post_jfs_wr_sched(&fixture.comp.v_jfs, &wr, &badWr));
+    }
+    fixture.comp.valid[1] = true;
+    ASSERT_EQ(4U, fixture.comp.sqe_cnt[0][0].load());
 
     InitSingleEnabledPollJfc(&vJfc, &fixture);
-    g_mockDatapathCr = {};
-    g_mockDatapathCrCount = 1;
-    g_mockDatapathCr.status = URMA_CR_ACK_TIMEOUT_ERR;
-    g_mockDatapathCr.local_id = physicalJfsId.id;
-    /* the CR carries the store entry wr_id (high 32 = gen, low 32 = idx + 1) */
-    g_mockDatapathCr.user_ctx = idx_to_wr_id(0, 1);
+    auto pollWr = [&](uint32_t slot, urma_cr_status_t status) {
+        g_mockDatapathCr = {};
+        g_mockDatapathCrCount = 1;
+        g_mockDatapathCr.status = status;
+        g_mockDatapathCr.local_id = physicalJfsId.id;
+        g_mockDatapathCr.user_ctx = idx_to_wr_id(slot, 1);
+        return bondp_poll_jfc(&vJfc.v_jfc, 1, &outCr);
+    };
 
-    EXPECT_EQ(0, bondp_poll_jfc(&vJfc.v_jfc, 1, &outCr));
-    EXPECT_EQ(2, urma_test::GetHwMockState().postJfsCount);
+    EXPECT_EQ(0, pollWr(0, URMA_CR_ACK_TIMEOUT_ERR));
+    EXPECT_FALSE(fixture.comp.valid[0].load());
+    EXPECT_EQ(5, urma_test::GetHwMockState().postJfsCount);
+    EXPECT_EQ(3U, fixture.comp.sqe_cnt[0][0].load());
+    EXPECT_EQ(1U, fixture.comp.sqe_cnt[1][1].load());
+
+    EXPECT_EQ(0, pollWr(1, URMA_CR_ACK_TIMEOUT_ERR));
+    EXPECT_EQ(6, urma_test::GetHwMockState().postJfsCount);
+    EXPECT_EQ(1, pollWr(2, URMA_CR_SUCCESS));
+    EXPECT_EQ(0xbef1U, outCr.user_ctx);
+    EXPECT_EQ(1U, fixture.comp.sqe_cnt[0][0].load());
+
+    /* A deferred RNR retry has no in-flight copy to recover. */
+    auto *remaining = jfs_wr_buf_get(&fixture.comp.send_wr_buf, idx_to_wr_id(3, 1));
+    ASSERT_NE(nullptr, remaining);
+    remaining->rnr_retry_pending = true;
+    bondp_resend_remaining_wrs(&fixture.comp, 0);
+    EXPECT_EQ(6, urma_test::GetHwMockState().postJfsCount);
+    remaining->rnr_retry_pending = false;
+
+    /* Only slot 3 still belongs to the deleted path. */
+    bondp_resend_remaining_wrs(&fixture.comp, 0);
+    EXPECT_EQ(7, urma_test::GetHwMockState().postJfsCount);
     EXPECT_EQ(0U, fixture.comp.sqe_cnt[0][0].load());
-    EXPECT_EQ(2U, fixture.comp.sqe_cnt[1][1].load());
+    EXPECT_EQ(3U, fixture.comp.sqe_cnt[1][1].load());
+    EXPECT_EQ(0, pollWr(3, URMA_CR_ACK_TIMEOUT_ERR));
+    EXPECT_EQ(7, urma_test::GetHwMockState().postJfsCount);
 
     pthread_spin_destroy(&fixture.comp.send_lock);
     wr_buf_uninit(&fixture.comp.send_wr_buf);
