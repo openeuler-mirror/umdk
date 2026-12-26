@@ -85,7 +85,7 @@
 
 ![](figures/urma-overview-01.png)
 
-The Unified coMmunication Development Kit (UMDK) is a distributed communication software library centered on memory semantics. It provides high-performance communication interfaces between hosts, between devices, and between hosts and devices within data center networks, enabling and unleashing the hardware capabilities of the UnifiedBus. UMDK includes the following components:
+The Unified coMmunication Development Kit (UMDK) is a high-performance unified interconnect communication library for UnifiedBus superPODs and clusters. It provides high-performance communication interfaces between hosts, between devices, and between hosts and devices within data center networks, enabling and unleashing the hardware capabilities of the UnifiedBus. UMDK includes the following components:
 
 1.  **URMA (Unified Remote Memory Access)**: The UB (Unified Bus) foundational communication library. By abstracting away the differences in underlying hardware drivers, it provides upper-layer users with unified methods for one-sided, two-sided, and atomic operations on remote memory — forming the basis for inter-application communication. To this end, URMA provides two categories of interfaces: northbound application programming interfaces that offer communication APIs to applications, and southbound driver programming interfaces that provide APIs for driver developers to integrate into UMDK.
 

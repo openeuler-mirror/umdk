@@ -84,7 +84,7 @@
 
 ![](figures/urma-overview-01.png)
 
-灵衢通信开发包（Unified coMmunication Development Kit, UMDK）是一套以内存语义为核心的分布式通信软件库，为数据中心网络内的主机之间、设备之间以及主机和设备之间提供高性能的通信接口，使能和释放灵衢总线的硬件能力。UMDK包含以下组件：
+灵衢通信开发包（Unified coMmunication Development Kit, UMDK）是一套面向灵衢超节点和集群的高性能统一互联通信库，为数据中心网络内的主机之间、设备之间以及主机和设备之间提供高性能的通信接口，使能和释放灵衢总线的硬件能力。UMDK包含以下组件：
 
 1.  URMA（Unified Remote Memory Access）：UB（Unified Bus）通信基础库，通过屏蔽底层不同硬件驱动的差异，为上层用户提供了统一的单边、双边、原子等操作远端内存的方式，是应用之间通信的基础。为此，URMA提供两大类接口，一是北向应用编程接口，为应用提供通信API，二是南向驱动编程接口，为驱动开发者提供接入UMDK的API。
 
