@@ -86,6 +86,10 @@ constexpr uint32_t GMM2_SWIZZLE_OFFSET = 3;
 constexpr uint32_t GMM2_SWIZZLE_DIRECTION = 0;
 
 constexpr uint32_t WORKSPACE_STAGES = 4;
+// GMM2 indexes its int32 C tiles by (stage, AIC), even for partial batches.
+constexpr uint64_t GMM2_C_BYTES_PER_CORE =
+    WORKSPACE_STAGES * GMM2_L1M * GMM2_L1N * sizeof(int32_t);
+static_assert(GMM2_C_BYTES_PER_CORE % GM_ALIGN_BYTE == 0, "GMM2 C workspace must preserve GM alignment.");
 
 constexpr uint32_t EXEC_FLAG_TENSOR_LIST = (1U << 0);
 constexpr uint32_t EXEC_FLAG_X_ACTIVE_MASK = (1U << 1);
