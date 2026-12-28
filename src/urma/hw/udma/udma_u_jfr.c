@@ -806,7 +806,7 @@ static int udma_u_set_jfr_param(urma_jfr_t *jfr, uint64_t opt, void *buf)
 	return 0;
 }
 
-static int udma_u_get_jfr_param(urma_jfr_t *jfr, uint64_t opt, void *buf, uint32_t len)
+static int udma_u_get_jfr_param(urma_jfr_t *jfr, uint64_t opt, void *buf)
 {
 	struct udma_u_jfr *udma_jfr = to_udma_u_jfr(jfr);
 	urma_cmd_udrv_priv_t udata = {};
@@ -850,9 +850,8 @@ static int udma_u_get_jfr_param(urma_jfr_t *jfr, uint64_t opt, void *buf, uint32
 		break;
 	case URMA_JFR_PI:
 	case URMA_JFR_CI:
-		break;
 	case URMA_JFR_FULL_CTX:
-		return urma_cmd_get_jfr_opt(jfr, opt, buf, len, &udata);
+		break;
 	default:
 		UDMA_LOG_ERR("invalid parameter, option=%lu.\n", opt);
 		return URMA_EINVAL;
@@ -939,7 +938,7 @@ urma_status_t udma_u_get_jfr_opt(urma_jfr_t *jfr, uint64_t opt, void *buf, uint3
 		}
 	}
 
-	ret = (urma_status_t)udma_u_get_jfr_param(jfr, opt, buf, len);
+	ret = (urma_status_t)udma_u_get_jfr_param(jfr, opt, buf);
 	if (ret) {
 		UDMA_LOG_ERR("failed to get user JFR parameter, option=%lu, ret = %d.\n", opt, ret);
 		return ret;
