@@ -627,6 +627,10 @@ __aicore__ inline void FusedDeepMoeZb<TemplateMC2TypeFunc>::Process()
         workspaceOffset += RoundUp<GM_ALIGN_BYTE>(gmm1CSize);
     }
 
+    // Keep live routing tables and shared X2 beyond all GMM2 C stages, as in WorkspaceBytes.
+    const size_t gmm2CSize = blockDim_ * GMM2_C_BYTES_PER_CORE;
+    workspaceOffset = workspaceOffset < gmm2CSize ? gmm2CSize : workspaceOffset;
+
     GM_ADDR gmGroupList = workspaceGM_ + workspaceOffset;
     workspaceOffset += RoundUp<GM_ALIGN_BYTE>(static_cast<size_t>(groupCount_) * sizeof(int64_t));
     GM_ADDR gmExpandIdx = workspaceGM_ + workspaceOffset;

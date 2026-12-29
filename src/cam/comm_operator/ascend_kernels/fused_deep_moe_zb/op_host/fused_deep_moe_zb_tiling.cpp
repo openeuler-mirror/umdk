@@ -924,13 +924,16 @@ static size_t WorkspaceBytes(const FusedDeepMoeZbInfo &info, bool calShareExpert
     const size_t maxSwigluGmm2Size = CeilUp(std::max(swigluOutSize, gmm2DepOutSize), GM_ALIGN_SIZE);
     // W4A8 needs separate high and low int32 results while the SwiGLU output is live.
     const size_t gmm1CSize = isW4a8 ? CeilUp(gmm1Elements * 2 * sizeof(int32_t), GM_ALIGN_SIZE) : 0;
+    // GMM2 reuses both GMM1 regions after quantization. Its stage count is independent of batch size.
+    const size_t gmm2CSize = info.aicNum * GMM2_C_BYTES_PER_CORE;
+    const size_t gemmWorkspaceSize = std::max(maxSwigluGmm2Size + gmm1CSize, gmm2CSize);
 
     size_t groupListSize = CeilUp(moeExpertNumPerRank * sizeof(int64_t), GM_ALIGN_SIZE);
     size_t expandIdxSize = CeilUp(batchSize * topK * sizeof(int32_t), GM_ALIGN_SIZE);
     size_t epSendCountSize = CeilUp(epRankSize * epRankSize * moeExpertNumPerRank * sizeof(int32_t), GM_ALIGN_SIZE);
     size_t reservedSize = CeilUp(RESERVED_WORKSPACE_SIZE, GM_ALIGN_SIZE);
     // Send and receive counts occupy two equally sized GM tables.
-    return SYSTEM_NEED_WORKSPACE + maxSwigluGmm2Size + gmm1CSize + groupListSize + expandIdxSize +
+    return SYSTEM_NEED_WORKSPACE + gemmWorkspaceSize + groupListSize + expandIdxSize +
         2 * epSendCountSize + reservedSize + shareTokenSize + shareTokenScaleSize;
 }
 

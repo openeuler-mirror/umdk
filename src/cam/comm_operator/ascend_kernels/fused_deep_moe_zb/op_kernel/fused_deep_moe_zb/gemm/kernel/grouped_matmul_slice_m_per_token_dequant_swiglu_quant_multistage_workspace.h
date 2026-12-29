@@ -77,7 +77,6 @@ constexpr float CROSS_RANK_SYNC_FLAG = 2.0f;
 #define PRE_COUNT_INDEX 2
 #define SELF_COUNT_INDEX 3
 #define TOTAL_COUNT_INDEX 4
-#define GROUP_TOKEN_COUNT 3  // equal to SELF_COUNT_INDEX
 #define GROUP_INFO_SIZE 32
 // Four-stage matmul reserves CrossCore flag IDs 0..7.
 constexpr uint32_t FDM_GMM1_SHARED_READY_FLAG_ID = 9;
@@ -2718,169 +2717,6 @@ public:
     }
 
     CATLASS_DEVICE
-    void CompCoreFunc(GM_ADDR gmCVSwapBuff, __gm__ ElementScale *gmShareMm1Scale, __gm__ ElementScale *gmScale,
-                __gm__ float *gmBias, __gm__ float *gmShareBias,
-                __gm__ ElementPerTokenScale *gmShareTokenScale, __gm__ ElementPerTokenScale *gmTokenScale,
-                __gm__ float *gmShareSwigluOutput, __gm__ float *gmSwigluOutput, uint32_t shareN, uint32_t n,
-                uint32_t k, LayoutScale layoutShareScale, LayoutScale layoutScale,
-                LayoutPerTokenScale wholeLayoutPerTokenScale)
-    {
-        uint32_t coreNumPerGroup = DISPATCH_RECV_CORE_NUM;
-        int64_t gmGroupOffsetScale = 0;
-        int64_t gmGroupOffsetPerTokenScale = 0;
-        int64_t gmGroupOffsetD = 0;
-
-        AscendC::GlobalTensor<ElementC> gmC;
-        gmC.SetGlobalBuffer(reinterpret_cast<__gm__ ElementC *>(gmCVSwapBuff));
-        auto layoutC = layout::RowMajor{L1TileShape::M * aiCoreGroupNum * WORKSPACE_STAGES, L1TileShape::N};
-        {
-            BlockScheduler blockScheduler;
-            BlockEpilogue blockEpilogue(resource);
-
-            uint32_t stageId = 0;
-            uint32_t target = 1;
-            uint32_t startCoreIdx = 0;
-            AscendC::ListTensorDesc gmScaleListTensor;
-            AscendC::ListTensorDesc gmBiasListTensor;
-            AscendC::GlobalTensor<int32_t> groupTokenNumStateTensor;
-            // W4A8: only create bias list tensor when bias is valid
-            if constexpr (EXEC_FLAG & EXEC_FLAG_W4A8) {
-                gmBiasListTensor = AscendC::ListTensorDesc(reinterpret_cast<__gm__ void *>(gmBias));
-            }
-            if constexpr (EXEC_FLAG & EXEC_FLAG_SHARED_EXPERT) {
-                // 前面不需要等待，C核已经等待过了
-                uint32_t currentM = axisBS;
-                GemmCoord inGroupProblemShape{
-                    (EXEC_FLAG & EXEC_FLAG_W4A8) ? currentM * CONSTANT_TWO : currentM,
-                    shareN, k};
-                LayoutPerTokenScale layoutPerTokenScale =
-                    wholeLayoutPerTokenScale.GetTileLayout(inGroupProblemShape.template GetCoordByAxis<0>());
-                LayoutD layoutD = layout::RowMajor{currentM, shareN};
-
-                EpilogueParams epilogueParams{
-                    gmShareMm1Scale, layoutShareScale,
-                    gmShareBias,
-                    gmShareTokenScale, layoutPerTokenScale,
-                    gmShareSwigluOutput, layoutD
-                };
-
-                blockScheduler.Update(inGroupProblemShape, L1TileShape::ToCoordMN());
-                blockEpilogue.UpdateParams(epilogueParams);
-                uint32_t coreLoops = blockScheduler.GetCoreLoops();
-
-                GemmCoord blockShapeMNK = L1TileShape::ToCoord();
-                uint32_t startLoopIdx = ((compCoreIdx < startCoreIdx) ? (compCoreIdx + aiCoreGroupNum) : compCoreIdx)
-                                            - startCoreIdx;
-                for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += aiCoreGroupNum) {
-                    GemmCoord blockCoordMNK = blockScheduler.GetBlockCoord(loopIdx);
-                    GemmCoord actualBlockShapeMNK = blockScheduler.GetActualBlockShape(blockCoordMNK);
-
-                    MatrixCoord offsetC{(stageId * aiCoreGroupNum + aiCoreGroupIdx) * L1TileShape::M, 0};
-                    int64_t gmOffsetC = layoutC.GetOffset(offsetC);
-                    auto gmBlockC = gmC[gmOffsetC];
-                    auto layoutBlockC = layoutC.GetTileLayout(actualBlockShapeMNK.GetCoordMN());
-                    CheckSyncFlag(statusDataSpaceGm + SOFT_SYNC_OFFSET,
-                        static_cast<uint8_t>(compCoreIdx), target);
-                    target += 1;
-                    blockEpilogue(blockShapeMNK, blockCoordMNK, actualBlockShapeMNK, gmBlockC, layoutBlockC);
-                    EncreaseSyncFlag(statusDataSpaceGm + SOFT_SYNC_OFFSET, static_cast<uint8_t>(compCoreIdx));
-                    stageId = (stageId + 1 < WORKSPACE_STAGES) ? (stageId + 1) : 0;
-                }
-                startCoreIdx = (startCoreIdx + coreLoops) % aiCoreGroupNum;
-            }
-            gmScaleListTensor = AscendC::ListTensorDesc(reinterpret_cast<__gm__ void *>(gmScale));
-            // W4A8: bias list tensor already created above
-            __gm__ ElementScale* gmScalePtr;
-            __gm__ float* gmBiasPtr = nullptr;
-            if constexpr (!(EXEC_FLAG & EXEC_FLAG_TENSOR_LIST)) {
-                gmScalePtr = reinterpret_cast<__gm__ ElementScale*>(gmScaleListTensor.GetDataPtr<int32_t>(0));
-                if constexpr (EXEC_FLAG & EXEC_FLAG_W4A8) {
-                    gmBiasPtr = reinterpret_cast<__gm__ float*>(gmBiasListTensor.GetDataPtr<int32_t>(0));
-                }
-            }
-            for (uint32_t groupIdx = 0; groupIdx < localExpertNum; ++groupIdx) {
-                // just like AIC
-                groupTokenNumStateTensor.SetGlobalBuffer((__gm__ int32_t *)
-                                                         (statusDataSpaceGm + GROUP_TOKEN_NUM_OFFSET) +
-                                                         groupIdx * GROUP_INFO_SIZE);
-                while (true) {
-                    __asm__ __volatile__("");
-                    AscendC::DataCacheCleanAndInvalid<int32_t, AscendC::CacheLine::SINGLE_CACHE_LINE,
-                                                    AscendC::DcciDst::CACHELINE_OUT>(groupTokenNumStateTensor);
-                    __asm__ __volatile__("");
-                    if (groupTokenNumStateTensor.GetValue(0) == coreNumPerGroup * vToCFlag) {
-                        break;
-                    }
-                    SPIN_WAIT_CYCLES();
-                }
-                uint32_t currentM = groupTokenNumStateTensor.GetValue(GROUP_TOKEN_COUNT);
-                GemmCoord inGroupProblemShape{
-                    (EXEC_FLAG & EXEC_FLAG_W4A8) ? currentM * CONSTANT_TWO : currentM,
-                    n, k};
-                GemmCoord newinGroupProblemShape{currentM, n, k};
-                LayoutPerTokenScale layoutPerTokenScale =
-                    wholeLayoutPerTokenScale.GetTileLayout(newinGroupProblemShape.template GetCoordByAxis<0>());
-                LayoutD layoutD = layout::RowMajor{currentM, n};
-                EpilogueParams epilogueParams;
-                if constexpr (EXEC_FLAG & EXEC_FLAG_TENSOR_LIST) {
-                    gmScalePtr = reinterpret_cast<__gm__ ElementScale*>(
-                                    gmScaleListTensor.GetDataPtr<int32_t>(groupIdx));
-                    if constexpr (EXEC_FLAG & EXEC_FLAG_W4A8) {
-                        gmBiasPtr = reinterpret_cast<__gm__ float*>(
-                                        gmBiasListTensor.GetDataPtr<int32_t>(groupIdx));
-                    }
-                    epilogueParams = EpilogueParams {
-                                                gmScalePtr, layoutScale,
-                                                gmBiasPtr,
-                                                gmTokenScale + gmGroupOffsetPerTokenScale, layoutPerTokenScale,
-                                                gmSwigluOutput + gmGroupOffsetD, layoutD};
-                } else {
-                    epilogueParams = EpilogueParams{gmScalePtr + gmGroupOffsetScale,
-                                                layoutScale,
-                                                gmBiasPtr + gmGroupOffsetScale,
-                                                gmTokenScale + gmGroupOffsetPerTokenScale,
-                                                layoutPerTokenScale,
-                                                gmSwigluOutput + gmGroupOffsetD,
-                                                layoutD};
-                }
-                blockScheduler.Update(inGroupProblemShape, L1TileShape::ToCoordMN());
-                blockEpilogue.UpdateParams(epilogueParams);
-                uint32_t coreLoops = blockScheduler.GetCoreLoops();
-
-                GemmCoord blockShapeMNK = L1TileShape::ToCoord();
-                uint32_t startLoopIdx =
-                    ((compCoreIdx < startCoreIdx) ? (compCoreIdx + aiCoreGroupNum) : compCoreIdx) - startCoreIdx;
-                for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += aiCoreGroupNum) {
-                    GemmCoord blockCoordMNK = blockScheduler.GetBlockCoord(loopIdx);
-                    GemmCoord actualBlockShapeMNK = blockScheduler.GetActualBlockShape(blockCoordMNK);
-
-                    MatrixCoord offsetC{(stageId * aiCoreGroupNum + aiCoreGroupIdx) * L1TileShape::M, 0};
-                    int64_t gmOffsetC = layoutC.GetOffset(offsetC);
-                    auto gmBlockC = gmC[gmOffsetC];
-                    auto layoutBlockC = layoutC.GetTileLayout(actualBlockShapeMNK.GetCoordMN());
-                    CheckSyncFlag(statusDataSpaceGm + SOFT_SYNC_OFFSET,
-                        static_cast<uint8_t>(compCoreIdx), target);
-                    target += 1;
-                    blockEpilogue(blockShapeMNK, blockCoordMNK, actualBlockShapeMNK, gmBlockC, layoutBlockC);
-                    EncreaseSyncFlag(statusDataSpaceGm + SOFT_SYNC_OFFSET, static_cast<uint8_t>(compCoreIdx));
-                    stageId = (stageId + 1 < WORKSPACE_STAGES) ? (stageId + 1) : 0;
-                }
-
-                if constexpr (!(EXEC_FLAG & EXEC_FLAG_TENSOR_LIST)) {
-                    gmGroupOffsetScale += inGroupProblemShape.n();
-                }
-                gmGroupOffsetPerTokenScale += (EXEC_FLAG & EXEC_FLAG_W4A8) ?
-                    inGroupProblemShape.m() / CONSTANT_TWO : inGroupProblemShape.m();
-                gmGroupOffsetD += currentM * n;
-
-                startCoreIdx = (startCoreIdx + coreLoops) % aiCoreGroupNum;
-            }
-        }
-        // clean
-        AscendC::PipeBarrier<PIPE_ALL>();
-    }
-
-    CATLASS_DEVICE
     void ClearSharedSoftSyncState()
     {
         AscendC::GlobalTensor<int32_t> softSyncTensor;
@@ -2947,7 +2783,6 @@ public:
         auto gmShareSwigluOutput = reinterpret_cast<__gm__ float *>(params.gmShareSwigluOut);
 
         BlockScheduler blockScheduler;
-        uint32_t stageId = 0;
         uint32_t target = 1;
         uint32_t startCoreIdx = 0;
         int64_t gmGroupOffsetC = 0;
@@ -3031,7 +2866,6 @@ public:
 
         BlockScheduler blockScheduler;
         BlockEpilogue blockEpilogue(resource);
-        uint32_t stageId = 0;
         uint32_t target = 1;
         uint32_t startCoreIdx = 0;
         AscendC::ListTensorDesc gmScaleListTensor =
