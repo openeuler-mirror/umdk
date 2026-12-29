@@ -11,7 +11,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
-#include <netlink/genl/genl.h>
 #include <stdio.h>
 
 #include "ub_list.h"
@@ -1188,6 +1187,11 @@ static int admin_print_topo_node(tool_topo_info_t *cur_node_info, const admin_co
     return 0;
 }
 
+static int admin_ubagg_addr_prepare(struct nl_msg *msg, const void *data)
+{
+    return admin_nl_put_u64(msg, UBAGG_HDR_ARGS_ADDR, (uint64_t)(uintptr_t)data);
+}
+
 int admin_cmd_get_topo_info(uint32_t node_idx, admin_core_cmd_topo_info_t *arg)
 {
     if (arg == NULL) {
@@ -1199,79 +1203,28 @@ int admin_cmd_get_topo_info(uint32_t node_idx, admin_core_cmd_topo_info_t *arg)
     (void)memset(arg, 0, sizeof(*arg));
     arg->in.node_idx = (int)node_idx;
 
-    struct nl_msg *msg = admin_nl_alloc_msg(UBAGG_NL_GET_TOPO, 0, UBAGG_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    int ret = admin_nl_put_u64(msg, UBAGG_HDR_ARGS_ADDR, (uint64_t)(uintptr_t)arg);
-    if (ret == 0) {
-        ret = admin_nl_send_recv_msg_default(msg, UBAGG_GENL);
-    }
-    admin_nl_free_msg(msg);
-    return ret;
+    return admin_nl_send_and_wait_ack(UBAGG_GENL, UBAGG_NL_GET_TOPO, admin_ubagg_addr_prepare, arg);
 }
 
 static int cmd_show_physical_dev_cb(struct nl_msg *msg, void *arg)
 {
-    struct nlmsghdr *hdr = nlmsg_hdr(msg);
-    struct genlmsghdr *genlhdr = genlmsg_hdr(hdr);
-    struct nlattr *attrs[UBCORE_ATTR_AFTER_LAST] = {0};
-    admin_show_physical_dev_ctx_t *ctx = (admin_show_physical_dev_ctx_t *)arg;
-    struct nlattr *attr;
-    int ret;
+    return admin_nl_get_binary(msg, UBAGG_ATTR_BONDING_PHYSICAL_DEVICE, arg, sizeof(admin_urma_topo_bonding_dev_t));
+}
 
-    ret = nla_parse(attrs, UBCORE_ATTR_AFTER_LAST - 1,
-                    genlmsg_attrdata(genlhdr, 0),
-                    genlmsg_attrlen(genlhdr, 0), NULL);
-    if (ret != 0) {
-        ctx->ret = ret;
-        return NL_STOP;
-    }
-
-    attr = attrs[UBAGG_ATTR_BONDING_PHYSICAL_DEVICE];
-    if (attr == NULL || nla_len(attr) != sizeof(ctx->bonding_dev)) {
-        ctx->ret = -EINVAL;
-        return NL_STOP;
-    }
-    (void)memcpy(&ctx->bonding_dev, nla_data(attr), sizeof(ctx->bonding_dev));
-    ctx->received = true;
-
-    return NL_STOP;
+static int admin_ubagg_eid_prepare(struct nl_msg *msg, const void *data)
+{
+    return admin_nl_put_binary(msg, UBAGG_ATTR_EID, data, sizeof(urma_eid_t));
 }
 
 int admin_cmd_get_topo_bonding_dev_by_eid(const urma_eid_t *agg_eid,
     admin_urma_topo_bonding_dev_t *out)
 {
-    int ret;
-
     if (agg_eid == NULL || out == NULL) {
         return -EINVAL;
     }
 
-    admin_show_physical_dev_ctx_t ctx = {0};
-    struct nl_msg *msg = admin_nl_alloc_msg(UBAGG_NL_GET_PHYSICAL_DEVICE, 0, UBAGG_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    ret = nla_put(msg, UBAGG_ATTR_EID, sizeof(urma_eid_t), agg_eid);
-    if (ret != 0) {
-        admin_nl_free_msg(msg);
-        return ret;
-    }
-    admin_nl_disable_auto_ack(UBAGG_GENL);
-    ret = admin_nl_send_recv_msg(msg, cmd_show_physical_dev_cb, &ctx, UBAGG_GENL);
-    admin_nl_enable_auto_ack(UBAGG_GENL);
-    admin_nl_free_msg(msg);
-
-    if (ret != 0 || ctx.ret != 0 || !ctx.received) {
-        ret = (ret != 0) ? ret : (ctx.ret != 0 ? ctx.ret : -ENODATA);
-        return ret;
-    }
-
-    memcpy(out, &ctx.bonding_dev, sizeof(admin_urma_topo_bonding_dev_t));
-    return ret;
+    return admin_nl_send_and_recv(UBAGG_GENL, UBAGG_NL_GET_PHYSICAL_DEVICE, admin_ubagg_eid_prepare, agg_eid,
+                                  cmd_show_physical_dev_cb, out);
 }
 
 static const char *tpid_status_to_string(uint32_t status)
@@ -1333,44 +1286,54 @@ static const char *tpid_link_type_to_string(uint32_t link_type)
     }
 }
 
-static void print_tpid_list_hdr(struct nlattr **tb, uint32_t index)
+/* Older kernels may omit TPID fields. Treat short attributes as absent. */
+static bool tpid_attr_valid(struct nlattr *attr, int len)
+{
+    return attr != NULL && nla_len(attr) >= len;
+}
+
+static uint8_t tpid_get_u8(struct nlattr *attr)
+{
+    return tpid_attr_valid(attr, sizeof(uint8_t)) ? nla_get_u8(attr) : 0;
+}
+
+static uint32_t tpid_get_u32(struct nlattr *attr)
+{
+    return tpid_attr_valid(attr, sizeof(uint32_t)) ? nla_get_u32(attr) : 0;
+}
+
+static int32_t tpid_get_s32(struct nlattr *attr)
+{
+    return tpid_attr_valid(attr, sizeof(int32_t)) ? nla_get_s32(attr) : 0;
+}
+
+static uint64_t tpid_get_u64(struct nlattr *attr)
+{
+    return tpid_attr_valid(attr, sizeof(uint64_t)) ? nla_get_u64(attr) : 0;
+}
+
+static void tpid_format_eid(struct nlattr *attr, char *buf, size_t len)
+{
+    if (tpid_attr_valid(attr, sizeof(urma_eid_t))) {
+        urma_eid_to_ipv6_str(nla_data(attr), buf, len);
+    }
+}
+
+static void print_tpid_common(struct nlattr **tb)
 {
     char local_eid_str[INET6_ADDRSTRLEN] = {0};
     char peer_eid_str[INET6_ADDRSTRLEN] = {0};
     char local_cna_str[INET6_ADDRSTRLEN] = {0};
     char peer_cna_str[INET6_ADDRSTRLEN] = {0};
+    uint32_t trans_mode = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TRANS_MODE]);
+    uint32_t share_mode = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_SHARE_MODE]);
+    uint32_t tp_type = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TP_TYPE]);
+    uint32_t link_type = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_LINK_TYPE]);
 
-    uint32_t trans_mode = tb[ADMIN_TPID_SHOW_ATTR_TRANS_MODE] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TRANS_MODE]) : 0;
-    uint32_t share_mode = tb[ADMIN_TPID_SHOW_ATTR_SHARE_MODE] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_SHARE_MODE]) : 0;
-    uint32_t tp_type    = tb[ADMIN_TPID_SHOW_ATTR_TP_TYPE] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TP_TYPE]) : 0;
-    uint32_t link_type  = tb[ADMIN_TPID_SHOW_ATTR_LINK_TYPE] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_LINK_TYPE]) : 0;
-    uint32_t ref_cnt    = tb[ADMIN_TPID_SHOW_ATTR_REF_CNT] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REF_CNT]) : 0;
-    uint32_t list_cnt  = tb[ADMIN_TPID_SHOW_ATTR_TP_LIST_CNT] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TP_LIST_CNT]) : 0;
-
-    if (tb[ADMIN_TPID_SHOW_ATTR_LOCAL_EID] &&
-        (size_t)nla_len(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_EID]) >= sizeof(urma_eid_t))
-        urma_eid_to_ipv6_str((urma_eid_t *)nla_data(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_EID]),
-                             local_eid_str, sizeof(local_eid_str));
-    if (tb[ADMIN_TPID_SHOW_ATTR_PEER_EID] &&
-        (size_t)nla_len(tb[ADMIN_TPID_SHOW_ATTR_PEER_EID]) >= sizeof(urma_eid_t))
-        urma_eid_to_ipv6_str((urma_eid_t *)nla_data(tb[ADMIN_TPID_SHOW_ATTR_PEER_EID]),
-                             peer_eid_str, sizeof(peer_eid_str));
-    if (tb[ADMIN_TPID_SHOW_ATTR_LOCAL_CNA] &&
-        (size_t)nla_len(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_CNA]) >= sizeof(urma_eid_t))
-        urma_eid_to_ipv6_str((urma_eid_t *)nla_data(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_CNA]),
-                             local_cna_str, sizeof(local_cna_str));
-    if (tb[ADMIN_TPID_SHOW_ATTR_PEER_CNA] &&
-        (size_t)nla_len(tb[ADMIN_TPID_SHOW_ATTR_PEER_CNA]) >= sizeof(urma_eid_t))
-        urma_eid_to_ipv6_str((urma_eid_t *)nla_data(tb[ADMIN_TPID_SHOW_ATTR_PEER_CNA]),
-                             peer_cna_str, sizeof(peer_cna_str));
-
-    (void)printf("==================== tpid_list[%u] ====================\n", index);
+    tpid_format_eid(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_EID], local_eid_str, sizeof(local_eid_str));
+    tpid_format_eid(tb[ADMIN_TPID_SHOW_ATTR_PEER_EID], peer_eid_str, sizeof(peer_eid_str));
+    tpid_format_eid(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_CNA], local_cna_str, sizeof(local_cna_str));
+    tpid_format_eid(tb[ADMIN_TPID_SHOW_ATTR_PEER_CNA], peer_cna_str, sizeof(peer_cna_str));
     (void)printf("local_eid     : %s\n", local_eid_str);
     (void)printf("peer_eid      : %s\n", peer_eid_str);
     (void)printf("local_cna     : %s\n", local_cna_str);
@@ -1379,6 +1342,15 @@ static void print_tpid_list_hdr(struct nlattr **tb, uint32_t index)
     (void)printf("share_mode    : %u [%s]\n", share_mode, tpid_share_mode_to_string(share_mode));
     (void)printf("tp_type       : %u [%s]\n", tp_type, tpid_tp_type_to_string(tp_type));
     (void)printf("link_type     : %u [%s]\n", link_type, tpid_link_type_to_string(link_type));
+}
+
+static void print_tpid_list_hdr(struct nlattr **tb, uint32_t index)
+{
+    uint32_t ref_cnt = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REF_CNT]);
+    uint32_t list_cnt = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TP_LIST_CNT]);
+
+    (void)printf("==================== tpid_list[%u] ====================\n", index);
+    print_tpid_common(tb);
     (void)printf("tp_cnt        : %u node(s)\n", list_cnt);
     (void)printf("ref_cnt       : %u\n", ref_cnt);
 }
@@ -1387,8 +1359,7 @@ static void print_tpid_node(struct nlattr **tb, uint32_t index)
 {
     admin_tp_handle_t h;
 
-    h.value = tb[ADMIN_TPID_SHOW_ATTR_TP_HANDLE] ?
-        nla_get_u64(tb[ADMIN_TPID_SHOW_ATTR_TP_HANDLE]) : 0;
+    h.value = tpid_get_u64(tb[ADMIN_TPID_SHOW_ATTR_TP_HANDLE]);
     (void)printf("    ---------------- tp_handle[%u] ----------------\n", index);
     (void)printf("    tp_handle       : 0x%llx\n", (unsigned long long)h.value);
     (void)printf("    tpid            : %llu\n", (unsigned long long)h.bs.tpid);
@@ -1417,63 +1388,18 @@ static const char *tpid_reuse_state_to_string(uint32_t state)
 
 static void print_tpid_reuse_one(struct nlattr **tb, uint32_t index)
 {
-    char local_eid_str[INET6_ADDRSTRLEN] = {0};
-    char peer_eid_str[INET6_ADDRSTRLEN] = {0};
-    char local_cna_str[INET6_ADDRSTRLEN] = {0};
-    char peer_cna_str[INET6_ADDRSTRLEN] = {0};
-    uint32_t trans_mode  = tb[ADMIN_TPID_SHOW_ATTR_TRANS_MODE] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TRANS_MODE]) : 0;
-    uint32_t share_mode  = tb[ADMIN_TPID_SHOW_ATTR_SHARE_MODE] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_SHARE_MODE]) : 0;
-    uint32_t tp_type     = tb[ADMIN_TPID_SHOW_ATTR_TP_TYPE] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TP_TYPE]) : 0;
-    uint32_t link_type   = tb[ADMIN_TPID_SHOW_ATTR_LINK_TYPE] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_LINK_TYPE]) : 0;
-    uint64_t stag        = tb[ADMIN_TPID_SHOW_ATTR_STAG] ?
-        nla_get_u64(tb[ADMIN_TPID_SHOW_ATTR_STAG]) : 0;
-    uint64_t dtag        = tb[ADMIN_TPID_SHOW_ATTR_DTAG] ?
-        nla_get_u64(tb[ADMIN_TPID_SHOW_ATTR_DTAG]) : 0;
-    uint64_t tp_handle   = tb[ADMIN_TPID_SHOW_ATTR_TP_HANDLE] ?
-        nla_get_u64(tb[ADMIN_TPID_SHOW_ATTR_TP_HANDLE]) : 0;
-    uint32_t reuse_state = tb[ADMIN_TPID_SHOW_ATTR_REUSE_STATE] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REUSE_STATE]) : 0;
-    uint32_t ref_cnt     = tb[ADMIN_TPID_SHOW_ATTR_REF_CNT] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REF_CNT]) : 0;
-    int32_t use_cnt      = tb[ADMIN_TPID_SHOW_ATTR_USE_CNT] ?
-        nla_get_s32(tb[ADMIN_TPID_SHOW_ATTR_USE_CNT]) : 0;
-    uint64_t peer_tp_handle = tb[ADMIN_TPID_SHOW_ATTR_PEER_TP_HANDLE] ?
-        nla_get_u64(tb[ADMIN_TPID_SHOW_ATTR_PEER_TP_HANDLE]) : 0;
-    uint32_t tx_psn      = tb[ADMIN_TPID_SHOW_ATTR_TX_PSN] ?
-        nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TX_PSN]) : 0;
-    uint8_t is_ref       = tb[ADMIN_TPID_SHOW_ATTR_IS_REF] ?
-        nla_get_u8(tb[ADMIN_TPID_SHOW_ATTR_IS_REF]) : 0;
-
-    if (tb[ADMIN_TPID_SHOW_ATTR_LOCAL_EID] &&
-        (size_t)nla_len(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_EID]) >= sizeof(urma_eid_t))
-        urma_eid_to_ipv6_str((urma_eid_t *)nla_data(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_EID]),
-                             local_eid_str, sizeof(local_eid_str));
-    if (tb[ADMIN_TPID_SHOW_ATTR_PEER_EID] &&
-        (size_t)nla_len(tb[ADMIN_TPID_SHOW_ATTR_PEER_EID]) >= sizeof(urma_eid_t))
-        urma_eid_to_ipv6_str((urma_eid_t *)nla_data(tb[ADMIN_TPID_SHOW_ATTR_PEER_EID]),
-                             peer_eid_str, sizeof(peer_eid_str));
-    if (tb[ADMIN_TPID_SHOW_ATTR_LOCAL_CNA] &&
-        (size_t)nla_len(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_CNA]) >= sizeof(urma_eid_t))
-        urma_eid_to_ipv6_str((urma_eid_t *)nla_data(tb[ADMIN_TPID_SHOW_ATTR_LOCAL_CNA]),
-                             local_cna_str, sizeof(local_cna_str));
-    if (tb[ADMIN_TPID_SHOW_ATTR_PEER_CNA] &&
-        (size_t)nla_len(tb[ADMIN_TPID_SHOW_ATTR_PEER_CNA]) >= sizeof(urma_eid_t))
-        urma_eid_to_ipv6_str((urma_eid_t *)nla_data(tb[ADMIN_TPID_SHOW_ATTR_PEER_CNA]),
-                             peer_cna_str, sizeof(peer_cna_str));
+    uint64_t stag = tpid_get_u64(tb[ADMIN_TPID_SHOW_ATTR_STAG]);
+    uint64_t dtag = tpid_get_u64(tb[ADMIN_TPID_SHOW_ATTR_DTAG]);
+    uint64_t tp_handle = tpid_get_u64(tb[ADMIN_TPID_SHOW_ATTR_TP_HANDLE]);
+    uint32_t reuse_state = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REUSE_STATE]);
+    uint32_t ref_cnt = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REF_CNT]);
+    int32_t use_cnt = tpid_get_s32(tb[ADMIN_TPID_SHOW_ATTR_USE_CNT]);
+    uint64_t peer_tp_handle = tpid_get_u64(tb[ADMIN_TPID_SHOW_ATTR_PEER_TP_HANDLE]);
+    uint32_t tx_psn = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TX_PSN]);
+    uint8_t is_ref = tpid_get_u8(tb[ADMIN_TPID_SHOW_ATTR_IS_REF]);
 
     (void)printf("==================== tpid_reuse[%u] ====================\n", index);
-    (void)printf("local_eid     : %s\n", local_eid_str);
-    (void)printf("peer_eid      : %s\n", peer_eid_str);
-    (void)printf("local_cna     : %s\n", local_cna_str);
-    (void)printf("peer_cna      : %s\n", peer_cna_str);
-    (void)printf("trans_mode    : %u [%s]\n", trans_mode, tpid_trans_mode_to_string(trans_mode));
-    (void)printf("share_mode    : %u [%s]\n", share_mode, tpid_share_mode_to_string(share_mode));
-    (void)printf("tp_type       : %u [%s]\n", tp_type, tpid_tp_type_to_string(tp_type));
-    (void)printf("link_type     : %u [%s]\n", link_type, tpid_link_type_to_string(link_type));
+    print_tpid_common(tb);
     (void)printf("stag          : 0x%llx\n", (unsigned long long)stag);
     (void)printf("dtag          : 0x%llx\n", (unsigned long long)dtag);
     (void)printf("tp_handle     : 0x%llx\n", (unsigned long long)tp_handle);
@@ -1494,27 +1420,32 @@ typedef struct tpid_show_print_ctx {
     bool any;
 } tpid_show_print_ctx_t;
 
+static void print_tpid_state(struct nlattr **tb, const tpid_show_print_ctx_t *ctx)
+{
+    if (tpid_get_u8(tb[ADMIN_TPID_SHOW_ATTR_FOUND]) == 0) {
+        (void)printf("TP_ID %llu not found on dev %s.\n", (unsigned long long)ctx->tpid, ctx->dev_name);
+        return;
+    }
+
+    uint32_t status = tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_STATUS]);
+    (void)printf("status        : %u [%s]\n", status, tpid_status_to_string(status));
+    (void)printf("alloced       : %u\n", tpid_get_u8(tb[ADMIN_TPID_SHOW_ATTR_ALLOCED]));
+    (void)printf("tx_psn        : %u\n", tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TX_PSN]));
+    (void)printf("ref_cnt       : %u\n", tpid_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REF_CNT]));
+}
+
 /* Parse one streamed dumpit record and print it. Called per netlink message. */
 static int tpid_show_msg_cb(struct nl_msg *msg, void *arg)
 {
-    tpid_show_print_ctx_t *ctx = (tpid_show_print_ctx_t *)arg;
-    struct nlmsghdr *nlh = nlmsg_hdr(msg);
+    tpid_show_print_ctx_t *ctx = arg;
     struct nlattr *tb[ADMIN_TPID_SHOW_ATTR_MAX + 1];
-    uint32_t rec_type;
+    if (admin_nl_parse_attr_table(msg, tb, ADMIN_TPID_SHOW_ATTR_MAX) < 0 ||
+        !tpid_attr_valid(tb[ADMIN_TPID_SHOW_ATTR_REC_TYPE], sizeof(uint32_t))) {
+        return NL_OK;
+    }
 
-    if (nlh->nlmsg_type == NLMSG_DONE || nlh->nlmsg_type == NLMSG_ERROR) {
-        return NL_OK;
-    }
-    if (genlmsg_parse(nlh, 0, tb, ADMIN_TPID_SHOW_ATTR_MAX, NULL) < 0) {
-        return NL_OK;
-    }
-    if (tb[ADMIN_TPID_SHOW_ATTR_REC_TYPE] == NULL) {
-        return NL_OK;
-    }
-    rec_type = nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REC_TYPE]);
     ctx->any = true;
-
-    switch (rec_type) {
+    switch (nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REC_TYPE])) {
         case ADMIN_TPID_SHOW_REC_LIST_HDR:
             print_tpid_list_hdr(tb, ctx->list_idx++);
             ctx->node_idx = 0;
@@ -1522,29 +1453,9 @@ static int tpid_show_msg_cb(struct nl_msg *msg, void *arg)
         case ADMIN_TPID_SHOW_REC_TP_LIST:
             print_tpid_node(tb, ctx->node_idx++);
             break;
-        case ADMIN_TPID_SHOW_REC_TPID_STATE: {
-            uint8_t found = tb[ADMIN_TPID_SHOW_ATTR_FOUND] ?
-                nla_get_u8(tb[ADMIN_TPID_SHOW_ATTR_FOUND]) : 0;
-            if (found == 0) {
-                (void)printf("TP_ID %llu not found on dev %s.\n",
-                             (unsigned long long)ctx->tpid, ctx->dev_name);
-            } else {
-                uint32_t status = tb[ADMIN_TPID_SHOW_ATTR_STATUS] ?
-                    nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_STATUS]) : 0;
-                uint8_t alloced = tb[ADMIN_TPID_SHOW_ATTR_ALLOCED] ?
-                    nla_get_u8(tb[ADMIN_TPID_SHOW_ATTR_ALLOCED]) : 0;
-                uint32_t ref_cnt = tb[ADMIN_TPID_SHOW_ATTR_REF_CNT] ?
-                    nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_REF_CNT]) : 0;
-                uint32_t tx_psn = tb[ADMIN_TPID_SHOW_ATTR_TX_PSN] ?
-                    nla_get_u32(tb[ADMIN_TPID_SHOW_ATTR_TX_PSN]) : 0;
-                (void)printf("status        : %u [%s]\n", status,
-                             tpid_status_to_string(status));
-                (void)printf("alloced       : %u\n", alloced);
-                (void)printf("tx_psn        : %u\n", tx_psn);
-                (void)printf("ref_cnt       : %u\n", ref_cnt);
-            }
+        case ADMIN_TPID_SHOW_REC_TPID_STATE:
+            print_tpid_state(tb, ctx);
             break;
-        }
         case ADMIN_TPID_SHOW_REC_REUSE_ENTRY:
             print_tpid_reuse_one(tb, ctx->reuse_idx++);
             break;
@@ -1554,29 +1465,39 @@ static int tpid_show_msg_cb(struct nl_msg *msg, void *arg)
     return NL_OK;
 }
 
-static int admin_cmd_show_tpid_list(admin_config_t *cfg, bool query_tpid, uint64_t tpid)
+typedef struct admin_tpid_query {
+    const char *dev_name;
+    const uint32_t *npu_id;
+    const uint64_t *tpid;
+} admin_tpid_query_t;
+
+static int admin_tpid_prepare(struct nl_msg *msg, const void *data)
 {
-    tpid_show_print_ctx_t ctx = {0};
-    struct nl_msg *msg;
+    const admin_tpid_query_t *query = data;
     int ret;
 
-    msg = admin_nl_alloc_msg(URMA_CORE_SHOW_TPID_LIST, NLM_F_DUMP, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
+    if ((query->npu_id != NULL && (ret = admin_nl_put_u32(msg, UBCORE_ATTR_NPU_ID, *query->npu_id)) != 0) ||
+        (ret = admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, query->dev_name)) != 0) {
+        return ret;
     }
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, cfg->dev_name);
-    if (query_tpid) {
-        admin_nl_put_u8(msg, UBCORE_ATTR_TPID_QUERY_FLAG, 1);
-        admin_nl_put_u64(msg, UBCORE_ATTR_TPID, tpid);
+    if (query->tpid != NULL && ((ret = admin_nl_put_u8(msg, UBCORE_ATTR_TPID_QUERY_FLAG, 1)) != 0 ||
+                                (ret = admin_nl_put_u64(msg, UBCORE_ATTR_TPID, *query->tpid)) != 0)) {
+        return ret;
     }
 
-    ctx.dev_name = cfg->dev_name;
-    ctx.tpid = tpid;
+    return 0;
+}
+
+static int admin_cmd_show_tpid_list(admin_config_t *cfg, bool query_tpid, uint64_t tpid)
+{
+    const admin_tpid_query_t query = {.dev_name = cfg->dev_name, .tpid = query_tpid ? &tpid : NULL};
+    tpid_show_print_ctx_t ctx = {.dev_name = cfg->dev_name, .tpid = tpid};
+
     if (!query_tpid) {
         (void)printf("dev_name      : %s\n", cfg->dev_name);
     }
-    ret = admin_nl_send_recv_msg(msg, tpid_show_msg_cb, &ctx, UBCORE_GENL);
-    admin_nl_free_msg(msg);
+    int ret = admin_nl_send_and_dump(UBCORE_GENL, URMA_CORE_SHOW_TPID_LIST, admin_tpid_prepare, &query,
+                                     tpid_show_msg_cb, &ctx);
     if (ret != 0) {
         (void)printf("Failed to query tpid list of dev %s, ret=%d.\n", cfg->dev_name, ret);
         return ret;
@@ -1608,20 +1529,12 @@ static int cmd_show_dev_tp(admin_config_t *cfg)
 
 static int admin_cmd_show_tpid_reuse(admin_config_t *cfg)
 {
-    tpid_show_print_ctx_t ctx = {0};
-    struct nl_msg *msg;
-    int ret;
+    const admin_tpid_query_t query = {.dev_name = cfg->dev_name};
+    tpid_show_print_ctx_t ctx = {.dev_name = cfg->dev_name};
 
-    msg = admin_nl_alloc_msg(URMA_CORE_SHOW_TPID_REUSE, NLM_F_DUMP, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, cfg->dev_name);
-
-    ctx.dev_name = cfg->dev_name;
     (void)printf("dev_name        : %s\n", cfg->dev_name);
-    ret = admin_nl_send_recv_msg(msg, tpid_show_msg_cb, &ctx, UBCORE_GENL);
-    admin_nl_free_msg(msg);
+    int ret = admin_nl_send_and_dump(UBCORE_GENL, URMA_CORE_SHOW_TPID_REUSE, admin_tpid_prepare, &query,
+                                     tpid_show_msg_cb, &ctx);
     if (ret != 0) {
         (void)printf("Failed to query tpid reuse of dev %s, ret=%d.\n", cfg->dev_name, ret);
         return ret;
@@ -1640,27 +1553,13 @@ static int cmd_show_dev_tpreuse(admin_config_t *cfg)
 static int admin_nl_h2d_show_tpid_list(uint32_t npu_id, const char *dev_name,
                                        bool query_tpid, uint64_t tpid)
 {
-    tpid_show_print_ctx_t ctx = {0};
-    struct nl_msg *msg;
-    int ret;
+    const admin_tpid_query_t query = {.dev_name = dev_name, .npu_id = &npu_id, .tpid = query_tpid ? &tpid : NULL};
+    tpid_show_print_ctx_t ctx = {.dev_name = dev_name, .tpid = tpid};
 
-    msg = admin_nl_alloc_msg(URMA_CORE_H2D_SHOW_TPID_LIST, NLM_F_DUMP, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-    admin_nl_put_u32(msg, UBCORE_ATTR_NPU_ID, npu_id);
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, dev_name);
-    if (query_tpid) {
-        admin_nl_put_u8(msg, UBCORE_ATTR_TPID_QUERY_FLAG, 1);
-        admin_nl_put_u64(msg, UBCORE_ATTR_TPID, tpid);
-    }
-
-    ctx.dev_name = dev_name;
-    ctx.tpid = tpid;
     (void)printf("npu_id        : %u\n", npu_id);
     (void)printf("dev_name      : %s\n", dev_name);
-    ret = admin_nl_send_recv_msg(msg, tpid_show_msg_cb, &ctx, UBCORE_GENL);
-    admin_nl_free_msg(msg);
+    int ret = admin_nl_send_and_dump(UBCORE_GENL, URMA_CORE_H2D_SHOW_TPID_LIST, admin_tpid_prepare, &query,
+                                     tpid_show_msg_cb, &ctx);
     if (ret != 0) {
         (void)printf("Failed to query tpid list via H2D, npu: %u, dev: %s, ret: %d.\n",
                      npu_id, dev_name, ret);
@@ -1680,22 +1579,13 @@ int admin_cmd_npu_show_tpid_list(uint32_t npu_id, const char *dev_name,
 
 static int admin_nl_h2d_show_tpid_reuse(uint32_t npu_id, const char *dev_name)
 {
-    tpid_show_print_ctx_t ctx = {0};
-    struct nl_msg *msg;
-    int ret;
+    const admin_tpid_query_t query = {.dev_name = dev_name, .npu_id = &npu_id};
+    tpid_show_print_ctx_t ctx = {.dev_name = dev_name};
 
-    msg = admin_nl_alloc_msg(URMA_CORE_H2D_SHOW_TPID_REUSE, NLM_F_DUMP, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-    admin_nl_put_u32(msg, UBCORE_ATTR_NPU_ID, npu_id);
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, dev_name);
-
-    ctx.dev_name = dev_name;
     (void)printf("npu_id        : %u\n", npu_id);
     (void)printf("dev_name      : %s\n", dev_name);
-    ret = admin_nl_send_recv_msg(msg, tpid_show_msg_cb, &ctx, UBCORE_GENL);
-    admin_nl_free_msg(msg);
+    int ret = admin_nl_send_and_dump(UBCORE_GENL, URMA_CORE_H2D_SHOW_TPID_REUSE, admin_tpid_prepare, &query,
+                                     tpid_show_msg_cb, &ctx);
     if (ret != 0) {
         (void)printf("Failed to query tpid reuse via H2D, npu: %u, dev: %s, ret: %d.\n",
                      npu_id, dev_name, ret);
@@ -1879,16 +1769,7 @@ static int admin_cmd_show_dev_res(const char *dev_name, uint32_t type,
     arg.out.addr = (uint64_t)(uintptr_t)out_buf;
     arg.out.len = ADMIN_V2P_RES_BUF_SIZE;
 
-    struct nl_msg *msg = admin_nl_alloc_msg(UBAGG_NL_CMD_GET_V2P_RES, 0, UBAGG_GENL);
-    if (msg == NULL) {
-        free(out_buf);
-        return -ENOMEM;
-    }
-
-    admin_nl_put_u64(msg, UBAGG_HDR_ARGS_ADDR, (uint64_t)(uintptr_t)&arg);
-
-    ret = admin_nl_send_recv_msg_default(msg, UBAGG_GENL);
-    admin_nl_free_msg(msg);
+    ret = admin_nl_send_and_wait_ack(UBAGG_GENL, UBAGG_NL_CMD_GET_V2P_RES, admin_ubagg_addr_prepare, &arg);
     if (ret != 0) {
         (void)printf("Failed to query v2p res, ret=%d.\n", ret);
         free(out_buf);
