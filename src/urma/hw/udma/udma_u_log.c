@@ -85,7 +85,8 @@ int udma_vlog(const char *function, int line, enum udma_vlog_level level, const 
 
 	ret = vsnprintf(logmsg, MAX_LOG_LEN + 1, newformat, va);
 	if (ret == -1 || ret >= (int)sizeof(newformat)) {
-		(void)printf("logmsg size exceeds MAX_LOG_LEN size :%d.\n", MAX_LOG_LEN);
+		(void)printf("[%s][%s:%d] logmsg size exceeds MAX_LOG_LEN size :%d.\n",
+			     UDMA_LOG_TAG, function, line, MAX_LOG_LEN);
 		return ret;
 	}
 	g_udma_log_cb((int)level, logmsg);
@@ -100,6 +101,36 @@ void udma_log(const char *function, int line, enum udma_vlog_level level, const 
 	va_start(va, format);
 	(void)udma_vlog(function, line, level, format, va);
 	va_end(va);
+}
+
+bool udma_ratelimit(struct udma_ratelimit_state *rs, const char *func, int line)
+{
+	struct timespec now;
+	uint64_t interval;
+	bool ret = true;
+
+	pthread_mutex_lock(&rs->lock);
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	interval = (now.tv_sec - rs->begin.tv_sec) * NS_PER_SEC + now.tv_nsec - rs->begin.tv_nsec;
+	if (interval > UDMA_RATELIMIT_INTERVAL) {
+		if (rs->missed) {
+			udma_log(func, line, UDMA_VLOG_LEVEL_WARNING,
+				 "%u callbacks suppressed.\n", rs->missed);
+			rs->missed = 0;
+		}
+		rs->begin = now;
+		rs->printed = 0;
+	}
+
+	if (rs->printed < UDMA_RATELIMIT_BURST) {
+		rs->printed++;
+	} else {
+		rs->missed++;
+		ret = false;
+	}
+	pthread_mutex_unlock(&rs->lock);
+
+	return ret;
 }
 
 static void udma_u_try_register_ummu_log_backend(void)

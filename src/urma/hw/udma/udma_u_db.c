@@ -9,7 +9,6 @@
  */
 
 #include <stdlib.h>
-#include <string.h>
 #include <stdio.h>
 #include <sys/mman.h>
 #include "udma_u_buf.h"
@@ -21,14 +20,14 @@ static void udma_u_init_bitmap(uint64_t *bitmap, uint32_t bitmap_cnt)
 		bitmap[i] = ~(0ULL);
 }
 
-uint64_t *udma_bitmap_alloc(uint32_t n_bits, uint32_t *bitmap_cnt)
+static uint64_t *udma_bitmap_alloc(uint32_t n_bits, uint32_t *bitmap_cnt)
 {
 	uint64_t *bitmap;
 
 	*bitmap_cnt = align(n_bits, UDMA_BITS_PER_LONG) / UDMA_BITS_PER_LONG;
 	bitmap = (uint64_t *)calloc(*bitmap_cnt, sizeof(uint64_t));
 	if (!bitmap) {
-		UDMA_LOG_ERR("failed to calloc bitmap!\n");
+		UDMA_LOG_ERR_RL("failed to calloc bitmap!\n");
 		return NULL;
 	}
 
@@ -45,11 +44,6 @@ static void udma_bitmap_use_idx(uint64_t *bitmap, uint32_t bitmap_cnt,
 
 	for (i = 0; i < bitmap_cnt && bitmap[i] == 0; ++i)
 		;
-	if (i == bitmap_cnt) {
-		UDMA_LOG_ERR("all bitmaps have been used! bitmap count = %u\n",
-			     bitmap_cnt);
-		return;
-	}
 
 	bit_num = ffsl(bitmap[i]);
 	*idx = (i << UDMA_BITS_PER_LONG_SHIFT) + bit_num - 1;
@@ -85,7 +79,7 @@ static struct udma_u_db_page *udma_add_db_page(struct udma_u_context *ctx,
 	page_size = ctx->page_size;
 	db_page = (struct udma_u_db_page *)calloc(1, sizeof(*db_page));
 	if (!db_page) {
-		UDMA_LOG_ERR("failed to calloc SW DB page!\n");
+		UDMA_LOG_ERR_RL("failed to calloc SW DB page!\n");
 		return NULL;
 	}
 
@@ -132,8 +126,8 @@ static void udma_clear_db_page(struct udma_u_db_page *db_page)
 void *udma_u_alloc_sw_db(struct udma_u_context *ctx, enum udma_db_type type)
 {
 	struct udma_u_db_page *db_page;
-	uint32_t npos = 0;
 	void *db = NULL;
+	uint32_t npos;
 
 	(void)pthread_mutex_lock(&ctx->db_list_mutex);
 
@@ -209,7 +203,7 @@ int udma_u_alloc_db(struct urma_context *urma_ctx, struct udma_u_doorbell *db)
 	db->addr = mmap(NULL, udma_u_ctx->page_size, PROT_READ | PROT_WRITE,
 			MAP_SHARED, urma_ctx->dev_fd, offset);
 	if (db->addr == MAP_FAILED) {
-		UDMA_LOG_ERR("failed to mmap doorbell page, id = %u, type = %u.\n",
+		UDMA_LOG_ERR_RL("failed to mmap doorbell page, id = %u, type = %u.\n",
 			     db->id, db->type);
 		return ENOMEM;
 	}

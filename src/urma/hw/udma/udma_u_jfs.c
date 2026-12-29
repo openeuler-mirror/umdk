@@ -8,8 +8,8 @@
  */
 
 #include <stdio.h>
-#include <string.h>
 #include <sys/types.h>
+#include "udma_u_abi.h"
 #include "udma_u_buf.h"
 #include "udma_u_db.h"
 #include "udma_u_jfc.h"
@@ -97,7 +97,7 @@ int udma_u_set_sq_by_resp(struct udma_u_jetty_queue *sq,
 		return 0;
 
 	if (resp->buf_addr == 0) {
-		UDMA_LOG_ERR("failed to get reserved address.\n");
+		UDMA_LOG_ERR_RL("failed to get reserved address.\n");
 		return EINVAL;
 	}
 
@@ -133,7 +133,7 @@ static int udma_u_exec_jfs_active_cmd(struct udma_u_jfs *jfs, urma_jfs_cfg_t *cf
 	udma_u_set_udata(&udata, &cmd, (uint32_t)sizeof(cmd), &resp, (uint32_t)sizeof(resp));
 	ret = urma_cmd_active_jfs(&jfs->base, &udata);
 	if (ret != 0) {
-		UDMA_LOG_ERR("failed to URMA command active JFS, ret is %d.\n", ret);
+		UDMA_LOG_ERR_RL("failed to URMA command active JFS, ret is %d.\n", ret);
 		return ret;
 	}
 
@@ -173,7 +173,7 @@ int udma_u_exec_jfs_create_cmd(urma_context_t *ctx, struct udma_u_jfs *jfs,
 	udma_u_set_udata(&udata, &cmd, (uint32_t)sizeof(cmd), &resp, (uint32_t)sizeof(resp));
 	ret = urma_cmd_create_jfs(ctx, &jfs->base, cfg, &udata);
 	if (ret != 0) {
-		UDMA_LOG_ERR("failed to URMA command create JFS, ret is %d.\n", ret);
+		UDMA_LOG_ERR_RL("failed to URMA command create JFS, ret is %d.\n", ret);
 		return ret;
 	}
 
@@ -191,9 +191,18 @@ int udma_u_create_sq(struct udma_u_jetty_queue *sq, urma_jfs_cfg_t *cfg)
 	struct udma_u_context *ctx = sq->ctx;
 	uint32_t jetty_depth = cfg->depth;
 	uint32_t aligned_size;
+	uint32_t sqe_ctl_len;
 	uint32_t sqe_bb_cnt;
 	bool is_ccu_jetty;
+	bool is_ucp_jetty;
 	int ret;
+
+	if (cfg->priority >= UDMA_MAX_PRIORITY) {
+		UDMA_LOG_ERR("user mode JFS priority is out of range, priority is %u.\n",
+			     cfg->priority);
+		ret = EINVAL;
+		goto err_verify_para;
+	}
 
 	sq->lock_free = cfg->flag.bs.lock_free;
 
@@ -205,7 +214,14 @@ int udma_u_create_sq(struct udma_u_jetty_queue *sq, urma_jfs_cfg_t *cfg)
 
 	udma_u_init_sq_param(sq, cfg);
 
-	sqe_bb_cnt = sq_cal_wqebb_num(SQE_WRITE_NOTIFY_CTL_LEN,
+	sq->bind_tp_type = ctx->urma_ctx.dev->sysfs_dev->dev_attr.dev_cap.priority_info[cfg->priority].tp_type;
+
+	is_ucp_jetty = sq->db.id > 0 && ctx->ucp_jetty_max_cnt &&
+		       sq->db.id >= ctx->ucp_jetty_start_id &&
+		       sq->db.id < ctx->ucp_jetty_start_id + ctx->ucp_jetty_max_cnt;
+
+	sqe_ctl_len = is_ucp_jetty ? SQE_NORMAL_CTL_LEN : SQE_WRITE_NOTIFY_CTL_LEN;
+	sqe_bb_cnt = sq_cal_wqebb_num(sqe_ctl_len,
 				      get_max_sge_num(cfg->max_sge, sq->max_inline_size),
 				      UDMA_JFS_WQEBB);
 	if (sqe_bb_cnt > MAX_SQE_BB_NUM)
@@ -220,15 +236,19 @@ int udma_u_create_sq(struct udma_u_jetty_queue *sq, urma_jfs_cfg_t *cfg)
 	}
 	sq->max_sge_num = cfg->max_sge;
 
-	is_ccu_jetty = ctx->ccu_jetty_max_cnt &&
+	is_ccu_jetty = sq->db.id > 0 && ctx->ccu_jetty_max_cnt &&
 		       sq->db.id >= ctx->ccu_jetty_start_id &&
 		       sq->db.id < ctx->ccu_jetty_start_id + ctx->ccu_jetty_max_cnt;
-	aligned_size = is_ccu_jetty ?
-		(UDMA_MIN_CCU_WQEBB_CNT * UDMA_JFS_WQEBB) : UDMA_HW_PAGE_SIZE;
+	if (is_ccu_jetty)
+		aligned_size = UDMA_MIN_CCU_WQEBB_CNT * UDMA_JFS_WQEBB;
+	else if (is_ucp_jetty)
+		aligned_size = UDMA_JFS_WQEBB;
+	else
+		aligned_size = UDMA_HW_PAGE_SIZE;
 	sq->aligned_size = aligned_size;
 	if (!udma_u_alloc_queue_buf(sq, sq->sqe_bb_cnt * jetty_depth,
 				    UDMA_JFS_WQEBB, aligned_size, true)) {
-		UDMA_LOG_ERR("failed to alloc JFS work queue entry buffer.\n");
+		UDMA_LOG_ERR_RL("failed to alloc JFS work queue entry buffer.\n");
 		ret = ENOMEM;
 		goto err_alloc_buf;
 	}
@@ -239,6 +259,7 @@ err_alloc_buf:
 	if (!sq->lock_free)
 		(void)pthread_spin_destroy(&sq->lock);
 err_init_lock:
+err_verify_para:
 	return ret;
 }
 
@@ -264,7 +285,7 @@ urma_jfs_t *udma_u_create_jfs(urma_context_t *ctx, urma_jfs_cfg_t *cfg)
 
 	jfs = (struct udma_u_jfs *)calloc(1, sizeof(struct udma_u_jfs));
 	if (jfs == NULL) {
-		UDMA_LOG_ERR("memory allocation failed.\n");
+		UDMA_LOG_ERR_RL("memory allocation failed.\n");
 		errno = ENOMEM;
 		return NULL;
 	}
@@ -274,7 +295,7 @@ urma_jfs_t *udma_u_create_jfs(urma_context_t *ctx, urma_jfs_cfg_t *cfg)
 	jfs->sq.dtu_en = udma_ctx->dtu_enable;
 	ret = udma_u_create_sq(&jfs->sq, cfg);
 	if (ret) {
-		UDMA_LOG_ERR("failed to create SQ.\n");
+		UDMA_LOG_ERR_RL("failed to create SQ.\n");
 		goto err_create_sq;
 	}
 
@@ -285,7 +306,7 @@ urma_jfs_t *udma_u_create_jfs(urma_context_t *ctx, urma_jfs_cfg_t *cfg)
 			jfs->sq.dtu_en = false;
 			if (!udma_u_alloc_queue_buf(&jfs->sq, jfs->sq.sqe_bb_cnt * cfg->depth,
 			    UDMA_JFS_WQEBB, jfs->sq.aligned_size, true)) {
-				UDMA_LOG_ERR("failed to alloc SQ buffer after DTU failed.\n");
+				UDMA_LOG_ERR_RL("failed to alloc SQ buffer after DTU failed.\n");
 				ret = ENOMEM;
 				goto err_exec_cmd;
 			}
@@ -403,6 +424,33 @@ static void udma_write_dsqe(struct udma_u_context *udma_ctx, struct udma_u_jetty
 		mmio_memcpy_x64((uint64_t *)sq->dwqe_addr, (uint64_t *)ctrl);
 }
 
+static void udma_write_multi_bb_dsqe(struct udma_u_jetty_queue *sq,
+				     struct udma_jfs_sqe_ctl *ctrl)
+{
+	static uint64_t base_offset[] = {
+		[UDMA_WQEBB_CNT_INVALID] = ~0ULL,
+		[UDMA_WQEBB_CNT_IS_1] = UDMA_WQEBB_BASE_OFFSET_WITH_CNT_1,
+		[UDMA_WQEBB_CNT_IS_2] = UDMA_WQEBB_BASE_OFFSET_WITH_CNT_2,
+		[UDMA_WQEBB_CNT_IS_3] = UDMA_WQEBB_BASE_OFFSET_WITH_CNT_3,
+		[UDMA_WQEBB_CNT_IS_4] = UDMA_WQEBB_BASE_OFFSET_WITH_CNT_4,
+	};
+	void *base = sq->dwqe_addr + base_offset[sq->cur_wqebb_cnt];
+	struct udma_jfs_sqe_ctl *src;
+	uint8_t i;
+
+	ctrl->sqe_bb_idx = sq->pi;
+	st64b((uint64_t *)ctrl, (uint64_t *)base);
+
+	for (i = 1; i < sq->cur_wqebb_cnt; i++) {
+		src = (struct udma_jfs_sqe_ctl *)udma_inc_ptr_wrap((uint8_t *)ctrl,
+								   i << sq->baseblk_shift,
+								   (uint8_t *)sq->qbuf,
+								   (uint8_t *)sq->qbuf_end);
+		base = base + UDMA_WQEBB_OFFSET;
+		st64b((uint64_t *)src, (uint64_t *)base);
+	}
+
+}
 static bool udma_check_sge_num_and_opcode(urma_opcode_t opcode, struct udma_u_jetty_queue *sq,
 					  urma_jfs_wr_t *wr, uint8_t *udma_opcode, bool is_atomic_add_en)
 {
@@ -944,7 +992,7 @@ static urma_status_t udma_set_sqe(struct udma_jfs_sqe_ctl *wqe_ctl,
 	urma_status_t ret;
 
 	if (sq->db_status == 0 && udma_check_sq_overflow(sq, wr, wqe_info)) {
-		UDMA_LOG_ERR("JFS overflow.\n");
+		UDMA_LOG_ERR_RL("JFS overflow.\n");
 		return URMA_EINVAL;
 	}
 
@@ -962,6 +1010,19 @@ static urma_status_t udma_set_sqe(struct udma_jfs_sqe_ctl *wqe_ctl,
 		tjetty = &sq->tjetty->urma_tjetty;
 	else
 		tjetty = wr->tjetty;
+
+	if (!(sq->bind_tp_type.value & (1U << tjetty->tp_type))) {
+		UDMA_LOG_ERR_RL("tp_type unmatched. tp_type:%u(%s%s%s ); bind_tp_type:0x%x(%s%s%s).\n",
+			     (uint32_t)tjetty->tp_type,
+			     tjetty->tp_type == URMA_RTP ? " rtp" : "",
+			     tjetty->tp_type == URMA_CTP ? " ctp" : "",
+			     tjetty->tp_type == URMA_UTP ? " utp" : "",
+			     sq->bind_tp_type.value,
+			     sq->bind_tp_type.bs.rtp ? " rtp" : "",
+			     sq->bind_tp_type.bs.ctp ? " ctp" : "",
+			     sq->bind_tp_type.bs.utp ? " utp" : "");
+		return URMA_EINVAL;
+	}
 
 	udma_tjetty = to_udma_u_target_jetty(tjetty);
 
@@ -1014,6 +1075,7 @@ urma_status_t udma_u_post_one_wr(struct udma_u_context *udma_ctx,
 	for (i = 0; i < wqebb_cnt; i++)
 		sq->wrid[(sq->pi + i) & (sq->baseblk_cnt - 1)] = wr->user_ctx;
 	sq->pi += wqebb_cnt;
+	sq->cur_wqebb_cnt = wqebb_cnt;
 
 	return URMA_SUCCESS;
 }
@@ -1048,6 +1110,8 @@ urma_status_t udma_u_post_sq_wr(struct udma_u_context *udma_ctx,
 		} else {
 			if (wr_cnt == 1 && dwqe_enable && (sq->pi - sq->ci == 1))
 				udma_write_dsqe(udma_ctx, sq, wqe_addr);
+			else if (wr_cnt == 1 && udma_ctx->multi_wqebb_dwqe)
+				udma_write_multi_bb_dsqe(sq, wqe_addr);
 			else
 				udma_update_sq_db(sq);
 		}
@@ -1071,8 +1135,8 @@ urma_status_t udma_u_post_jfs_wr(urma_jfs_t *jfs, urma_jfs_wr_t *wr,
 
 	ret = udma_u_post_sq_wr(udma_ctx, &udma_jfs->sq, wr, bad_wr);
 	if (ret)
-		UDMA_LOG_ERR("JFS post sq wr failed, jfs id = %u.\n",
-			     udma_jfs->sq.idx);
+		UDMA_LOG_ERR_RL("JFS post sq wr failed, jfs id = %u.\n",
+				udma_jfs->sq.idx);
 
 	return ret;
 }
@@ -1260,19 +1324,19 @@ urma_status_t udma_u_alloc_jfs(urma_context_t *ctx, urma_jfs_cfg_t *cfg,
 			      urma_jfs_t **jfs)
 {
 	struct udma_u_context *udma_ctx = to_udma_u_ctx(ctx);
-	struct udma_u_jfs *udma_jfs;
 	urma_cmd_udrv_priv_t udata = {};
+	struct udma_u_jfs *udma_jfs;
 	urma_status_t ret;
 
 	udma_jfs = (struct udma_u_jfs *)calloc(1, sizeof(struct udma_u_jfs));
 	if (udma_jfs == NULL) {
-		UDMA_LOG_ERR("UDMA JFS allocation failed.\n");
+		UDMA_LOG_ERR_RL("UDMA JFS allocation failed.\n");
 		return URMA_ENOMEM;
 	}
 
 	ret = (urma_status_t)urma_cmd_alloc_jfs(ctx, cfg, &udma_jfs->base, &udata);
 	if (ret) {
-		UDMA_LOG_ERR("alloc JFS failed, ret = %d.\n", ret);
+		UDMA_LOG_ERR_RL("alloc JFS failed, ret = %d.\n", ret);
 		free(udma_jfs);
 		return ret;
 	}
@@ -1290,7 +1354,7 @@ urma_status_t udma_u_free_jfs(urma_jfs_t *jfs)
 
 	ret = (urma_status_t)urma_cmd_free_jfs(jfs, &udata);
 	if (ret) {
-		UDMA_LOG_ERR("free JFS failed, ret = %d.\n", ret);
+		UDMA_LOG_ERR_RL("free JFS failed, ret = %d.\n", ret);
 		return ret;
 	}
 
@@ -1371,7 +1435,7 @@ static int udma_u_active_jfs_prepare(urma_jfs_t *jfs, urma_jfs_cfg_t *cfg)
 	udma_jfs->sq.sq_reserved = udma_ctx->sq_reserved;
 	ret = udma_u_create_sq(&udma_jfs->sq, cfg);
 	if (ret)
-		UDMA_LOG_ERR("failed to create SQ, ret = %d.\n", ret);
+		UDMA_LOG_ERR_RL("failed to create SQ, ret = %d.\n", ret);
 
 	return ret;
 }
@@ -1408,11 +1472,11 @@ urma_status_t udma_u_active_jfs(urma_jfs_t *jfs)
 	udma_jfs->jfs_type = UDMA_URMA_EX_JETTY_TYPE;
 	ret = (urma_status_t)udma_u_exec_jfs_active_cmd(udma_jfs, cfg);
 	if (ret) {
-		if(udma_jfs->sq.dtu_en) {
+		if (udma_jfs->sq.dtu_en) {
 			udma_jfs->sq.dtu_en = false;
 			if (!udma_u_alloc_queue_buf(&udma_jfs->sq, udma_jfs->sq.sqe_bb_cnt * cfg->depth,
 			    UDMA_JFS_WQEBB, udma_jfs->sq.aligned_size, true)) {
-				UDMA_LOG_ERR("failed to alloc SQ buffer after DTU failed.\n");
+				UDMA_LOG_ERR_RL("failed to alloc SQ buffer after DTU failed.\n");
 				ret = ENOMEM;
 				goto err_active_jfs_cmd;
 			}
@@ -1444,7 +1508,7 @@ urma_status_t udma_u_deactive_jfs(urma_jfs_t *jfs)
 
 	ret = (urma_status_t)urma_cmd_deactive_jfs(jfs, &udata);
 	if (ret) {
-		UDMA_LOG_ERR("deactivate JFS failed, ret = %d.\n", ret);
+		UDMA_LOG_ERR_RL("deactivate JFS failed, ret = %d.\n", ret);
 		return ret;
 	}
 

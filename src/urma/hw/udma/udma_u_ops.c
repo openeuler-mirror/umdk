@@ -10,7 +10,6 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <sys/mman.h>
-#include <string.h>
 #include <dlfcn.h>
 #include "udma_u_jfc.h"
 #include "udma_u_jfs.h"
@@ -159,9 +158,12 @@ static void udma_u_init_context(struct udma_u_context *udma_ctx,
 	udma_ctx->atomic_add_en = resp->atomic_add_en;
 	udma_ctx->ccu_jetty_start_id = resp->ccu_jetty_start_id;
 	udma_ctx->ccu_jetty_max_cnt = resp->ccu_jetty_max_cnt;
+	udma_ctx->ucp_jetty_start_id = resp->ucp_jetty_start_id;
+	udma_ctx->ucp_jetty_max_cnt = resp->ucp_jetty_max_cnt;
 	udma_ctx->hugepage_enable = resp->hugepage_enable;
 	udma_ctx->sva_sep_mode_en = resp->sva_sep_mode_en;
 	udma_ctx->st64b_en = resp->st64b_en;
+	udma_ctx->multi_wqebb_dwqe = resp->multi_wqebb_dwqe;
 }
 
 static int udma_u_reserved_sq(struct udma_u_context *udma_ctx, struct udma_create_ctx_resp *resp)
@@ -181,7 +183,7 @@ static int udma_u_reserved_sq(struct udma_u_context *udma_ctx, struct udma_creat
 	if (g_sq_reserved_va == MAP_FAILED) {
 		g_sq_reserved_va = NULL;
 		(void)pthread_mutex_unlock(&g_sq_reserved_lock);
-		UDMA_LOG_ERR("failed to reserve SQ, errno:%d, strerror:%s.\n",
+		UDMA_LOG_ERR_RL("failed to reserve SQ, errno:%d, strerror:%s.\n",
 			     errno, strerror(errno));
 		return ENOMEM;
 	}
@@ -228,19 +230,19 @@ static bool udma_open_dtu_provider(struct udma_u_context *udma_ctx)
 {
 	udma_ctx->dtu_provider_handle = dlopen(LIBDTU_FILE, RTLD_NOW);
 	if (!udma_ctx->dtu_provider_handle) {
-		UDMA_LOG_ERR("lib dtu dlopen failed.\n");
+		UDMA_LOG_ERR_RL("lib dtu dlopen failed.\n");
 		return false;
 	}
 
 	udma_ctx->dtu_mmap_fun_ptr = (dtu_u_mmap_func)dlsym(udma_ctx->dtu_provider_handle, "dtu_u_mmap");
 	if (!udma_ctx->dtu_mmap_fun_ptr) {
-		UDMA_LOG_ERR("dtu mmap dlsym failed.\n");
+		UDMA_LOG_ERR_RL("dtu mmap dlsym failed.\n");
 		goto err_mmap_dlsym;
 	}
 
 	udma_ctx->dtu_munmap_fun_ptr = (dtu_u_munmap_func)dlsym(udma_ctx->dtu_provider_handle, "dtu_u_munmap");
 	if (!udma_ctx->dtu_munmap_fun_ptr) {
-		UDMA_LOG_ERR("dtu munmap dlsym failed.\n");
+		UDMA_LOG_ERR_RL("dtu munmap dlsym failed.\n");
 		goto err_munmap_dlsym;
 	}
 
@@ -276,20 +278,20 @@ static urma_context_t *udma_u_create_context(urma_device_t *dev, uint32_t eid_in
 
 	udma_ctx = (struct udma_u_context *)calloc(1, sizeof(*udma_ctx));
 	if (!udma_ctx) {
-		UDMA_LOG_ERR("Failed to alloc memory for UDMA context.\n");
+		UDMA_LOG_ERR_RL("Failed to alloc memory for UDMA context.\n");
 		errno = ENOMEM;
 		return NULL;
 	}
 
 	ret = pthread_mutex_init(&udma_ctx->db_list_mutex, NULL);
 	if (ret) {
-		UDMA_LOG_ERR("Failed to init doorbell list mutex.\n");
+		UDMA_LOG_ERR_RL("Failed to init doorbell list mutex.\n");
 		goto err_db_list_mutex;
 	}
 
 	ret = pthread_mutex_init(&udma_ctx->hugepage_lock, NULL);
 	if (ret) {
-		UDMA_LOG_ERR("Failed to init hugepage list mutex.\n");
+		UDMA_LOG_ERR_RL("Failed to init hugepage mutex.\n");
 		goto err_hugepage_lock;
 	}
 	udma_ctx->hugepage_list = NULL;
@@ -298,7 +300,7 @@ static urma_context_t *udma_u_create_context(urma_device_t *dev, uint32_t eid_in
 
 	ret = urma_cmd_create_context(&udma_ctx->urma_ctx, &cfg, &udrv_data);
 	if (ret) {
-		UDMA_LOG_ERR("Failed to create context.\n");
+		UDMA_LOG_ERR_RL("Failed to create context.\n");
 		goto err_create_ctx;
 	}
 
@@ -309,17 +311,17 @@ static urma_context_t *udma_u_create_context(urma_device_t *dev, uint32_t eid_in
 			    udma_ctx->dtu_va_size, &g_dtu_va, &g_dtu_va_refcount)) {
 				udma_close_dtu_provider(udma_ctx);
 				udma_ctx->dtu_enable = false;
-				UDMA_LOG_WARN("Could not mmap dtu, continuing with the normal process.\n");
+				UDMA_LOG_WARN_RL("Could not mmap dtu, continuing with the normal process.\n");
 			}
 		} else {
 			udma_ctx->dtu_enable = false;
-			UDMA_LOG_WARN("Could not open dtu provider.\n");
+			UDMA_LOG_WARN_RL("Could not open dtu provider.\n");
 		}
 	}
 
 	ret = udma_u_alloc_db(&udma_ctx->urma_ctx, &udma_ctx->db);
 	if (ret) {
-		UDMA_LOG_ERR("Failed to alloc JFC doorbell.\n");
+		UDMA_LOG_ERR_RL("Failed to alloc JFC doorbell.\n");
 		goto err_alloc_db;
 	}
 
@@ -369,7 +371,7 @@ static urma_status_t udma_u_delete_context(urma_context_t *ctx)
 
 	ret = (urma_status_t)urma_cmd_delete_context(&udma_ctx->urma_ctx);
 	if (ret)
-		UDMA_LOG_ERR("UDMA destroy context failed.\n");
+		UDMA_LOG_ERR_RL("UDMA destroy context failed.\n");
 
 	(void)pthread_mutex_destroy(&udma_ctx->db_list_mutex);
 	free(udma_ctx);

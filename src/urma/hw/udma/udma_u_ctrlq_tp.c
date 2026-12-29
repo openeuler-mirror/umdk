@@ -7,7 +7,6 @@
  *
  */
 
-#include <string.h>
 #include "udma_u_common.h"
 #include "udma_u_ctrlq_tp.h"
 
