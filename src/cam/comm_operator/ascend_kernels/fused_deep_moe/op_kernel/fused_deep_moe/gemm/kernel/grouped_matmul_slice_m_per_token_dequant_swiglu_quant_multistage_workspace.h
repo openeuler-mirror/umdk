@@ -92,6 +92,10 @@ constexpr uint32_t SELF_STATE_OFFSET = 256 * 1024;
 constexpr uint32_t SELF_STATE_SLOT_INTS = 512 / sizeof(int32_t);
 constexpr uint32_t SUM_TMP_TENSOR_SIZE = 1024;
 constexpr uint32_t UB_ALIGN = 32;
+// Each 512B (or 256B) slot holds two independent 32B count records at offsets 0 and 128.
+constexpr uint32_t COUNT_BANK_STRIDE = 128;
+static_assert(COUNT_BANK_STRIDE % UB_ALIGN == 0 && COUNT_BANK_STRIDE + UB_ALIGN <= STATE_OFFSET / 2);
+static_assert(MAX_EXPERTS_FULL_STATE_SLOT * STATE_OFFSET <= SELF_STATE_OFFSET);
 // Scratch for moving a state word through the DMA engine in the kernel prologue, before anything
 // else has claimed UB. The AIV flip moves both of its state words in one 32B block, so the load and
 // the store staging are adjacent and each is a single block wide.
@@ -267,8 +271,6 @@ constexpr int32_t UB_SIZE = 184 * 1024;
 #define CEIL_UP(x) ((x + UB_ALIGN - 1) / UB_ALIGN * UB_ALIGN)
 #define CEIL(x, y) (((x) + (y - 1)) / (y))
 #define UB_BLOCK_SIZE (32)
-#define TOKEN_FLAG_1 (0x55555555)
-#define TOKEN_FLAG_2 (0x33333333)
 #define V_TO_C_FLAG_1 (0x03030303)
 #define V_TO_C_FLAG_2 (0x05050505)
 #define CV_FLAG_INDEX 0
@@ -585,10 +587,8 @@ public:
             // and a dependency on the cell's leftover value. The two flips must go as a PAIR:
             // removing only one would flip the cell once per launch, alternating the window
             // halves across layers and racing a slow rank's layer-N combine reads against a
-            // fast rank's layer-N+1 dispatch writes. The 256KB self-state flip in
-            // AivInitState is untouched: it selects the per-launch flag values (tokenFlag /
-            // sumTarget) that keep RecvCount/RecvToken from passing on last launch's stale
-            // token-count blocks.
+            // fast rank's layer-N+1 dispatch writes. AivInitState selects the count bank
+            // independently within the dispatch band.
             dataState = 0;
             cvDataState = FlushAndSpinValue<int32_t>(selfDataStatusTensor, aivStateGlobalCoreIdx * UB_ALIGN);
             vToCFlag = (cvDataState == 0) ? V_TO_C_FLAG_1 : V_TO_C_FLAG_2;
@@ -1011,6 +1011,11 @@ public:
             dataState * WIN_STATE_OFFSET;
     }
 
+    __aicore__ inline GM_ADDR GetCountBaseAddrByRankId(int64_t rankId)
+    {
+        return GetWindStateAddrByRankId(rankId) + countBankOffset;
+    }
+
     __aicore__ inline GM_ADDR GetWindAddrByRankId(int64_t rankId)
     {
         return (((epRankId == rankId)
@@ -1334,9 +1339,9 @@ public:
         // words per repeat, which would run past this reservation, so the flag words go in scalar.
         AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
-        if (state == 0) {
+        if (countFlag != 0) {
             for (uint32_t i = 0; i < sendCountExpertNum; ++i) {
-                statusTensor_(i * INT32_COUNT_PER_BLOCK) = 0x3F800000;
+                statusTensor_(i * INT32_COUNT_PER_BLOCK) = countFlag;
             }
         }
 
@@ -1425,7 +1430,7 @@ public:
             // all segments, so publishing this segment can overlap the next one's counting.
             AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(0);
             AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(0);
-            GM_ADDR rankGM = (__gm__ uint8_t *)(GetWindStateAddrByRankId(dstRankId) + offset);
+            GM_ADDR rankGM = GetCountBaseAddrByRankId(dstRankId) + offset;
             rankGMTensor.SetGlobalBuffer((__gm__ int32_t *)rankGM);
             if (segNum == 1) {
                 AscendC::DataCopy<int32_t>(rankGMTensor,
@@ -1900,10 +1905,10 @@ public:
     {
         auto status = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
         AscendC::GlobalTensor<int32_t> windowStatus;
-        windowStatus.SetGlobalBuffer((__gm__ int32_t *)GetWindStateAddrByRankId(epRankId));
+        windowStatus.SetGlobalBuffer((__gm__ int32_t *)GetCountBaseAddrByRankId(epRankId));
         const AscendC::DataCopyParams copyParams{static_cast<uint16_t>(expertCntUp), 1U,
             static_cast<uint16_t>(stateOffset / UB_BLOCK_SIZE - 1), 0U};
-        const int32_t expectedFlag = state == 0 ? 0x3F800000 : 0;
+        const int32_t expectedFlag = countFlag;
         uint32_t readyPrefix = 0;
         // GetCumSumLegacy reads this same snapshot. Sum of the flag words can return NaN, and NaN
         // passes an out-of-range check because both comparisons are false, so a core would build its
@@ -2013,16 +2018,15 @@ public:
                CEIL_UP(UB_BLOCK_SIZE * 8) + CEIL_UP(UB_BLOCK_SIZE);
     }
 
-    // The bucket flag word is 0x3F800000 (float 1.0) on one launch and 0 on the next, so a stale
-    // value left by the previous launch can never pass for complete.
+    // Each bank alternates between FP32 1.0 and 0.0 on successive uses, two launches apart.
     CATLASS_DEVICE
     void WaitLocalExpertArrival(int64_t ubOffset)
     {
-        const int32_t expectedFlag = (state == 0) ? 0x3F800000 : 0;
+        const int32_t expectedFlag = countFlag;
         const uint32_t group = recvCoreIdx;
         auto statusTensor = resource.ubBuf.template GetBufferByByte<int32_t>(ubOffset);
         AscendC::GlobalTensor<int32_t> windowInstatusFp32Tensor_;
-        windowInstatusFp32Tensor_.SetGlobalBuffer((__gm__ int32_t *)GetWindStateAddrByRankId(epRankId));
+        windowInstatusFp32Tensor_.SetGlobalBuffer((__gm__ int32_t *)GetCountBaseAddrByRankId(epRankId));
         // epRankSize bucket heads, 32B each, stateOffset / UB_BLOCK_SIZE - 1 blocks apart.
         AscendC::DataCopyParams intriParams{static_cast<uint16_t>(epRankSize), 1,
                                             static_cast<uint16_t>(stateOffset / UB_BLOCK_SIZE - 1), 0};
@@ -2158,7 +2162,7 @@ public:
     void PublishExpertReadyFlags(int64_t ubOffset)
     {
         const uint32_t group = recvCoreIdx;
-        const int32_t publishFlag = (state == 0) ? 1 : 2;
+        const int32_t publishFlag = prefixReadyFlag;
         AscendC::GlobalTensor<int32_t> flagTensor;
         flagTensor.SetGlobalBuffer((__gm__ int32_t *)(statusDataSpaceGm + Cam::FdmRecvState::FLAG_BASE),
                                    RECV_PREFIX_MAX_GROUPS * RECV_PERFLAG_GROUP_INTS);
@@ -2221,7 +2225,7 @@ public:
             int32_t selfTotal = ownPrefixTotal;
             return selfTotal;
         }
-        const int32_t publishFlag = (state == 0) ? 1 : 2;
+        const int32_t publishFlag = prefixReadyFlag;
         // This core's own flag word: no two waiters share an address.
         const uint32_t flagByteOffset = group * Cam::FdmRecvState::GROUP_BYTES +
                                         recvCoreIdx * Cam::FdmRecvState::SLOT_BYTES;
@@ -3141,17 +3145,19 @@ public:
         GM_ADDR statusSpaceGm_ = GetWindStateAddrByRankId(epRankId);
         AscendC::GlobalTensor<int32_t> selfStatusTensor;
         selfStatusTensor.SetGlobalBuffer((__gm__ int32_t *)(statusSpaceGm_ + SELF_STATE_OFFSET));
-        // One 512B line per core. A scalar flush here cleans and invalidates a whole line, and at the
-        // old 128B stride four cores shared one, so they took turns evicting each other's words. The
-        // stride is the only thing that changes; the slot still only uses its first word, and the DMA
-        // still moves a single 32B block, so neither the value nor the flip cadence moves with it.
-        state = LoadStateSlotByDma(selfStatusTensor, aivIdx * SELF_STATE_SLOT_INTS);
-        sumTarget = state == 0 ? 1.0f : 0.0f;
-        tokenFlag = state == 0 ? TOKEN_FLAG_1 : TOKEN_FLAG_2;
+        // A rank with no remote routes can publish N+1 while a peer still reads N. Reusing
+        // the bank at N+2 requires that peer's N+1 counts, so its N reads have completed.
+        // Both banks start at zero. Each first expects 1.0f, then flips on every reuse.
+        // Local prefix flags still alternate on every launch, including empty batches.
+        const uint32_t stateIndex = aivIdx * SELF_STATE_SLOT_INTS;
+        const uint32_t phase = static_cast<uint32_t>(LoadStateSlotByDma(selfStatusTensor, stateIndex)) & 3U;
+        countBankOffset = (phase & 1U) * COUNT_BANK_STRIDE;
+        countFlag = (phase & 2U) == 0 ? 0x3F800000 : 0;
+        prefixReadyFlag = (phase & 1U) == 0 ? 1 : 2;
         // aicore forbids an explicit unsigned-to-float cast. Multiplying by a float constant does the
         // conversion implicitly, which is the same reason the reference implementation writes it this way.
         blockFlagSum = 1.0f * static_cast<int32_t>(blockCntPerToken);
-        StoreStateSlotByDma(selfStatusTensor, aivIdx * SELF_STATE_SLOT_INTS, state == 0 ? 0x3F800000 : 0);
+        StoreStateSlotByDma(selfStatusTensor, stateIndex, static_cast<int32_t>((phase + 1U) & 3U));
     }
 
     CATLASS_DEVICE
@@ -3293,13 +3299,13 @@ private:
     uint32_t tokenLength{0};
 
     // state info
-    int32_t tokenFlag{0};    // token flag
     float blockFlagSum{0.0f};  // blockCntPerToken: one token's fully-arrived sum
     int32_t vToCFlag{0};     // cv flag, decided by cvDataState
     int32_t dataState{0};    // data space state
     int32_t cvDataState{0};  // cv flag state
-    int32_t state{0};        // count flag state
-    float sumTarget{0.0};
+    uint32_t countBankOffset{0};
+    int32_t countFlag{0};       // FP32 bit pattern of the inter-rank count flag
+    int32_t prefixReadyFlag{0}; // local receive-prefix publication
 
     // memory info
     __gm__ HcclOpResParam *winContext_;
