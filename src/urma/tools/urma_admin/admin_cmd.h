@@ -46,28 +46,6 @@ typedef struct admin_cmd_query_stats {
     admin_stats_t out;
 } admin_cmd_query_stats_t;
 
-typedef struct admin_stats_show_ctx {
-    admin_stats_t stats;
-    int ret;
-    bool received;
-} admin_stats_show_ctx_t;
-
-typedef struct admin_cmd_query_res {
-    struct {
-        char dev_name[URMA_MAX_NAME];
-        uint32_t type;
-        uint32_t key;
-        uint32_t key_ext;
-        uint32_t key_cnt;
-        bool query_cnt;
-    } in;
-    struct {
-        uint64_t addr;
-        uint32_t len;
-        uint64_t save_ptr; /* save ubcore address for second ioctl */
-    } out;
-} admin_cmd_query_res_t;
-
 typedef struct admin_core_cmd_update_eid {
     struct {
         char dev_name[URMA_MAX_NAME];
@@ -114,12 +92,6 @@ typedef struct admin_core_cmd_topo_bonding_dev {
         admin_urma_topo_bonding_dev_t bonding_dev;
     } out;
 } admin_core_cmd_topo_bonding_dev_t;
-
-typedef struct admin_show_physical_dev_ctx {
-    admin_urma_topo_bonding_dev_t bonding_dev;
-    int ret;
-    bool received;
-} admin_show_physical_dev_ctx_t;
 
 typedef struct admin_core_cmd_sl_info {
     struct {
@@ -188,16 +160,6 @@ typedef union admin_tp_handle {
     uint64_t value;
 } admin_tp_handle_t;
 
-#define UBCORE_GENL_FAMILY_NAME    "UBCORE_GENL"
-#define UBAGG_GENL_FAMILY_NAME     "UBAGG_GENL"
-#define GENL_FAMILY_VERSION  1
-
-typedef enum genl_family_enum {
-    UBCORE_GENL,
-    UBAGG_GENL,
-    GENL_FAMILY_COUNT
-} genl_family_t;
-
 enum {
     UBCORE_ATTR_UNSPEC,
     UBCORE_HDR_COMMAND,
@@ -207,7 +169,14 @@ enum {
     UBCORE_ATTR_DEV_NAME,
     UBCORE_ATTR_NS_FD,
     UBCORE_ATTR_EID_IDX,
-    UBCORE_ATTR_EID = 15,
+    UBCORE_MSG_SEQ,
+    UBCORE_MSG_TYPE,
+    UBCORE_TRANSPORT_TYPE,
+    UBCORE_SRC_ID,
+    UBCORE_DST_ID,
+    UBCORE_PAYLOAD_DATA,
+    UBCORE_UPDATE_EID_RET,
+    UBCORE_ATTR_EID,
     UBCORE_ATTR_MAIN_UE_EID,
     UBCORE_ATTR_EID_NUM,
     UBCORE_ATTR_EID_LIST,
@@ -226,7 +195,7 @@ enum {
     UBCORE_ATTR_NPU_ID,
     UBCORE_ATTR_LOG_LEVEL,
     UBCORE_ATTR_RATELIMIT_BURST,
-    UBCORE_ATTR_AFTER_LAST
+    UBCORE_ATTR_AFTER_LAST,
 };
 
 typedef enum ubagg_genl_attr {
@@ -329,8 +298,6 @@ typedef struct admin_show_system_ctx {
     uint8_t eid_ns_mode;
     bool has_dev_ns_mode;
     bool has_eid_ns_mode;
-    bool found;
-    int ret;
 } admin_show_system_ctx_t;
 
 bool is_ubc(const char *dev_name);

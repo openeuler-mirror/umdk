@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MIT
  * Copyright (c) Huawei Technologies Co., Ltd. 2023-2025. All rights reserved.
- * Description: netlink header file for urma_admin
+ * Description: netlink implementation for urma_admin
  * Author: Yan Fangfang
  * Create: 2023-12-07
  * Note:
@@ -13,134 +13,30 @@
 #include <netlink/genl/genl.h>
 #include <netlink/netlink.h>
 #include <netlink/socket.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
-
-#include "urma_cmd.h"
-#include "urma_types.h"
-
-#include "admin_cmd.h"
+#include <string.h>
 
 #include "admin_netlink.h"
 
-static struct nl_sock *sock = NULL;
-static int genl_id = 0;
+#define UBCORE_GENL_FAMILY_NAME "UBCORE_GENL"
+#define UBAGG_GENL_FAMILY_NAME  "UBAGG_GENL"
+#define GENL_FAMILY_VERSION     1
 
-static struct nl_sock *sock_ubagg = NULL;
-static int genl_id_ubagg = 0;
-
-typedef struct genl_info {
-    genl_family_t genl_family;
-    struct nl_sock **sock_ptr;
-    int *genl_id_ptr;
+typedef struct admin_nl_ctx {
     const char *family_name;
-} genl_info_t;
+    struct nl_sock *sock;
+    int genl_id;
+} admin_nl_ctx_t;
 
-static const genl_info_t genl_info_table[GENL_FAMILY_COUNT] = {
-    { UBCORE_GENL, &sock,       &genl_id,       UBCORE_GENL_FAMILY_NAME },
-    { UBAGG_GENL,  &sock_ubagg, &genl_id_ubagg, UBAGG_GENL_FAMILY_NAME  },
+static admin_nl_ctx_t g_nl_ctx[GENL_FAMILY_COUNT] = {
+    [UBCORE_GENL] = {.family_name = UBCORE_GENL_FAMILY_NAME},
+    [UBAGG_GENL] = {.family_name = UBAGG_GENL_FAMILY_NAME},
 };
 
-static struct nl_sock *get_nl_sock_by_family(genl_family_t family)
+static int admin_nl_open(admin_nl_ctx_t *ctx)
 {
-    if (family >= GENL_FAMILY_COUNT || family < 0) {
-        return NULL;
-    }
-    return *genl_info_table[family].sock_ptr;
-}
-
-static int get_genl_id_by_family(genl_family_t family)
-{
-    if (family >= GENL_FAMILY_COUNT || family < 0) {
-        return -1;
-    }
-    return *genl_info_table[family].genl_id_ptr;
-}
-
-static int init_sock_and_genl_id(genl_family_t family);
-
-static int admin_nl_set_auto_ack(genl_family_t family, bool enable)
-{
-    int ret = init_sock_and_genl_id(family);
-    if (ret != 0) {
-        return ret;
-    }
-
-    struct nl_sock *target_sock = get_nl_sock_by_family(family);
-    if (target_sock == NULL) {
-        printf("Invalid sock\n");
-        return -EINVAL;
-    }
-
-    if (enable) {
-        nl_socket_enable_auto_ack(target_sock);
-    } else {
-        nl_socket_disable_auto_ack(target_sock);
-    }
-    return 0;
-}
-
-int admin_nl_disable_auto_ack(genl_family_t family)
-{
-    return admin_nl_set_auto_ack(family, false);
-}
-
-int admin_nl_enable_auto_ack(genl_family_t family)
-{
-    return admin_nl_set_auto_ack(family, true);
-}
-
-static int admin_nl_recv_msg_inner(int (*cb)(struct nl_msg *msg, void *arg),
-    void *arg, int silent_errno, genl_family_t family)
-{
-    int ret;
-
-    ret = init_sock_and_genl_id(family);
-    if (ret != 0) {
-        return ret;
-    }
-
-    struct nl_sock *target_sock = get_nl_sock_by_family(family);
-    if (target_sock == NULL) {
-        printf("Invalid sock\n");
-        return -EINVAL;
-    }
-
-    ret = nl_socket_modify_cb(target_sock, NL_CB_MSG_IN, NL_CB_CUSTOM, cb, arg);
-    if (ret < 0) {
-        printf("Failed to set netlink callback, ret:%d\n", ret);
-        return ret;
-    }
-
-    ret = nl_recvmsgs_default(target_sock);
-    if (ret < 0) {
-        if (!(silent_errno != 0 && ret == silent_errno)) {
-            printf("Failed to recv netlink msg, ret:%d\n", ret);
-        }
-        return ret;
-    }
-
-    ret = nl_socket_modify_cb(target_sock, NL_CB_MSG_IN, NL_CB_CUSTOM, NULL, arg);
-    if (ret < 0) {
-        printf("Failed to reset netlink callback, ret:%d\n", ret);
-        return ret;
-    }
-
-    return 0;
-}
-
-static int init_sock_and_genl_id(genl_family_t family)
-{
-    if (family >= GENL_FAMILY_COUNT || family < 0) {
-        printf("Invalid family\n");
-        return -EINVAL;
-    }
-    const genl_info_t *info = &genl_info_table[family];
-    if (*info->sock_ptr != NULL) {
-        return 0;
-    }
-
     struct nl_sock *new_sock = nl_socket_alloc();
     if (new_sock == NULL) {
         printf("Failed to allocate netlink socket\n");
@@ -149,133 +45,238 @@ static int init_sock_and_genl_id(genl_family_t family)
 
     int ret = genl_connect(new_sock);
     if (ret < 0) {
-        printf("Failed to connect netlink socket for \"%s\", ret=%d\n", info->family_name, ret);
-        goto free_sock;
-    }
-
-    ret = genl_ctrl_resolve(new_sock, info->family_name);
-    if (ret < 0) {
-        printf("Resolving of \"%s\" failed, ret=%d\n", info->family_name, ret);
-        goto close_sock;
-    }
-    *info->genl_id_ptr = ret;
-    *info->sock_ptr = new_sock;
-    return 0;
-
-close_sock:
-    nl_close(new_sock);
-free_sock:
-    nl_socket_free(new_sock);
-    return ret;
-}
-
-int admin_nl_send_msg(struct nl_msg *msg, genl_family_t family)
-{
-    int ret;
-
-    ret = init_sock_and_genl_id(family);
-    if (ret != 0) {
+        printf("Failed to connect netlink socket for \"%s\", ret=%d\n", ctx->family_name, ret);
+        nl_socket_free(new_sock);
         return ret;
     }
 
-    struct nl_sock *target_sock = get_nl_sock_by_family(family);
-    if (target_sock == NULL) {
-        printf("Invalid sock\n");
+    ret = genl_ctrl_resolve(new_sock, ctx->family_name);
+    if (ret <= 0) {
+        printf("Resolving of \"%s\" failed, ret=%d\n", ctx->family_name, ret);
+        nl_socket_free(new_sock);
+        if (ret == -NLE_OBJ_NOTFOUND) {
+            return -EAFNOSUPPORT;
+        }
+        return ret < 0 ? ret : -EINVAL;
+    }
+    ctx->genl_id = ret;
+    ctx->sock = new_sock;
+    return 0;
+}
+
+static int admin_nl_get_ctx(genl_family_t family, admin_nl_ctx_t **ctx)
+{
+    if (family >= GENL_FAMILY_COUNT || family < 0) {
+        printf("Invalid family\n");
         return -EINVAL;
     }
-
-    ret = nl_send_auto(target_sock, msg);
-    if (ret < 0) {
-        printf("Failed to send netlink msg, ret:%d\n", ret);
-        return ret;
-    }
-    return 0;
+    *ctx = &g_nl_ctx[family];
+    return (*ctx)->sock == NULL ? admin_nl_open(*ctx) : 0;
 }
 
-int admin_nl_recv_msg(int (*cb)(struct nl_msg *msg, void *arg), void *arg, genl_family_t family)
+static struct nl_msg *admin_nl_new_msg(int genl_id, uint8_t cmd)
 {
-    return admin_nl_recv_msg_inner(cb, arg, 0, family);
-}
-
-int admin_nl_send_recv_msg(struct nl_msg *msg, int (*cb)(struct nl_msg *msg, void *arg),
-    void *arg, genl_family_t family)
-{
-    int ret;
-
-    ret = admin_nl_send_msg(msg, family);
-    if (ret != 0) {
-        return ret;
-    }
-
-    ret = admin_nl_recv_msg(cb, arg, family);
-    if (ret != 0) {
-        return ret;
-    }
-
-    return 0;
-}
-
-static int nl_default_cb(struct nl_msg *msg, void *arg)
-{
-    (void)msg;
-    (void)arg;
-    return NL_OK;
-}
-
-int admin_nl_send_recv_msg_default(struct nl_msg *msg, genl_family_t family)
-{
-    return admin_nl_send_recv_msg(msg, nl_default_cb, NULL, family);
-}
-
-int admin_nl_send_recv_msg_default_silent_errno(struct nl_msg *msg,
-    int silent_errno, genl_family_t family)
-{
-    int ret;
-
-    ret = admin_nl_send_msg(msg, family);
-    if (ret != 0) {
-        return ret;
-    }
-    return admin_nl_recv_msg_inner(nl_default_cb, NULL, silent_errno, family);
-}
-
-int admin_nl_send_recv_msg_default_silent_notfound(struct nl_msg *msg, genl_family_t family)
-{
-    return admin_nl_send_recv_msg_default_silent_errno(msg, -NLE_OBJ_NOTFOUND, family);
-}
-
-struct nl_msg *admin_nl_alloc_msg(uint8_t cmd, int flags, genl_family_t family)
-{
-    int ret;
-
-    ret = init_sock_and_genl_id(family);
-    if (ret != 0) {
-        return NULL;
-    }
-
     struct nl_msg *msg = nlmsg_alloc();
     if (msg == NULL) {
         printf("Failed to allocate netlink message\n");
         return NULL;
     }
-
-    int target_genl_id = get_genl_id_by_family(family);
-    if (target_genl_id <= 0) {
-        printf("Invalid genl_id\n");
-        return NULL;
-    }
-
-    void *msg_hdr = genlmsg_put(msg, NL_AUTO_PORT, NL_AUTO_SEQ, target_genl_id, 0, flags, cmd, GENL_FAMILY_VERSION);
-    if (msg_hdr == NULL) {
+    if (genlmsg_put(msg, NL_AUTO_PORT, NL_AUTO_SEQ, genl_id, 0, 0, cmd, GENL_FAMILY_VERSION) == NULL) {
         printf("Failed to put genl header\n");
         nlmsg_free(msg);
         return NULL;
     }
-
     return msg;
-};
+}
 
-void admin_nl_free_msg(struct nl_msg *msg)
+int admin_nl_parse_attr_table(struct nl_msg *msg, struct nlattr **attrs, int max_attr)
 {
+    return genlmsg_parse(nlmsg_hdr(msg), 0, attrs, max_attr, NULL);
+}
+
+int admin_nl_get_attr_list(struct nl_msg *msg, struct nlattr **head)
+{
+    struct genlmsghdr *hdr = genlmsg_hdr(nlmsg_hdr(msg));
+    int len = genlmsg_attrlen(hdr, 0);
+
+    *head = genlmsg_attrdata(hdr, 0);
+    if (len != 0 && !nla_ok(*head, len)) {
+        return -EINVAL;
+    }
+    return len;
+}
+
+int admin_nl_get_binary(struct nl_msg *msg, int attr, void *out, size_t len)
+{
+    struct nlattr *value = nlmsg_find_attr(nlmsg_hdr(msg), GENL_HDRLEN, attr);
+    if (value == NULL || (size_t)nla_len(value) != len) {
+        return -EINVAL;
+    }
+    memcpy(out, nla_data(value), len);
+    return NL_OK;
+}
+
+typedef enum admin_nl_mode {
+    ADMIN_NL_ACK,
+    ADMIN_NL_REPLY,
+    ADMIN_NL_DUMP,
+} admin_nl_mode_t;
+
+typedef struct admin_nl_request {
+    admin_nl_mode_t mode;
+    int genl_id;
+    nl_recvmsg_msg_cb_t cb;
+    void *arg;
+    bool received;
+    bool done;
+} admin_nl_request_t;
+
+static int admin_nl_valid(struct nl_msg *msg, void *arg)
+{
+    admin_nl_request_t *req = arg;
+    struct nlmsghdr *hdr = nlmsg_hdr(msg);
+
+    if (req->cb == NULL) {
+        return NL_OK;
+    }
+    if (hdr->nlmsg_type != req->genl_id) {
+        return -NLE_MSGTYPE_NOSUPPORT;
+    }
+    if (!genlmsg_valid_hdr(hdr, 0)) {
+        return -NLE_MSG_TOOSHORT;
+    }
+    req->received = true;
+    int ret = req->cb(msg, req->arg);
+    /* Stop delivering data, but drain the ACK or DONE even in the same datagram. */
+    if (req->mode == ADMIN_NL_REPLY || ret == NL_STOP) {
+        req->cb = NULL;
+    }
+    return ret == NL_STOP ? NL_OK : ret;
+}
+
+static int admin_nl_ack(struct nl_msg *msg, void *arg)
+{
+    admin_nl_request_t *req = arg;
+    if (req->mode != ADMIN_NL_DUMP) {
+        req->done = true;
+    }
+    return NL_OK;
+}
+
+static int admin_nl_finish(struct nl_msg *msg, void *arg)
+{
+    admin_nl_request_t *req = arg;
+    struct nlmsghdr *hdr = nlmsg_hdr(msg);
+    int status;
+
+    if (req->mode != ADMIN_NL_DUMP) {
+        return -NLE_INVAL;
+    }
+    /* NLMSG_DONE may carry a negative errno followed by extended ACK attributes. */
+    if (nlmsg_datalen(hdr) != 0) {
+        if (nlmsg_datalen(hdr) < (int)sizeof(status)) {
+            return -NLE_MSG_TOOSHORT;
+        }
+        memcpy(&status, nlmsg_data(hdr), sizeof(status));
+        if (status < 0) {
+            return status;
+        }
+    }
+    req->done = true;
+    return NL_OK;
+}
+
+static int admin_nl_exchange(admin_nl_ctx_t *ctx, struct nl_msg *msg, admin_nl_mode_t mode,
+                             nl_recvmsg_msg_cb_t cb, void *arg)
+{
+    admin_nl_request_t req = {
+        .mode = mode,
+        .genl_id = ctx->genl_id,
+        .cb = cb,
+        .arg = arg,
+    };
+    struct nl_cb *callbacks = nl_cb_alloc(NL_CB_DEFAULT);
+    if (callbacks == NULL) {
+        return -ENOMEM;
+    }
+    int ret;
+    if ((ret = nl_cb_set(callbacks, NL_CB_VALID, NL_CB_CUSTOM, admin_nl_valid, &req)) < 0 ||
+        (ret = nl_cb_set(callbacks, NL_CB_ACK, NL_CB_CUSTOM, admin_nl_ack, &req)) < 0 ||
+        (ret = nl_cb_set(callbacks, NL_CB_FINISH, NL_CB_CUSTOM, admin_nl_finish, &req)) < 0) {
+        printf("Failed to set netlink callback, ret:%d\n", ret);
+        goto out;
+    }
+    if (mode == ADMIN_NL_DUMP) {
+        nlmsg_hdr(msg)->nlmsg_flags |= NLM_F_DUMP;
+        nl_socket_disable_auto_ack(ctx->sock);
+    }
+    ret = nl_send_auto(ctx->sock, msg);
+    if (mode == ADMIN_NL_DUMP) {
+        nl_socket_enable_auto_ack(ctx->sock);
+    }
+    if (ret < 0) {
+        printf("Failed to send netlink msg, ret:%d\n", ret);
+        goto reset;
+    }
+    /* libnl checks the sequence and translates NLMSG_ERROR and interrupted dumps. */
+    while (!req.done) {
+        ret = nl_recvmsgs(ctx->sock, callbacks);
+        if (ret < 0) {
+            printf("Failed to recv netlink msg, ret:%d\n", ret);
+            goto reset;
+        }
+    }
+    ret = mode == ADMIN_NL_REPLY && !req.received ? -ENODATA : 0;
+    goto out;
+
+reset:
+    /* A failed exchange may leave unread records or an unmatched sequence. */
+    nl_socket_free(ctx->sock);
+    ctx->sock = NULL;
+out:
+    nl_cb_put(callbacks);
+    return ret;
+}
+
+static int admin_nl_request(genl_family_t family, uint8_t cmd, admin_nl_mode_t mode,
+                            admin_nl_prepare_cb_t prepare, const void *data, nl_recvmsg_msg_cb_t cb, void *arg)
+{
+    admin_nl_ctx_t *ctx;
+    if (mode != ADMIN_NL_ACK && cb == NULL) {
+        return -EINVAL;
+    }
+    int ret = admin_nl_get_ctx(family, &ctx);
+    if (ret != 0) {
+        return ret;
+    }
+
+    struct nl_msg *msg = admin_nl_new_msg(ctx->genl_id, cmd);
+    if (msg == NULL) {
+        return -ENOMEM;
+    }
+    if (prepare != NULL) {
+        ret = prepare(msg, data);
+    }
+    if (ret == 0) {
+        ret = admin_nl_exchange(ctx, msg, mode, cb, arg);
+    }
     nlmsg_free(msg);
-};
+    return ret;
+}
+
+int admin_nl_send_and_wait_ack(genl_family_t family, uint8_t cmd, admin_nl_prepare_cb_t prepare, const void *data)
+{
+    return admin_nl_request(family, cmd, ADMIN_NL_ACK, prepare, data, NULL, NULL);
+}
+
+int admin_nl_send_and_recv(genl_family_t family, uint8_t cmd, admin_nl_prepare_cb_t prepare, const void *data,
+                           nl_recvmsg_msg_cb_t cb, void *arg)
+{
+    return admin_nl_request(family, cmd, ADMIN_NL_REPLY, prepare, data, cb, arg);
+}
+
+int admin_nl_send_and_dump(genl_family_t family, uint8_t cmd, admin_nl_prepare_cb_t prepare, const void *data,
+                           nl_recvmsg_msg_cb_t cb, void *arg)
+{
+    return admin_nl_request(family, cmd, ADMIN_NL_DUMP, prepare, data, cb, arg);
+}

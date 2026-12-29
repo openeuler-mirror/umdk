@@ -9,8 +9,6 @@
  */
 
 #include <errno.h>
-#include <netlink/attr.h>
-#include <netlink/genl/genl.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,12 +109,6 @@ static const char *const ub_perf_type_names[ADMIN_PERF_RECORD_TYPE_MAX] = {
     [PERF_UB_DESTROY_JFC] = "UB_DESTROY_JFC",
 };
 
-typedef struct admin_perf_show_ctx {
-    admin_core_latency_stat_t stat;
-    int ret;
-    bool received;
-} admin_perf_show_ctx_t;
-
 static int cmd_perf_usage(admin_config_t *cfg)
 {
     (void)cfg;
@@ -136,14 +128,7 @@ static int cmd_perf_usage(admin_config_t *cfg)
 static int cmd_perf_start(admin_config_t *cfg)
 {
     (void)cfg;
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_PERF_START, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        printf("Failed to allocate netlink message\n");
-        return -ENOMEM;
-    }
-
-    int ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
+    int ret = admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_PERF_START, NULL, NULL);
     if (ret != 0) {
         printf("Failed to start perf, ret: %d\n", ret);
         return ret;
@@ -156,14 +141,7 @@ static int cmd_perf_start(admin_config_t *cfg)
 static int cmd_perf_stop(admin_config_t *cfg)
 {
     (void)cfg;
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_PERF_STOP, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        printf("Failed to allocate netlink message\n");
-        return -ENOMEM;
-    }
-
-    int ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
+    int ret = admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_PERF_STOP, NULL, NULL);
     if (ret != 0) {
         printf("Failed to stop perf, ret: %d\n", ret);
         return ret;
@@ -261,30 +239,12 @@ static void cmd_perf_print_stat(const admin_core_latency_stat_t *stat)
 
 static int cmd_perf_show_cb(struct nl_msg *msg, void *arg)
 {
-    struct nlmsghdr *hdr = nlmsg_hdr(msg);
-    struct genlmsghdr *genlhdr = genlmsg_hdr(hdr);
     struct nlattr *attrs[UBCORE_ATTR_AFTER_LAST] = {0};
-    admin_perf_show_ctx_t *ctx = (admin_perf_show_ctx_t *)arg;
-    struct nlattr *attr;
-    int ret;
-
-    ret = nla_parse(attrs, UBCORE_ATTR_AFTER_LAST - 1,
-                    genlmsg_attrdata(genlhdr, 0),
-                    genlmsg_attrlen(genlhdr, 0), NULL);
+    int ret = admin_nl_parse_attr_table(msg, attrs, UBCORE_ATTR_AFTER_LAST - 1);
     if (ret != 0) {
-        ctx->ret = ret;
-        return NL_STOP;
+        return ret;
     }
-
-    attr = attrs[UBCORE_ATTR_PERF_STAT];
-    ret = cmd_perf_decode_stat(attr, &ctx->stat);
-    if (ret != 0) {
-        ctx->ret = ret;
-        return NL_STOP;
-    }
-    ctx->received = true;
-
-    return NL_STOP;
+    return cmd_perf_decode_stat(attrs[UBCORE_ATTR_PERF_STAT], arg);
 }
 
 static void cmd_perf_print_jfce_cnt(void)
@@ -312,24 +272,16 @@ static void cmd_perf_print_jfce_cnt(void)
 static int cmd_perf_show(admin_config_t *cfg)
 {
     (void)cfg;
-    admin_perf_show_ctx_t ctx = {0};
+    admin_core_latency_stat_t stat = {0};
 
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_PERF_SHOW, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        printf("Failed to allocate netlink message\n");
-        return -ENOMEM;
-    }
-
-    int ret = admin_nl_send_recv_msg(msg, cmd_perf_show_cb, &ctx, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-    if (ret != 0 || ctx.ret != 0 || !ctx.received) {
-        ret = (ret != 0) ? ret : (ctx.ret != 0 ? ctx.ret : -ENODATA);
+    int ret = admin_nl_send_and_recv(UBCORE_GENL, URMA_CORE_PERF_SHOW, NULL, NULL, cmd_perf_show_cb, &stat);
+    if (ret != 0) {
         printf("Failed to show perf, ret: %d\n", ret);
         return ret;
     }
 
-    printf("\n[Kernel DFX Statistics] version: %u\n", ctx.stat.version);
-    cmd_perf_print_stat(&ctx.stat);
+    printf("\n[Kernel DFX Statistics] version: %u\n", stat.version);
+    cmd_perf_print_stat(&stat);
 
     cmd_perf_print_jfce_cnt();
 

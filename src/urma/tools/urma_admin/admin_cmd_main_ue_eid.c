@@ -9,38 +9,18 @@
  */
 
 #include <errno.h>
-#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <netlink/attr.h>
 #include <netlink/errno.h>
-#include <netlink/genl/ctrl.h>
-#include <netlink/genl/genl.h>
-#include <netlink/handlers.h>
-#include <netlink/netlink.h>
-#include <netlink/socket.h>
 
 #include "ub_util.h"
 
 #include "admin_cmd.h"
 #include "admin_netlink.h"
-
-typedef enum admin_main_ue_eid_reply_type {
-    ADMIN_MAIN_UE_EID_REPLY_LOOKUP,
-    ADMIN_MAIN_UE_EID_REPLY_STATUS,
-} admin_main_ue_eid_reply_type_t;
-
-typedef struct admin_main_ue_eid_reply_ctx {
-    admin_main_ue_eid_reply_type_t type;
-    urma_eid_t main_ue_eid;
-    int status;
-    bool found;
-    int ret;
-} admin_main_ue_eid_reply_ctx_t;
 
 static bool admin_main_ue_eid_is_zero(const urma_eid_t *eid)
 {
@@ -80,289 +60,69 @@ static bool admin_main_ue_eid_is_not_found(int ret)
     return ret == -ENOENT || ret == -NLE_OBJ_NOTFOUND;
 }
 
-static int admin_main_ue_eid_put_binary(struct nl_msg *msg, int attr,
-                                        const uint8_t *data, size_t len)
-{
-    int ret;
-
-    if (len > INT_MAX) {
-        printf("Binary attribute %d is too long, len: %zu\n", attr, len);
-        return -EINVAL;
-    }
-
-    ret = nla_put(msg, attr, (int)len, data);
-    if (ret != 0) {
-        printf("Failed to put binary attribute %d, ret: %d\n", attr, ret);
-    }
-    return ret;
-}
-
 static int admin_main_ue_eid_put_eid(struct nl_msg *msg, int attr,
                                      const urma_eid_t *eid)
 {
-    return admin_main_ue_eid_put_binary(msg, attr, eid->raw, sizeof(*eid));
+    return admin_nl_put_binary(msg, attr, eid->raw, sizeof(*eid));
+}
+
+static int admin_main_ue_eid_prepare(struct nl_msg *msg, const void *eid)
+{
+    return admin_main_ue_eid_put_eid(msg, UBCORE_ATTR_EID, eid);
 }
 
 static int admin_main_ue_eid_send_eid_cmd(uint8_t cmd, const urma_eid_t *eid)
 {
-    struct nl_msg *msg = admin_nl_alloc_msg(cmd, 0, UBCORE_GENL);
+    return admin_nl_send_and_wait_ack(UBCORE_GENL, cmd, admin_main_ue_eid_prepare, eid);
+}
+
+typedef struct admin_main_ue_eid_pair {
+    const urma_eid_t *eid;
+    const urma_eid_t *main_ue_eid;
+} admin_main_ue_eid_pair_t;
+
+static int admin_main_ue_eid_insert_prepare(struct nl_msg *msg, const void *data)
+{
+    const admin_main_ue_eid_pair_t *pair = data;
     int ret;
 
-    if (msg == NULL) {
-        return -ENOMEM;
+    if ((ret = admin_main_ue_eid_put_eid(msg, UBCORE_ATTR_EID, pair->eid)) != 0 ||
+        (ret = admin_main_ue_eid_put_eid(msg, UBCORE_ATTR_MAIN_UE_EID, pair->main_ue_eid)) != 0) {
+        return ret;
     }
-
-    ret = admin_main_ue_eid_put_eid(msg, UBCORE_ATTR_EID, eid);
-    if (ret == 0) {
-        ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    }
-
-    admin_nl_free_msg(msg);
-    return ret;
+    return 0;
 }
 
 static int admin_main_ue_eid_insert(const urma_eid_t *eid,
                                     const urma_eid_t *main_ue_eid)
 {
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_ADMIN_INSERT_MAIN_UE_EID, 0, UBCORE_GENL);
-    int ret;
-
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    ret = admin_main_ue_eid_put_eid(msg, UBCORE_ATTR_EID, eid);
-    if (ret == 0) {
-        ret = admin_main_ue_eid_put_eid(msg, UBCORE_ATTR_MAIN_UE_EID,
-                                        main_ue_eid);
-    }
-    if (ret == 0) {
-        ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    }
-
-    admin_nl_free_msg(msg);
-    return ret;
+    const admin_main_ue_eid_pair_t pair = { .eid = eid, .main_ue_eid = main_ue_eid };
+    return admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_ADMIN_INSERT_MAIN_UE_EID,
+                                      admin_main_ue_eid_insert_prepare, &pair);
 }
 
-static int admin_main_ue_eid_reply_cb(struct nl_msg *msg, void *arg)
+static int admin_main_ue_eid_lookup_cb(struct nl_msg *msg, void *arg)
 {
-    struct nlmsghdr *hdr = nlmsg_hdr(msg);
-    struct genlmsghdr *genlhdr = genlmsg_hdr(hdr);
-    struct nlattr *attrs[UBCORE_ATTR_AFTER_LAST] = {0};
-    admin_main_ue_eid_reply_ctx_t *ctx = arg;
-    struct nlattr *attr;
-    int ret;
-
-    if (ctx == NULL) {
-        return NL_OK;
-    }
-
-    ret = nla_parse(attrs, UBCORE_ATTR_AFTER_LAST - 1,
-                    genlmsg_attrdata(genlhdr, 0),
-                    genlmsg_attrlen(genlhdr, 0), NULL);
-    if (ret != 0) {
-        ctx->ret = ret;
-        return NL_STOP;
-    }
-
-    if (ctx->type == ADMIN_MAIN_UE_EID_REPLY_LOOKUP) {
-        attr = attrs[UBCORE_ATTR_MAIN_UE_EID];
-        if (attr == NULL || nla_len(attr) != sizeof(ctx->main_ue_eid)) {
-            ctx->ret = -EINVAL;
-            return NL_STOP;
-        }
-        (void)memcpy(&ctx->main_ue_eid, nla_data(attr),
-                     sizeof(ctx->main_ue_eid));
-    } else {
-        attr = attrs[UBCORE_ATTR_STATUS];
-        if (attr == NULL || nla_len(attr) != sizeof(int32_t)) {
-            ctx->ret = -EINVAL;
-            return NL_STOP;
-        }
-        ctx->status = nla_get_s32(attr);
-    }
-
-    ctx->found = true;
-    return NL_STOP;
+    return admin_nl_get_binary(msg, UBCORE_ATTR_MAIN_UE_EID, arg, sizeof(urma_eid_t));
 }
 
-static int admin_main_ue_eid_open_sock(struct nl_sock **sock, int *genl_id)
+static int admin_main_ue_eid_lookup(const urma_eid_t *eid, urma_eid_t *main_ue_eid)
 {
-    struct nl_sock *new_sock = nl_socket_alloc();
-    int ret;
-
-    if (new_sock == NULL) {
-        printf("Failed to allocate netlink socket\n");
-        return -ENOMEM;
-    }
-
-    ret = genl_connect(new_sock);
-    if (ret < 0) {
-        printf("Failed to connect netlink socket for \"%s\", ret=%d\n",
-               UBCORE_GENL_FAMILY_NAME, ret);
-        nl_socket_free(new_sock);
-        return ret;
-    }
-
-    ret = genl_ctrl_resolve(new_sock, UBCORE_GENL_FAMILY_NAME);
-    if (ret < 0) {
-        printf("Resolving of \"%s\" failed, ret=%d\n",
-               UBCORE_GENL_FAMILY_NAME, ret);
-        nl_close(new_sock);
-        nl_socket_free(new_sock);
-        return ret;
-    }
-
-    *sock = new_sock;
-    *genl_id = ret;
-    return 0;
+    return admin_nl_send_and_recv(UBCORE_GENL, URMA_CORE_ADMIN_LOOKUP_MAIN_UE_EID, admin_main_ue_eid_prepare, eid,
+                                  admin_main_ue_eid_lookup_cb, main_ue_eid);
 }
 
-static struct nl_msg *admin_main_ue_eid_alloc_genl_msg(int genl_id,
-                                                       uint8_t cmd)
+static int admin_main_ue_eid_flush_cb(struct nl_msg *msg, void *arg)
 {
-    struct nl_msg *msg = nlmsg_alloc();
-    struct genlmsghdr *msg_hdr;
-
-    if (msg == NULL) {
-        printf("Failed to allocate netlink message\n");
-        return NULL;
-    }
-
-    msg_hdr = genlmsg_put(msg, NL_AUTO_PORT, NL_AUTO_SEQ, genl_id, 0, 0,
-                          cmd, GENL_FAMILY_VERSION);
-    if (msg_hdr == NULL) {
-        printf("Failed to put genl header\n");
-        nlmsg_free(msg);
-        return NULL;
-    }
-
-    return msg;
-}
-
-static int admin_main_ue_eid_recv_reply(struct nl_sock *sock,
-                                        admin_main_ue_eid_reply_ctx_t *ctx)
-{
-    int reset_ret;
-    int ret;
-
-    ret = nl_socket_modify_cb(sock, NL_CB_VALID, NL_CB_CUSTOM,
-                              admin_main_ue_eid_reply_cb, ctx);
-    if (ret < 0) {
-        printf("Failed to set netlink valid callback, ret:%d\n", ret);
-        return ret;
-    }
-
-    ret = nl_recvmsgs_default(sock);
-    if (ret < 0) {
-        printf("Failed to recv netlink msg, ret:%d\n", ret);
-    }
-
-    reset_ret = nl_socket_modify_cb(sock, NL_CB_VALID, NL_CB_CUSTOM,
-                                    NULL, NULL);
-    if (reset_ret < 0) {
-        printf("Failed to reset netlink valid callback, ret:%d\n", reset_ret);
-        if (ret == 0) {
-            ret = reset_ret;
-        }
-    }
-
-    return ret;
-}
-
-static int admin_main_ue_eid_send_recv(uint8_t cmd, const urma_eid_t *eid,
-                                       admin_main_ue_eid_reply_ctx_t *ctx)
-{
-    struct nl_sock *sock = NULL;
-    struct nl_msg *msg;
-    int genl_id = 0;
-    int ret = 0;
-
-    ret = admin_main_ue_eid_open_sock(&sock, &genl_id);
-    if (ret != 0) {
-        return ret;
-    }
-
-    msg = admin_main_ue_eid_alloc_genl_msg(genl_id, cmd);
-    if (msg == NULL) {
-        nl_close(sock);
-        nl_socket_free(sock);
-        return -ENOMEM;
-    }
-
-    if (eid != NULL) {
-        ret = admin_main_ue_eid_put_eid(msg, UBCORE_ATTR_EID, eid);
-    }
-    if (ret == 0) {
-        nl_socket_disable_auto_ack(sock);
-        ret = nl_send_auto(sock, msg);
-        nl_socket_enable_auto_ack(sock);
-        if (ret < 0) {
-            printf("Failed to send netlink msg, ret:%d\n", ret);
-        } else {
-            ret = admin_main_ue_eid_recv_reply(sock, ctx);
-        }
-    }
-
-    nlmsg_free(msg);
-    nl_close(sock);
-    nl_socket_free(sock);
-    return ret;
-}
-
-static int admin_main_ue_eid_check_reply(const admin_main_ue_eid_reply_ctx_t *ctx,
-                                         int not_found_ret)
-{
-    if (ctx->ret != 0) {
-        return ctx->ret;
-    }
-    if (!ctx->found) {
-        return not_found_ret;
-    }
-    return 0;
-}
-
-static int admin_main_ue_eid_lookup(const urma_eid_t *eid,
-                                    urma_eid_t *main_ue_eid)
-{
-    admin_main_ue_eid_reply_ctx_t ctx = {
-        .type = ADMIN_MAIN_UE_EID_REPLY_LOOKUP,
-    };
-    int ret;
-
-    ret = admin_main_ue_eid_send_recv(URMA_CORE_ADMIN_LOOKUP_MAIN_UE_EID,
-                                      eid, &ctx);
-    if (ret != 0) {
-        return ret;
-    }
-
-    ret = admin_main_ue_eid_check_reply(&ctx, -ENOENT);
-    if (ret != 0) {
-        return ret;
-    }
-
-    *main_ue_eid = ctx.main_ue_eid;
-    return 0;
+    return admin_nl_get_binary(msg, UBCORE_ATTR_STATUS, arg, sizeof(int32_t));
 }
 
 static int admin_main_ue_eid_flush(void)
 {
-    admin_main_ue_eid_reply_ctx_t ctx = {
-        .type = ADMIN_MAIN_UE_EID_REPLY_STATUS,
-    };
-    int ret;
-
-    ret = admin_main_ue_eid_send_recv(URMA_CORE_ADMIN_FLUSH_MAIN_UE_EID,
-                                      NULL, &ctx);
-    if (ret != 0) {
-        return ret;
-    }
-
-    ret = admin_main_ue_eid_check_reply(&ctx, -EINVAL);
-    if (ret != 0) {
-        return ret;
-    }
-    return ctx.status;
+    int32_t status = 0;
+    int ret = admin_nl_send_and_recv(UBCORE_GENL, URMA_CORE_ADMIN_FLUSH_MAIN_UE_EID, NULL, NULL,
+                                     admin_main_ue_eid_flush_cb, &status);
+    return ret != 0 ? ret : status;
 }
 
 static int cmd_main_ue_eid_usage(admin_config_t *cfg)

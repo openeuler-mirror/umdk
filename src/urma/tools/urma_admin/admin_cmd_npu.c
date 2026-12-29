@@ -176,6 +176,24 @@ static int cmd_npu_show(admin_config_t *cfg)
     return 0;
 }
 
+typedef struct npu_log_setting {
+    uint32_t npu_id;
+    int attr;
+    uint32_t value;
+} npu_log_setting_t;
+
+static int admin_npu_log_setting_prepare(struct nl_msg *msg, const void *data)
+{
+    const npu_log_setting_t *setting = data;
+    int ret;
+
+    if ((ret = admin_nl_put_u32(msg, UBCORE_ATTR_NPU_ID, setting->npu_id)) != 0 ||
+        (ret = admin_nl_put_u32(msg, setting->attr, setting->value)) != 0) {
+        return ret;
+    }
+    return 0;
+}
+
 static int cmd_npu_set_log_level(admin_config_t *cfg)
 {
     char *arg = pop_arg(cfg);
@@ -196,19 +214,9 @@ static int cmd_npu_set_log_level(admin_config_t *cfg)
         return -EINVAL;
     }
 
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_H2D_SET_LOG_LEVEL, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    int ret = admin_nl_put_u32(msg, UBCORE_ATTR_NPU_ID, cfg->npu_id);
-    if (ret == 0) {
-        ret = admin_nl_put_u32(msg, UBCORE_ATTR_LOG_LEVEL, level);
-    }
-    if (ret == 0) {
-        ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    }
-    admin_nl_free_msg(msg);
+    const npu_log_setting_t setting = { .npu_id = cfg->npu_id, .attr = UBCORE_ATTR_LOG_LEVEL, .value = level };
+    int ret = admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_H2D_SET_LOG_LEVEL,
+                                         admin_npu_log_setting_prepare, &setting);
     if (ret < 0) {
         (void)printf("Failed to set NPU log level, npu: %u, level: %u, ret: %d.\n",
                      cfg->npu_id, level, ret);
@@ -238,19 +246,9 @@ static int cmd_npu_set_ratelimit_burst(admin_config_t *cfg)
         return -EINVAL;
     }
 
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_H2D_SET_RATELIMIT_BURST, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    int ret = admin_nl_put_u32(msg, UBCORE_ATTR_NPU_ID, cfg->npu_id);
-    if (ret == 0) {
-        ret = admin_nl_put_u32(msg, UBCORE_ATTR_RATELIMIT_BURST, burst);
-    }
-    if (ret == 0) {
-        ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    }
-    admin_nl_free_msg(msg);
+    const npu_log_setting_t setting = { .npu_id = cfg->npu_id, .attr = UBCORE_ATTR_RATELIMIT_BURST, .value = burst };
+    int ret = admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_H2D_SET_RATELIMIT_BURST,
+                                         admin_npu_log_setting_prepare, &setting);
     if (ret < 0) {
         (void)printf("Failed to set NPU ratelimit burst, npu: %u, burst: %u, ret: %d.\n",
                      cfg->npu_id, burst, ret);
