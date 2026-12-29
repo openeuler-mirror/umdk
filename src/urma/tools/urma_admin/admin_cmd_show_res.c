@@ -9,8 +9,8 @@
  */
 
 #include <errno.h>
-#include <netlink/genl/genl.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "ub_util.h"
 
@@ -31,30 +31,25 @@ static inline void admin_print_stats(const admin_stats_t *arg)
 
 static int cmd_show_stats_cb(struct nl_msg *msg, void *arg)
 {
-    struct nlmsghdr *hdr = nlmsg_hdr(msg);
-    struct genlmsghdr *genlhdr = genlmsg_hdr(hdr);
-    struct nlattr *attrs[UBCORE_ATTR_AFTER_LAST] = {0};
-    admin_stats_show_ctx_t *ctx = (admin_stats_show_ctx_t *)arg;
-    struct nlattr *attr;
-    int ret;
- 
-    ret = nla_parse(attrs, UBCORE_ATTR_AFTER_LAST - 1,
-                    genlmsg_attrdata(genlhdr, 0),
-                    genlmsg_attrlen(genlhdr, 0), NULL);
-    if (ret != 0) {
-        ctx->ret = ret;
-        return NL_STOP;
-    }
+    return admin_nl_get_binary(msg, UBCORE_ATTR_STATS, arg, sizeof(admin_stats_t));
+}
 
-    attr = attrs[UBCORE_ATTR_STATS];
-    if (attr == NULL || nla_len(attr) != sizeof(ctx->stats)) {
-        ctx->ret = -EINVAL;
-        return NL_STOP;
+static int admin_put_query_key(struct nl_msg *msg, const char *dev_name, uint32_t key, uint32_t type)
+{
+    int ret;
+
+    if ((ret = admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, dev_name)) != 0 ||
+        (ret = admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY, key)) != 0 ||
+        (ret = admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_TYPE, type)) != 0) {
+        return ret;
     }
-    (void)memcpy(&ctx->stats, nla_data(attr), sizeof(ctx->stats));
-    ctx->received = true;
- 
-    return NL_STOP;
+    return 0;
+}
+
+static int admin_query_stats_prepare(struct nl_msg *msg, const void *data)
+{
+    const admin_config_t *cfg = data;
+    return admin_put_query_key(msg, cfg->dev_name, cfg->key.key, cfg->key.type);
 }
 
 int admin_cmd_show_stats_legacy(admin_config_t *cfg)
@@ -72,26 +67,17 @@ int admin_cmd_show_stats_legacy(admin_config_t *cfg)
         return -1;
     }
 
-    admin_stats_show_ctx_t ctx = {0};
+    admin_stats_t stats = {0};
 
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_CMD_QUERY_STATS, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, cfg->dev_name);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY, cfg->key.key);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_TYPE, cfg->key.type);
+    int ret = admin_nl_send_and_recv(UBCORE_GENL, URMA_CORE_CMD_QUERY_STATS, admin_query_stats_prepare, cfg,
+                                     cmd_show_stats_cb, &stats);
 
-    int ret = admin_nl_send_recv_msg(msg, cmd_show_stats_cb, &ctx, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-
-    if (ret != 0 || ctx.ret != 0 || !ctx.received) {
-        ret = (ret != 0) ? ret : (ctx.ret != 0 ? ctx.ret : -ENODATA);
+    if (ret != 0) {
         printf("Failed to show_stats, ret: %d\n", ret);
         return ret;
     }
 
-    admin_print_stats(&ctx.stats);
+    admin_print_stats(&stats);
     return ret;
 }
 
@@ -210,12 +196,13 @@ static void admin_print_res_seg(struct nlattr *head, int len)
         }
 
         if (type == UBCORE_RES_SEGVAL_SEG_VAL) {
-            tool_seg_info_t *val = (tool_seg_info_t *)nla_data(nla);
+            tool_seg_info_t val;
+            memcpy(&val, nla_data(nla), sizeof(val));
             (void)printf("seg_list idx: %u\n", i);
-            (void)printf("eid                 :" EID_FMT " \n", EID_ARGS(val->ubva.eid));
-            (void)printf("va                  : %lu\n", val->ubva.va);
-            (void)printf("len                 : %lu\n", val->len);
-            (void)printf("token_id            : %u\n", val->token_id);
+            (void)printf("eid                 :" EID_FMT " \n", EID_ARGS(val.ubva.eid));
+            (void)printf("va                  : %lu\n", val.ubva.va);
+            (void)printf("len                 : %lu\n", val.len);
+            (void)printf("token_id            : %u\n", val.token_id);
             (void)printf("\n");
             i++;
         }
@@ -335,17 +322,110 @@ static void print_query_res(struct nlattr *attr_ptr, tool_res_key_type_t type, i
     }
 }
 
+typedef struct admin_res_attrs {
+    int count;
+    int id;
+    int detail;
+    int detail_size;
+} admin_res_attrs_t;
+
+static const admin_res_attrs_t g_res_attrs[] = {
+    [TOOL_RES_KEY_JFS] = {UBCORE_RES_DEV_JFS_CNT, UBCORE_RES_DEV_JFS_VAL,
+                          UBCORE_RES_JFS_VAL, sizeof(tool_res_jfs_val_t)},
+    [TOOL_RES_KEY_JFR] = {UBCORE_RES_DEV_JFR_CNT, UBCORE_RES_DEV_JFR_VAL,
+                          UBCORE_RES_JFR_VAL, sizeof(tool_res_jfr_val_t)},
+    [TOOL_RES_KEY_JETTY] = {UBCORE_RES_DEV_JETTY_CNT, UBCORE_RES_DEV_JETTY_VAL,
+                          UBCORE_RES_JETTY_VAL, sizeof(tool_res_jetty_val_t)},
+    [TOOL_RES_KEY_JFC] = {UBCORE_RES_DEV_JFC_CNT, UBCORE_RES_DEV_JFC_VAL,
+                          UBCORE_RES_JFC_VAL, sizeof(tool_res_jfc_val_t)},
+    [TOOL_RES_KEY_RC] = {UBCORE_RES_DEV_RC_CNT, UBCORE_RES_DEV_RC_VAL,
+                          UBCORE_RES_RC_VAL, sizeof(tool_res_rc_val_t)},
+};
+
+static int admin_res_attr_size(tool_res_key_type_t type, bool list, int attr, bool *extensible)
+{
+    *extensible = false;
+    if (type == TOOL_RES_KEY_SEG) {
+        if (attr == UBCORE_RES_SEGVAL_SEG_VAL) {
+            *extensible = true;
+            return sizeof(tool_seg_info_t);
+        }
+        return attr == UBCORE_RES_SEGVAL_SEG_CNT ? sizeof(uint32_t) : 0;
+    }
+    if (type == TOOL_RES_KEY_JETTY_GROUP) {
+        return attr == UBCORE_RES_JTGRP_JETTY_CNT || attr == UBCORE_RES_JTGRP_JETTY_VAL ? sizeof(uint32_t) : 0;
+    }
+    if (type == TOOL_RES_KEY_DEV_TA && !list) {
+        switch (attr) {
+            case UBCORE_RES_DEV_SEG_CNT:
+            case UBCORE_RES_DEV_JFS_CNT:
+            case UBCORE_RES_DEV_JFR_CNT:
+            case UBCORE_RES_DEV_JFC_CNT:
+            case UBCORE_RES_DEV_JETTY_CNT:
+            case UBCORE_RES_DEV_JTGRP_CNT:
+            case UBCORE_RES_DEV_RC_CNT:
+            case UBCORE_RES_DEV_VTP_CNT:
+            case UBCORE_RES_DEV_TP_CNT:
+            case UBCORE_RES_DEV_TPG_CNT:
+            case UBCORE_RES_DEV_UTP_CNT:
+                return sizeof(uint32_t);
+            default:
+                return 0;
+        }
+    }
+    if ((unsigned int)type >= ARRAY_SIZE(g_res_attrs) || g_res_attrs[type].detail_size == 0) {
+        return 0;
+    }
+    const admin_res_attrs_t *attrs = &g_res_attrs[type];
+    if (list) {
+        return attr == attrs->count || attr == attrs->id ? sizeof(uint32_t) : 0;
+    }
+    *extensible = true;
+    return attr == attrs->detail ? attrs->detail_size : 0;
+}
+
+/* Validate the whole record before printing. Skip unknown extensions, including leading ones. */
+static int admin_res_get_attrs(struct nl_msg *msg, tool_res_key_type_t type, bool list, struct nlattr **first)
+{
+    struct nlattr *head;
+    int len = admin_nl_get_attr_list(msg, &head);
+    if (len <= 0) {
+        return len;
+    }
+
+    struct nlattr *attr;
+    int rem;
+    int result = 0;
+    nla_for_each_attr(attr, head, len, rem) {
+        bool extensible;
+        int size = admin_res_attr_size(type, list, nla_type(attr), &extensible);
+        if (size == 0) {
+            continue;
+        }
+        /* New kernels may append fields to resource structs, but IDs and counts are fixed-width. */
+        if (extensible ? nla_len(attr) < size : nla_len(attr) != size) {
+            return -EINVAL;
+        }
+        if (result == 0) {
+            *first = attr;
+            result = rem;
+        }
+    }
+    return rem > 0 ? -EINVAL : result;
+}
+
 static int cb_handler(struct nl_msg *msg, void *arg)
 {
-    struct nlmsghdr *hdr = nlmsg_hdr(msg);
-    struct genlmsghdr *genlhdr = genlmsg_hdr(hdr);
-    struct nlattr *attr_ptr = genlmsg_data(genlhdr);
-    int len = genlmsg_attrlen(genlhdr, 0);
+    admin_query_res_cb_arg_t *cb_arg = arg;
+    struct nlattr *attr_ptr;
+    int len = admin_res_get_attrs(msg, cb_arg->type, false, &attr_ptr);
+    if (len <= 0) {
+        return len;
+    }
 
-    const admin_query_res_cb_arg_t *cb_arg = (const admin_query_res_cb_arg_t *)arg;
     print_query_res(attr_ptr, cb_arg->type, len);
-
-    return 0;
+    cb_arg->received = true;
+    return NL_OK;
 }
 
 static void admin_list_res_jfs(struct nlattr *head, int len)
@@ -484,12 +564,13 @@ static void admin_list_res_seg(struct nlattr *head, int len)
         }
 
         if (type == UBCORE_RES_SEGVAL_SEG_VAL) {
-            tool_seg_info_t *val = (tool_seg_info_t *)nla_data(nla);
+            tool_seg_info_t val;
+            memcpy(&val, nla_data(nla), sizeof(val));
             (void)printf("seg_list idx: %u\n", i);
-            (void)printf("eid                 :" EID_FMT " \n", EID_ARGS(val->ubva.eid));
-            (void)printf("va                  : %lu\n", val->ubva.va);
-            (void)printf("len                 : %lu\n", val->len);
-            (void)printf("token_id            : %u\n", val->token_id);
+            (void)printf("eid                 :" EID_FMT " \n", EID_ARGS(val.ubva.eid));
+            (void)printf("va                  : %lu\n", val.ubva.va);
+            (void)printf("len                 : %lu\n", val.len);
+            (void)printf("token_id            : %u\n", val.token_id);
             (void)printf("\n");
             i++;
         }
@@ -528,33 +609,16 @@ static void print_list_res(struct nlattr *attr_ptr, tool_res_key_type_t type, in
 
 static int cb_handler_list(struct nl_msg *msg, void *arg)
 {
-    struct nlmsghdr *hdr = nlmsg_hdr(msg);
-    struct genlmsghdr *genlhdr = genlmsg_hdr(hdr);
-    struct nlattr *attr_ptr = genlmsg_data(genlhdr);
-    int len = genlmsg_attrlen(genlhdr, 0);
-
-    const admin_query_res_cb_arg_t *cb_arg = (const admin_query_res_cb_arg_t *)arg;
-    print_list_res(attr_ptr, cb_arg->type, len);
-
-    return 0;
-}
-
-static int admin_nl_query_res(const admin_cmd_query_res_t *arg, int (*cb)(struct nl_msg *msg, void *arg), void *cb_arg)
-{
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_CMD_QUERY_RES, NLM_F_DUMP, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
+    admin_query_res_cb_arg_t *cb_arg = arg;
+    struct nlattr *attr_ptr;
+    int len = admin_res_get_attrs(msg, cb_arg->type, true, &attr_ptr);
+    if (len <= 0) {
+        return len;
     }
 
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, arg->in.dev_name);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY, arg->in.key);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_TYPE, arg->in.type);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_EXT, arg->in.key_ext);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_CNT, arg->in.key_cnt);
-
-    int ret = admin_nl_send_recv_msg(msg, cb, cb_arg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-    return ret;
+    print_list_res(attr_ptr, cb_arg->type, len);
+    cb_arg->received = true;
+    return NL_OK;
 }
 
 static void admin_h2d_list_res_cnt(tool_res_key_type_t type, uint32_t cnt)
@@ -610,121 +674,75 @@ static void admin_h2d_list_res_val(tool_res_key_type_t type, uint32_t idx, uint3
 
 static int admin_h2d_query_res_list_cb(struct nl_msg *msg, void *arg)
 {
-    struct nlmsghdr *hdr = nlmsg_hdr(msg);
-    struct genlmsghdr *genlhdr = genlmsg_hdr(hdr);
-    struct nlattr *attr_ptr = genlmsg_data(genlhdr);
-    int len = genlmsg_attrlen(genlhdr, 0);
-    admin_query_res_cb_arg_t *cb_arg = (admin_query_res_cb_arg_t *)arg;
-    struct nlattr *nla;
-    int rem;
+    admin_query_res_cb_arg_t *cb_arg = arg;
+    struct nlattr *attr_ptr;
+    if ((unsigned int)cb_arg->type >= ARRAY_SIZE(g_res_attrs) || g_res_attrs[cb_arg->type].detail_size == 0) {
+        return -EINVAL;
+    }
+    int len = admin_res_get_attrs(msg, cb_arg->type, true, &attr_ptr);
+    if (len <= 0) {
+        return len;
+    }
 
     if (!cb_arg->header_printed) {
         (void)printf("**********%s**********\n", g_query_res_type[cb_arg->type]);
         cb_arg->header_printed = true;
     }
 
-    for (nla = attr_ptr, rem = len; nla_ok(nla, rem) != 0; nla = nla_next(nla, &rem)) {
-        int attr = nla_type(nla);
-
-        switch (cb_arg->type) {
-            case TOOL_RES_KEY_JFC:
-                if (attr == UBCORE_RES_DEV_JFC_CNT && !cb_arg->count_printed) {
-                    admin_h2d_list_res_cnt(cb_arg->type, nla_get_u32(nla));
-                    cb_arg->count_printed = true;
-                } else if (attr == UBCORE_RES_DEV_JFC_VAL) {
-                    admin_h2d_list_res_val(cb_arg->type, cb_arg->idx++, nla_get_u32(nla));
-                }
-                break;
-            case TOOL_RES_KEY_JFS:
-                if (attr == UBCORE_RES_DEV_JFS_CNT && !cb_arg->count_printed) {
-                    admin_h2d_list_res_cnt(cb_arg->type, nla_get_u32(nla));
-                    cb_arg->count_printed = true;
-                } else if (attr == UBCORE_RES_DEV_JFS_VAL) {
-                    admin_h2d_list_res_val(cb_arg->type, cb_arg->idx++, nla_get_u32(nla));
-                }
-                break;
-            case TOOL_RES_KEY_JFR:
-                if (attr == UBCORE_RES_DEV_JFR_CNT && !cb_arg->count_printed) {
-                    admin_h2d_list_res_cnt(cb_arg->type, nla_get_u32(nla));
-                    cb_arg->count_printed = true;
-                } else if (attr == UBCORE_RES_DEV_JFR_VAL) {
-                    admin_h2d_list_res_val(cb_arg->type, cb_arg->idx++, nla_get_u32(nla));
-                }
-                break;
-            case TOOL_RES_KEY_JETTY:
-                if (attr == UBCORE_RES_DEV_JETTY_CNT && !cb_arg->count_printed) {
-                    admin_h2d_list_res_cnt(cb_arg->type, nla_get_u32(nla));
-                    cb_arg->count_printed = true;
-                } else if (attr == UBCORE_RES_DEV_JETTY_VAL) {
-                    admin_h2d_list_res_val(cb_arg->type, cb_arg->idx++, nla_get_u32(nla));
-                }
-                break;
-            case TOOL_RES_KEY_RC:
-                if (attr == UBCORE_RES_DEV_RC_CNT && !cb_arg->count_printed) {
-                    admin_h2d_list_res_cnt(cb_arg->type, nla_get_u32(nla));
-                    cb_arg->count_printed = true;
-                } else if (attr == UBCORE_RES_DEV_RC_VAL) {
-                    admin_h2d_list_res_val(cb_arg->type, cb_arg->idx++, nla_get_u32(nla));
-                }
-                break;
-            default:
-                break;
+    const admin_res_attrs_t *attrs = &g_res_attrs[cb_arg->type];
+    struct nlattr *nla;
+    int rem;
+    nla_for_each_attr(nla, attr_ptr, len, rem) {
+        if (nla_type(nla) == attrs->count && !cb_arg->count_printed) {
+            admin_h2d_list_res_cnt(cb_arg->type, nla_get_u32(nla));
+            cb_arg->count_printed = true;
+        } else if (nla_type(nla) == attrs->id) {
+            admin_h2d_list_res_val(cb_arg->type, cb_arg->idx++, nla_get_u32(nla));
         }
     }
+    cb_arg->received = true;
+    return NL_OK;
+}
 
-    if (len > 0) {
-        cb_arg->received = true;
+typedef struct admin_res_query {
+    const char *dev_name;
+    const uint32_t *npu_id;
+    tool_res_key_type_t type;
+    uint32_t key;
+    uint32_t key_ext;
+    uint32_t key_cnt;
+} admin_res_query_t;
+
+static int admin_query_res_prepare(struct nl_msg *msg, const void *data)
+{
+    const admin_res_query_t *arg = data;
+    int ret;
+
+    if ((arg->npu_id != NULL && (ret = admin_nl_put_u32(msg, UBCORE_ATTR_NPU_ID, *arg->npu_id)) != 0) ||
+        (ret = admin_put_query_key(msg, arg->dev_name, arg->key, arg->type)) != 0 ||
+        (ret = admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_EXT, arg->key_ext)) != 0 ||
+        (ret = admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_CNT, arg->key_cnt)) != 0) {
+        return ret;
     }
     return 0;
 }
 
-/* H2D variant of cb_handler: arg is always a genuine admin_query_res_cb_arg_t, so it may
- * be written (cb_arg->received). cb_handler must stay read-only because it is also passed
- * an admin_config_t * at the v2p call sites. */
-static int cb_handler_h2d(struct nl_msg *msg, void *arg)
+static int admin_query_res(const admin_res_query_t *arg)
 {
-    struct nlmsghdr *hdr = nlmsg_hdr(msg);
-    struct genlmsghdr *genlhdr = genlmsg_hdr(hdr);
-    struct nlattr *attr_ptr = genlmsg_data(genlhdr);
-    int len = genlmsg_attrlen(genlhdr, 0);
-    admin_query_res_cb_arg_t *cb_arg = (admin_query_res_cb_arg_t *)arg;
-
-    print_query_res(attr_ptr, cb_arg->type, len);
-    if (len > 0) {
-        cb_arg->received = true;
+    bool h2d = arg->npu_id != NULL;
+    uint8_t cmd = h2d ? URMA_CORE_H2D_QUERY_RES : URMA_CORE_CMD_QUERY_RES;
+    nl_recvmsg_msg_cb_t cb = cb_handler;
+    if (arg->key_cnt == 0) {
+        cb = h2d ? admin_h2d_query_res_list_cb : cb_handler_list;
     }
-
-    return 0;
-}
-
-static int admin_nl_h2d_query_res(uint32_t npu_id, const char *dev_name,
-                                  tool_res_key_type_t type, uint32_t key,
-                                  uint32_t key_cnt)
-{
-    admin_query_res_cb_arg_t cb_arg = {.type = type};
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_H2D_QUERY_RES, NLM_F_DUMP, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    admin_nl_put_u32(msg, UBCORE_ATTR_NPU_ID, npu_id);
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, dev_name);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY, key);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_TYPE, (uint32_t)type);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_EXT, 0);
-    admin_nl_put_u32(msg, UBCORE_ATTR_TOOL_QUERY_KEY_CNT, key_cnt);
-
-    int ret = admin_nl_send_recv_msg(msg,
-        key_cnt == 0 ? admin_h2d_query_res_list_cb : cb_handler_h2d,
-        &cb_arg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
+    admin_query_res_cb_arg_t cb_arg = {.type = arg->type};
+    int ret = admin_nl_send_and_dump(UBCORE_GENL, cmd, admin_query_res_prepare, arg, cb, &cb_arg);
     if (ret != 0) {
         return ret;
     }
-    if (!cb_arg.received) {
+    if (h2d && !cb_arg.received) {
         return -ENODATA;
     }
-
     return 0;
 }
 
@@ -732,33 +750,26 @@ int admin_cmd_npu_query_res(uint32_t npu_id, const char *dev_name,
                             tool_res_key_type_t type, uint32_t key,
                             uint32_t key_cnt)
 {
-    return admin_nl_h2d_query_res(npu_id, dev_name, type, key, key_cnt);
+    const admin_res_query_t arg = {
+        .dev_name = dev_name, .npu_id = &npu_id, .type = type, .key = key, .key_cnt = key_cnt,
+    };
+    return admin_query_res(&arg);
 }
 
 static int admin_cmd_show_res(const char *dev_name, tool_res_key_type_t type, uint32_t key,
                               uint32_t key_ext, uint32_t key_cnt)
 {
-    admin_cmd_query_res_t arg = {0};
-    admin_query_res_cb_arg_t cb_arg = {.type = type};
-    arg.in.key = key;
-    arg.in.type = type;
-    arg.in.key_ext = key_ext;
-    arg.in.key_cnt = key_cnt;
-    (void)memcpy(arg.in.dev_name, dev_name, strlen(dev_name));
-    return admin_nl_query_res(&arg, cb_handler, &cb_arg);
+    const admin_res_query_t arg = {
+        .dev_name = dev_name, .type = type, .key = key, .key_ext = key_ext, .key_cnt = key_cnt,
+    };
+    return admin_query_res(&arg);
 }
 
 static int admin_cmd_list_res(const char *dev_name, tool_res_key_type_t type, uint32_t key,
                               uint32_t key_ext)
 {
-    admin_cmd_query_res_t arg = {0};
-    admin_query_res_cb_arg_t cb_arg = {.type = type};
-    arg.in.key = key;
-    arg.in.type = type;
-    arg.in.key_ext = key_ext;
-    arg.in.key_cnt = 0;
-    (void)memcpy(arg.in.dev_name, dev_name, strlen(dev_name));
-    return admin_nl_query_res(&arg, cb_handler_list, &cb_arg);
+    const admin_res_query_t arg = {.dev_name = dev_name, .type = type, .key = key, .key_ext = key_ext};
+    return admin_query_res(&arg);
 }
 
 static int cmd_show_dev_res(admin_config_t *cfg, tool_res_key_type_t type, const char *id_name)
@@ -845,76 +856,4 @@ int admin_cmd_list_res_legacy(admin_config_t *cfg)
         return -1;
     }
     return admin_cmd_list_res(cfg->dev_name, type, cfg->key.key, cfg->key.key_ext);
-}
-
-int admin_cmd_show_v2p_res(admin_config_t *cfg)
-{
-    if (cfg->key.type < TOOL_RES_KEY_VTP || cfg->key.type > TOOL_RES_KEY_DEV_TA) {
-        (void)printf("Invalid type: %d.\n", (int)cfg->key.type);
-        return -1;
-    }
-    if ((cfg->key.type >= TOOL_RES_KEY_VTP && cfg->key.type <= TOOL_RES_KEY_UTP) ||
-        cfg->key.type == TOOL_RES_KEY_DEV_TP) {
-        (void)printf("urma_admin do not support query tp stats.\n");
-        return -1;
-    }
-    if (cfg->key.key_cnt == 0 && cfg->key.type != TOOL_RES_KEY_DEV_TA) {
-        (void)printf("key_cnt in show_res cannot be 0 when type is not dev.\n");
-        return -1;
-    }
-
-    admin_cmd_query_res_t arg = {0};
-    arg.in.key = cfg->key.key;
-    arg.in.type = cfg->key.type;
-    arg.in.key_ext = cfg->key.key_ext;
-    if (arg.in.type == TOOL_RES_KEY_DEV_TA && cfg->key.key_cnt == 0) {
-        arg.in.key_cnt = 1;
-    } else {
-        arg.in.key_cnt = cfg->key.key_cnt;
-    }
-    (void)memcpy(arg.in.dev_name, cfg->dev_name, strlen(cfg->dev_name));
-
-    struct nl_msg *msg = admin_nl_alloc_msg(UBAGG_NL_CMD_GET_V2P_RES, 0, UBAGG_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    admin_nl_put_u32(msg, UBCORE_HDR_ARGS_LEN, (uint32_t)sizeof(admin_cmd_query_res_t));
-    admin_nl_put_u64(msg, UBCORE_HDR_ARGS_ADDR, (uint64_t)(uintptr_t)&arg);
-
-    int ret = admin_nl_send_recv_msg(msg, cb_handler, cfg, UBAGG_GENL);
-    admin_nl_free_msg(msg);
-    return ret;
-}
-
-int admin_cmd_list_v2p_res(admin_config_t *cfg)
-{
-    if ((cfg->key.type >= TOOL_RES_KEY_VTP && cfg->key.type <= TOOL_RES_KEY_UTP) ||
-        cfg->key.type >= TOOL_RES_KEY_DEV_TA) {
-        (void)printf("urma_admin do not support query tp and dev stats.\n");
-        return -1;
-    }
-    if (cfg->key.key_cnt != 0) {
-        (void)printf("key_cnt in list_res should equal 0.\n");
-        return -1;
-    }
-
-    admin_cmd_query_res_t arg = {0};
-    arg.in.key = cfg->key.key;
-    arg.in.type = cfg->key.type;
-    arg.in.key_ext = cfg->key.key_ext;
-    arg.in.key_cnt = cfg->key.key_cnt;
-    (void)memcpy(arg.in.dev_name, cfg->dev_name, strlen(cfg->dev_name));
-
-    struct nl_msg *msg = admin_nl_alloc_msg(UBAGG_NL_CMD_GET_V2P_RES, 0, UBAGG_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    admin_nl_put_u32(msg, UBCORE_HDR_ARGS_LEN, (uint32_t)sizeof(admin_cmd_query_res_t));
-    admin_nl_put_u64(msg, UBCORE_HDR_ARGS_ADDR, (uint64_t)(uintptr_t)&arg);
-
-    int ret = admin_nl_send_recv_msg(msg, cb_handler_list, cfg, UBAGG_GENL);
-    admin_nl_free_msg(msg);
-    return ret;
 }

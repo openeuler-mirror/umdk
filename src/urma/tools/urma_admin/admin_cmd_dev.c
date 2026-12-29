@@ -8,6 +8,7 @@
  * History: 2025-12-26   create file
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -18,46 +19,39 @@
 
 #include "admin_cmd.h"
 
+typedef struct admin_dev_ns {
+    const char *dev_name;
+    int ns_fd;
+} admin_dev_ns_t;
+
+static int admin_dev_ns_prepare(struct nl_msg *msg, const void *data)
+{
+    const admin_dev_ns_t *ns = data;
+    int ret;
+
+    if ((ret = admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, ns->dev_name)) != 0 ||
+        (ret = admin_nl_put_u32(msg, UBCORE_ATTR_NS_FD, (uint32_t)ns->ns_fd)) != 0) {
+        return ret;
+    }
+    return 0;
+}
+
 static int admin_nl_set_dev_ns(const char *dev_name, int ns_fd)
 {
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_SET_DEV_NS, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, dev_name);
-    admin_nl_put_u32(msg, UBCORE_ATTR_NS_FD, (uint32_t)ns_fd);
-    int ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-    return ret;
+    const admin_dev_ns_t ns = { .dev_name = dev_name, .ns_fd = ns_fd };
+    return admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_SET_DEV_NS, admin_dev_ns_prepare, &ns);
 }
 
 int admin_nl_expose_dev_ns(const char *dev_name, int ns_fd)
 {
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_EXPOSE_DEV_NS, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, dev_name);
-    admin_nl_put_u32(msg, UBCORE_ATTR_NS_FD, (uint32_t)ns_fd);
-    int ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-    return ret;
+    const admin_dev_ns_t ns = { .dev_name = dev_name, .ns_fd = ns_fd };
+    return admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_EXPOSE_DEV_NS, admin_dev_ns_prepare, &ns);
 }
 
 int admin_nl_unexpose_dev_ns(const char *dev_name, int ns_fd)
 {
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_UNEXPOSE_DEV_NS, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, dev_name);
-    admin_nl_put_u32(msg, UBCORE_ATTR_NS_FD, (uint32_t)ns_fd);
-    int ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-    return ret;
+    const admin_dev_ns_t ns = { .dev_name = dev_name, .ns_fd = ns_fd };
+    return admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_UNEXPOSE_DEV_NS, admin_dev_ns_prepare, &ns);
 }
 
 static int cmd_dev_usage(admin_config_t *cfg)
@@ -96,20 +90,22 @@ static int cmd_dev_set_ns(admin_config_t *cfg)
     return ret;
 }
 
+static int admin_dev_sl_prepare(struct nl_msg *msg, const void *data)
+{
+    const admin_config_t *cfg = data;
+    int ret;
+
+    if ((ret = admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, cfg->dev_name)) != 0 ||
+        (ret = admin_nl_put_u32(msg, UBCORE_ATTR_PRIORITY, (uint32_t)cfg->priority)) != 0 ||
+        (ret = admin_nl_put_u32(msg, UBCORE_ATTR_SL, (uint32_t)cfg->SL)) != 0) {
+        return ret;
+    }
+    return 0;
+}
+
 static int cmd_dev_set_sl(admin_config_t *cfg)
 {
-    int ret = 0;
-
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_SET_SL, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, cfg->dev_name);
-    admin_nl_put_u32(msg, UBCORE_ATTR_PRIORITY, (uint32_t)cfg->priority);
-    admin_nl_put_u32(msg, UBCORE_ATTR_SL, (uint32_t)cfg->SL);
-    ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
+    int ret = admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_SET_SL, admin_dev_sl_prepare, cfg);
     if (ret < 0) {
         (void)printf("set_sl fail, please check input, ret:%d, errno:%d.\n", ret, errno);
         return ret;
