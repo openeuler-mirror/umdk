@@ -809,7 +809,6 @@ static int udma_u_set_jfr_param(urma_jfr_t *jfr, uint64_t opt, void *buf)
 static int udma_u_get_jfr_param(urma_jfr_t *jfr, uint64_t opt, void *buf)
 {
 	struct udma_u_jfr *udma_jfr = to_udma_u_jfr(jfr);
-	urma_cmd_udrv_priv_t udata = {};
 
 	switch (opt) {
 	case URMA_JFR_DEPTH:
