@@ -188,7 +188,6 @@ int udma_u_exec_jfs_create_cmd(urma_context_t *ctx, struct udma_u_jfs *jfs,
 
 int udma_u_create_sq(struct udma_u_jetty_queue *sq, urma_jfs_cfg_t *cfg)
 {
-	urma_device_attr_t dev_attr_copy = {};
 	struct udma_u_context *ctx = sq->ctx;
 	uint32_t jetty_depth = cfg->depth;
 	uint32_t aligned_size;
