@@ -774,7 +774,7 @@ The following sections demonstrate parameter filling and API usage for the manag
 
 ### 2.1.1 Management Plane
 
-- The Initiator and Target each call [2.2.1.1](#2211-urma_init) [urma_init](#2211-urma_init) to initialize resources.
+- The Initiator and Target each call [urma_init](#2211-urma_init) to initialize resources.
 
 ```c
 urma_init_attr_t init_attr = {
@@ -800,7 +800,7 @@ uint32_t eid_index = eid_list[0].eid_index;
 
 - The Initiator and Target each create a urma_ctx context.
 
-urma_context_t *urma_ctx = [2.2.2.4.1](#22241-urma_create_context) [urma_create_context](#22241-urma_create_context)(urma_dev, eid_index);
+urma_context_t *urma_ctx = [urma_create_context](#22241-urma_create_context)(urma_dev, eid_index);
 
 ### 2.1.2 Control Plane
 
@@ -1018,7 +1018,7 @@ if (urma_rearm_jfc(jfc, false) != URMA_SUCCESS) {
 
 #### 2.1.3.2 Two-sided send/recv
 
-Two-sided operations also transfer data from the local seg to the peer seg. The main difference from one-sided write lies in the post operation. Two-sided operations require not only the local side to call [2.4.1.3](#2413-urma_post_jetty_send_wr) [urma_post_jetty_send_wr](#2413-urma_post_jetty_send_wr) to submit a send task, but also the peer to call [2.4.1.4](#2414-urma_post_jetty_recv_wr) [urma_post_jetty_recv_wr](#2414-urma_post_jetty_recv_wr) to prepare for reception. In the diagram, post recv is called before post send; this is not a mandatory requirement. If the local packet arrives at the peer and it is found that the recv WR has not yet been submitted, it will be temporarily buffered on the peer side. However, to ensure communication performance and avoid exhausting the peer buffer, it is recommended that the peer pre-post a batch of recv WRs and promptly replenish them after each consumption. As for poll operations, both ends of a two-sided operation have posted, so both ends can poll. For specific poll usage, please refer to [2.1.3.1](#2131-one-sided-readwrite) [One-sided read/write](#2131-one-sided-readwrite) and will not be repeated here.
+Two-sided operations also transfer data from the local seg to the peer seg. The main difference from one-sided write lies in the post operation. Two-sided operations require not only the local side to call [urma_post_jetty_send_wr](#2413-urma_post_jetty_send_wr) to submit a send task, but also the peer to call [urma_post_jetty_recv_wr](#2414-urma_post_jetty_recv_wr) to prepare for reception. In the diagram, post recv is called before post send; this is not a mandatory requirement. If the local packet arrives at the peer and it is found that the recv WR has not yet been submitted, it will be temporarily buffered on the peer side. However, to ensure communication performance and avoid exhausting the peer buffer, it is recommended that the peer pre-post a batch of recv WRs and promptly replenish them after each consumption. As for poll operations, both ends of a two-sided operation have posted, so both ends can poll. For specific poll usage, please refer to [One-sided read/write](#2131-one-sided-readwrite) and will not be repeated here.
 
 Target post recv example:
 
@@ -1107,7 +1107,7 @@ RPM package installation output is at: /usr/bin/urma_sample
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_init([3.2.1.1.1](#22111-urma_init_attr_t) [urma_init_attr_t](#22111-urma_init_attr_t) *conf);
+[urma_status_t](#22112-urma_status_t) urma_init([urma_init_attr_t](#22111-urma_init_attr_t) *conf);
 
 3. Description
 
@@ -1123,7 +1123,7 @@ Return: 0 on success, other value on error.
 
 ##### 2.2.1.1.1 urma_init_attr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_init_attr {
@@ -1138,7 +1138,7 @@ typedef struct urma_init_attr {
 typedef int urma_status_t;
 \`\`\`
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 \`\`\`c
 #define URMA_SUCCESS 0
@@ -1160,9 +1160,9 @@ Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_op
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_uninit(void);
+[urma_status_t](#22112-urma_status_t) urma_uninit(void);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1190,7 +1190,7 @@ Return: 0 on success, other value on error.
 
 [urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) **urma_get_device_list(int *num_devices);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1210,7 +1210,7 @@ Note: urma_free_device_list() needs to be called to free memory.
 
 7. [urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext)<a id="_ZH-CN_TOPIC_0000002521872497-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_device {
@@ -1225,7 +1225,7 @@ typedef struct urma_device {
 
 8. [urma_transport_type_t](#_ZH-CN_TOPIC_0000002489912702-chtext)<a id="_ZH-CN_TOPIC_0000002489912702-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_transport_type {
@@ -1237,7 +1237,7 @@ typedef enum urma_transport_type {
 
 9. [urma_provider_ops_t](#_ZH-CN_TOPIC_0000002489752726-chtext)<a id="_ZH-CN_TOPIC_0000002489752726-chtext"></a>
 
-Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+Definition file: src/urma/lib/urma/core/include/urma_provider.h
 
 \`\`\`c
 typedef struct urma_provider_ops {
@@ -1259,7 +1259,7 @@ typedef struct urma_provider_ops {
 
 10. [urma_match_entry_t](#_ZH-CN_TOPIC_0000002496889932-chtext)<a id="_ZH-CN_TOPIC_0000002496889932-chtext"></a>
 
-Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+Definition file: src/urma/lib/urma/core/include/urma_provider.h
 
 \`\`\`c
 typedef struct urma_match_entry {
@@ -1270,7 +1270,7 @@ typedef struct urma_match_entry {
 
 11. [urma_sysfs_dev_t](#_ZH-CN_TOPIC_0000002521992509-chtext)<a id="_ZH-CN_TOPIC_0000002521992509-chtext"></a>
 
-Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+Definition file: src/urma/lib/urma/core/include/urma_provider.h
 
 \`\`\`c
 typedef struct urma_sysfs_dev {
@@ -1314,7 +1314,7 @@ struct ub_list {
 
 void urma_free_device_list([urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) **device_list);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1326,7 +1326,7 @@ Release the device list. Call after using the device_list. Supports reentrant mu
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter device_list comes from the [3.2.2.1.1](#22211-urma_get_device_list) [urma_get_device_list](#22211-urma_get_device_list) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter device_list comes from the [urma_get_device_list](#22211-urma_get_device_list) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -1342,7 +1342,7 @@ void
 
 [urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *urma_get_device_by_name(char *dev_name);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1366,11 +1366,11 @@ Return: urma_device; NULL means no device returned;
 
 [urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *urma_get_device_by_eid([urma_eid_t](#_ZH-CN_TOPIC_0000002521872509-chtext) eid, [urma_transport_type_t](#_ZH-CN_TOPIC_0000002489912702-chtext) type);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Get the device handle by device eid. Based on [3.2.2.1.1](#22211-urma_get_device_list) [urma_get_device_list](#22211-urma_get_device_list). Supports reentrant multi-threaded operations.
+Get the device handle by device eid. Based on [urma_get_device_list](#22211-urma_get_device_list). Supports reentrant multi-threaded operations.
 
 4. Parameters
 
@@ -1390,9 +1390,9 @@ Return: pointer of urma_device; NULL means no device returned.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_device([urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, [urma_device_attr_t](#_ZH-CN_TOPIC_0000002521872503-chtext) *dev_attr);
+[urma_status_t](#22112-urma_status_t) urma_query_device([urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, [urma_device_attr_t](#_ZH-CN_TOPIC_0000002521872503-chtext) *dev_attr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1410,7 +1410,7 @@ Return: 0 on success, other value on error.
 
 6. [urma_device_attr_t](#_ZH-CN_TOPIC_0000002521872503-chtext)<a id="_ZH-CN_TOPIC_0000002521872503-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_device_attr {
@@ -1425,7 +1425,7 @@ typedef struct urma_device_attr {
 
 7. [urma_guid_t](#_ZH-CN_TOPIC_0000002489752730-chtext)<a id="_ZH-CN_TOPIC_0000002489752730-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_guid {
@@ -1435,7 +1435,7 @@ typedef struct urma_guid {
 
 8. [urma_device_cap_t](#_ZH-CN_TOPIC_0000002521992515-chtext)<a id="_ZH-CN_TOPIC_0000002521992515-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_device_cap {
@@ -1485,7 +1485,7 @@ typedef struct urma_device_cap {
 
 9. [urma_device_feature_t](#_ZH-CN_TOPIC_0000002489912708-chtext)<a id="_ZH-CN_TOPIC_0000002489912708-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_device_feature {
@@ -1518,7 +1518,7 @@ typedef union urma_device_feature {
 
 10. [urma_atomic_feature_t](#_ZH-CN_TOPIC_0000002489752732-chtext)<a id="_ZH-CN_TOPIC_0000002489752732-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_atomic_feature {
@@ -1548,7 +1548,7 @@ typedef enum urma_sub_trans_mode_cap {
 
 12. [urma_congestion_ctrl_alg_t](#_ZH-CN_TOPIC_0000002528409915-chtext)<a id="_ZH-CN_TOPIC_0000002528409915-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_congestion_ctrl_alg {
@@ -1566,7 +1566,7 @@ typedef enum urma_congestion_ctrl_alg {
 
 13. [urma_order_type_cap_t](#_ZH-CN_TOPIC_0000002491667086-chtext)<a id="_ZH-CN_TOPIC_0000002491667086-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_order_type_cap {
@@ -1583,7 +1583,7 @@ typedef union urma_order_type_cap {
 
 14. [urma_tp_type_cap_t](#_ZH-CN_TOPIC_0000002491827052-chtext)<a id="_ZH-CN_TOPIC_0000002491827052-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_tp_type_cap {
@@ -1599,7 +1599,7 @@ typedef union urma_tp_type_cap {
 
 15. [urma_tp_feature_t](#_ZH-CN_TOPIC_0000002523906825-chtext)<a id="_ZH-CN_TOPIC_0000002523906825-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_tp_feature {
@@ -1616,7 +1616,7 @@ typedef union urma_tp_feature {
 
 A URMA physical device can contain one or more ports. The active MTU cannot exceed the max MTU value.
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_port_attr {
@@ -1630,7 +1630,7 @@ typedef struct urma_port_attr {
 
 17. [urma_mtu_t](#_ZH-CN_TOPIC_0000002521872507-chtext)<a id="_ZH-CN_TOPIC_0000002521872507-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_mtu {
@@ -1645,7 +1645,7 @@ typedef enum urma_mtu {
 
 18. [urma_port_state_t](#_ZH-CN_TOPIC_0000002521992517-chtext)<a id="_ZH-CN_TOPIC_0000002521992517-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_port_state {
@@ -1660,7 +1660,7 @@ typedef enum urma_port_state {
 
 19. [urma_link_width_t](#_ZH-CN_TOPIC_0000002489752734-chtext)<a id="_ZH-CN_TOPIC_0000002489752734-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_link_width {
@@ -1675,7 +1675,7 @@ typedef enum urma_link_width {
 
 20. [urma_speed_t](#_ZH-CN_TOPIC_0000002489912710-chtext)<a id="_ZH-CN_TOPIC_0000002489912710-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_speed {
@@ -1704,9 +1704,9 @@ typedef enum urma_speed {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_cached_device_attr(const [urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, const [urma_device_attr_t](#_ZH-CN_TOPIC_0000002521872503-chtext) **dev_attr);
+[urma_status_t](#22112-urma_status_t) urma_get_cached_device_attr(const [urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, const [urma_device_attr_t](#_ZH-CN_TOPIC_0000002521872503-chtext) **dev_attr);
 
-Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+Definition file: src/urma/lib/urma/core/include/urma_provider.h
 
 3. Description
 
@@ -1741,7 +1741,7 @@ Return: URMA_SUCCESS on success, URMA_EINVAL for invalid parameters, or URMA_FAI
 
 int urma_cmd_query_device_attr(int dev_fd, struct [urma_sysfs_dev](#_ZH-CN_TOPIC_0000002521992509-chtext) *sysfs_dev);
 
-Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+Definition file: src/urma/lib/urma/core/include/urma_provider.h
 
 3. Description
 
@@ -1775,7 +1775,7 @@ Return: 0 on success, URMA_EINVAL for invalid parameters, or another URMA error 
 
 int urma_register_sysfs_dev(struct [urma_sysfs_dev](#_ZH-CN_TOPIC_0000002521992509-chtext) *dev);
 
-Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+Definition file: src/urma/lib/urma/core/include/urma_provider.h
 
 3. Description
 
@@ -1811,7 +1811,7 @@ Return: 0 on success, -1 on invalid input, allocation failure, unmatched driver,
 
 [urma_eid_info_t](#_ZH-CN_TOPIC_0000002489912704-chtext) * urma_get_eid_list([urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, uint32_t *cnt);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1819,7 +1819,7 @@ Query the device's current valid EID information list. Supports reentrant multi-
 
 Limited by the OS sysfs cache size (one page), each URMA device per namespace supports obtaining up to 80 EIDs.
 
-The user needs to call [3.2.2.2.2](#22222-urma_free_eid_list) [urma_free_eid_list](#22222-urma_free_eid_list)() to release related resources.
+The user needs to call [urma_free_eid_list](#22222-urma_free_eid_list)() to release related resources.
 
 4. Parameters
 
@@ -1833,7 +1833,7 @@ If it succeeds, it will return the eid_info array pointer. If it fails, it will 
 
 6. [urma_eid_info_t](#_ZH-CN_TOPIC_0000002489912704-chtext)<a id="_ZH-CN_TOPIC_0000002489912704-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_eid_info {
@@ -1844,7 +1844,7 @@ typedef struct urma_eid_info {
 
 7. [urma_eid_t](#_ZH-CN_TOPIC_0000002521872509-chtext)<a id="_ZH-CN_TOPIC_0000002521872509-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_eid {
@@ -1871,7 +1871,7 @@ typedef union urma_eid {
 
 void urma_free_eid_list([urma_eid_info_t](#_ZH-CN_TOPIC_0000002489912704-chtext) *eid_list);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1883,7 +1883,7 @@ Release the EID information list returned by urma_get_eid_list.
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter eid_list comes from the [3.2.2.2.1](#22221-urma_get_eid_list) [urma_get_eid_list](#22221-urma_get_eid_list) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter eid_list comes from the [urma_get_eid_list](#22221-urma_get_eid_list) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -1901,7 +1901,7 @@ void
 
 urma_status_t urma_get_smac(const urma_context_t *ctx, uint8_t *mac);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1927,7 +1927,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_get_dmac(const urma_context_t *ctx, const urma_net_addr_t *net_addr, uint8_t *mac);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1955,7 +1955,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_get_eid_by_ip(const urma_context_t *ctx, const urma_net_addr_t *net_addr, urma_eid_t *eid);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -1983,7 +1983,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_get_ip_by_eid(const urma_context_t *ctx, const urma_eid_t *eid, urma_net_addr_t *net_addr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2009,9 +2009,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_uasid(uint32_t *uasid);
+[urma_status_t](#22112-urma_status_t) urma_get_uasid(uint32_t *uasid);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2037,7 +2037,7 @@ Return: 0 on success, other value on error.
 
 [urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *urma_create_context([urma_device_t](#_ZH-CN_TOPIC_0000002521872497-chtext) *dev, uint32_t eid_index)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2055,7 +2055,7 @@ Return: urma context pointer on success, NULL on error.
 
 6. [urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext)<a id="_ZH-CN_TOPIC_0000002489912714-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_context {
@@ -2074,7 +2074,7 @@ typedef struct urma_context {
 
 7. [urma_ops_t](#_ZH-CN_TOPIC_0000002524152197-chtext)<a id="_ZH-CN_TOPIC_0000002524152197-chtext"></a>
 
-Definition file: [urma_provider.h](../../../src/urma/lib/urma/core/include/urma_provider.h)
+Definition file: src/urma/lib/urma/core/include/urma_provider.h
 
 \`\`\`c
 typedef struct urma_ops {
@@ -2184,7 +2184,7 @@ typedef struct urma_ops {
 
 8. [urma_ref_t](#_ZH-CN_TOPIC_0000002524072163-chtext)<a id="_ZH-CN_TOPIC_0000002524072163-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_ref {
@@ -2198,7 +2198,7 @@ typedef struct urma_ref {
 
 9. [urma_context_aggr_mode_t](#_ZH-CN_TOPIC_0000002528412247-chtext)<a id="_ZH-CN_TOPIC_0000002528412247-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_context_aggr_mode {
@@ -2216,9 +2216,9 @@ typedef enum urma_context_aggr_mode {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_context([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
+[urma_status_t](#22112-urma_status_t) urma_delete_context([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2230,7 +2230,7 @@ Release the device context.
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter ctx comes from the [3.2.2.4.1](#22241-urma_create_context) [urma_create_context](#22241-urma_create_context) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter ctx comes from the [urma_create_context](#22241-urma_create_context) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -2244,9 +2244,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_set_context_opt([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_opt_name_t](#_ZH-CN_TOPIC_0000002492112452-chtext) opt_name, const void *opt_value, size_t opt_len);
+[urma_status_t](#22112-urma_status_t) urma_set_context_opt([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_opt_name_t](#_ZH-CN_TOPIC_0000002492112452-chtext) opt_name, const void *opt_value, size_t opt_len);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2268,7 +2268,7 @@ Return: 0 on success, other value on error.
 
 6. [urma_opt_name_t](#_ZH-CN_TOPIC_0000002492112452-chtext)<a id="_ZH-CN_TOPIC_0000002492112452-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_context_opt_name {
@@ -2288,7 +2288,7 @@ typedef enum urma_context_opt_name {
 
 [urma_net_addr_info_t](#_ZH-CN_TOPIC_0000002489752786-chtext) *urma_get_net_addr_list([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, uint32_t *cnt)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2306,7 +2306,7 @@ Return: pointer of net address list; NULL on error.
 
 6. [urma_net_addr_info_t](#_ZH-CN_TOPIC_0000002489752786-chtext)<a id="_ZH-CN_TOPIC_0000002489752786-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_net_addr_info {
@@ -2317,7 +2317,7 @@ typedef struct urma_net_addr_info {
 
 7. [urma_net_addr_t](#_ZH-CN_TOPIC_0000002489912762-chtext)<a id="_ZH-CN_TOPIC_0000002489912762-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_net_addr {
@@ -2342,11 +2342,11 @@ typedef struct urma_net_addr {
 
 void urma_free_net_addr_list([urma_net_addr_info_t](#_ZH-CN_TOPIC_0000002489752786-chtext) *net_addr_list);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Release the net address information obtained through [3.2.2.5.1](#22251-urma_get_net_addr_list) [urma_get_net_addr_list](#22251-urma_get_net_addr_list)().
+Release the net address information obtained through [urma_get_net_addr_list](#22251-urma_get_net_addr_list)().
 
 4. Parameters
 
@@ -2354,7 +2354,7 @@ Release the net address information obtained through [3.2.2.5.1](#22251-urma_get
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter net_addr_list comes from the [3.2.2.5.1](#22251-urma_get_net_addr_list) [urma_get_net_addr_list](#22251-urma_get_net_addr_list) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process. After release, the user should no longer access the net_addr_list pointer.
+The caller must ensure that the parameter net_addr_list comes from the [urma_get_net_addr_list](#22251-urma_get_net_addr_list) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process. After release, the user should no longer access the net_addr_list pointer.
 
 5. Return Value
 
@@ -2370,7 +2370,7 @@ void
 
 2. Prototype
 
-[3.2.3.1.1](#22311-urma_token_id_t) [urma_token_id_t](#22311-urma_token_id_t) *urma_alloc_token_id([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
+[urma_token_id_t](#22311-urma_token_id_t) *urma_alloc_token_id([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
 
 3. Description
 
@@ -2386,7 +2386,7 @@ Return: pointer to token_id on success, NULL on error.
 
 ##### 2.2.3.1.1 urma_token_id_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_token_id {
@@ -2401,7 +2401,7 @@ Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID sh
 
 ##### 2.2.3.1.2 urma_token_id_flag_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_token_id_flag {
@@ -2421,13 +2421,13 @@ typedef union urma_token_id_flag {
 
 2. Prototype
 
-[3.2.3.1.1](#22311-urma_token_id_t) [urma_token_id_t](#22311-urma_token_id_t) *urma_alloc_token_id_ex([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.2.3.1.2](#22312-urma_token_id_flag_t) [urma_token_id_flag_t](#22312-urma_token_id_flag_t) flag);
+[urma_token_id_t](#22311-urma_token_id_t) *urma_alloc_token_id_ex([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_token_id_flag_t](#22312-urma_token_id_flag_t) flag);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Extended interface for [3.2.3.1](#2231-urma_alloc_token_id) [urma_alloc_token_id](#2231-urma_alloc_token_id)(), adds a flag parameter to control table mode or entry mode. If using table mode, the registered seg address must be page-aligned.
+Extended interface for [urma_alloc_token_id](#2231-urma_alloc_token_id)(), adds a flag parameter to control table mode or entry mode. If using table mode, the registered seg address must be page-aligned.
 
 4. Parameters
 
@@ -2447,7 +2447,7 @@ Return: pointer to token_id on success, NULL on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_free_token_id([3.2.3.1.1](#22311-urma_token_id_t) [urma_token_id_t](#22311-urma_token_id_t) *token_id)
+[urma_status_t](#22112-urma_status_t) urma_free_token_id([urma_token_id_t](#22311-urma_token_id_t) *token_id)
 
 3. Description
 
@@ -2459,7 +2459,7 @@ Release the token ID.
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter token_id comes from the [3.2.3.1](#2231-urma_alloc_token_id) [urma_alloc_token_id](#2231-urma_alloc_token_id) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter token_id comes from the [urma_alloc_token_id](#2231-urma_alloc_token_id) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -2481,7 +2481,7 @@ Return: 0 on success, other value on error
 
 [urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *urma_create_jfc([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jfc_cfg_t](#_ZH-CN_TOPIC_0000002489912716-chtext) *jfc_cfg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2503,7 +2503,7 @@ Return: the handle of created jfc, not NULL on success; NULL on error.
 
 6. [urma_jfc_cfg_t](#_ZH-CN_TOPIC_0000002489912716-chtext)<a id="_ZH-CN_TOPIC_0000002489912716-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfc_cfg {
@@ -2518,7 +2518,7 @@ typedef struct urma_jfc_cfg {
 
 7. [urma_jfc_flag_t](#_ZH-CN_TOPIC_0000002489752740-chtext)<a id="_ZH-CN_TOPIC_0000002489752740-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_jfc_flag {
@@ -2535,7 +2535,7 @@ typedef union urma_jfc_flag {
 
 8. [urma_jfce_t](#_ZH-CN_TOPIC_0000002489752796-chtext)<a id="_ZH-CN_TOPIC_0000002489752796-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfce {
@@ -2547,7 +2547,7 @@ typedef struct urma_jfce {
 
 9. [urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext)<a id="_ZH-CN_TOPIC_0000002521872513-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfc {
@@ -2574,9 +2574,9 @@ typedef struct [urma_jetty_id_t](#_ZH-CN_TOPIC_0000002492112454-chtext) urma_jfc
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc, urma_jfc_attr_t *attr);
+[urma_status_t](#22112-urma_status_t) urma_modify_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc, urma_jfc_attr_t *attr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2596,7 +2596,7 @@ Return: 0 on success, `URMA_FAIL` when a concurrent modification cannot obtain e
 
 6. urma_jfc_attr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfc_attr {
@@ -2608,7 +2608,7 @@ typedef struct urma_jfc_attr {
 
 7. urma_jfc_attr_mask_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_jfc_attr_mask {
@@ -2625,9 +2625,9 @@ typedef enum urma_jfc_attr_mask {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc);
+[urma_status_t](#22112-urma_status_t) urma_delete_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2643,7 +2643,7 @@ The caller must ensure that when calling the urma_delete_jfc interface, the life
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfc comes from the [3.3.1.1.1](#23111-urma_create_jfc) [urma_create_jfc](#23111-urma_create_jfc) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jfc comes from the [urma_create_jfc](#23111-urma_create_jfc) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -2657,9 +2657,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfc_batch([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) **jfc_arr, int jfc_num, urma_jfc_t **bad_jfc);
+[urma_status_t](#22112-urma_status_t) urma_delete_jfc_batch([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) **jfc_arr, int jfc_num, urma_jfc_t **bad_jfc);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2695,7 +2695,7 @@ Return: 0 on success, EINVAL on invalid parameter, other value on other batch de
 
 urma_status_t urma_alloc_jfc(urma_context_t *urma_ctx, urma_jfc_cfg_t *cfg, urma_jfc_t **jfc);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2723,7 +2723,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_free_jfc(urma_jfc_t *jfc);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2747,7 +2747,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_active_jfc(urma_jfc_t *jfc);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2771,7 +2771,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_deactive_jfc(urma_jfc_t *jfc);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2795,7 +2795,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_set_jfc_opt(urma_jfc_t *jfc, uint64_t opt, void *buf, uint32_t len);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2825,7 +2825,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_get_jfc_opt(urma_jfc_t *jfc, uint64_t opt, void *buf, uint32_t len);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2857,7 +2857,7 @@ Return: 0 on success, other value on error.
 
 [urma_jfce_t](#_ZH-CN_TOPIC_0000002489752796-chtext) *urma_create_jfce([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2879,9 +2879,9 @@ Return: the address of created jfce, not NULL on success, NULL on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfce([urma_jfce_t](#_ZH-CN_TOPIC_0000002489752796-chtext) *jfce);
+[urma_status_t](#22112-urma_status_t) urma_delete_jfce([urma_jfce_t](#_ZH-CN_TOPIC_0000002489752796-chtext) *jfce);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2893,7 +2893,7 @@ Delete the JFCE. After successful deletion, the JFCE can no longer be used to wa
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfce comes from the [3.3.1.2.1](#23121-urma_create_jfce) [urma_create_jfce](#23121-urma_create_jfce) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jfce comes from the [urma_create_jfce](#23121-urma_create_jfce) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -2909,9 +2909,9 @@ Return: 0 on success, other value on error
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_async_event([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_async_event_t](#_ZH-CN_TOPIC_0000002489752798-chtext) *event);
+[urma_status_t](#22112-urma_status_t) urma_get_async_event([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_async_event_t](#_ZH-CN_TOPIC_0000002489752798-chtext) *event);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -2929,7 +2929,7 @@ Return: 0 on success and `event` is valid, `URMA_EAGAIN` when the provider repor
 
 6. [urma_async_event_t](#_ZH-CN_TOPIC_0000002489752798-chtext)<a id="_ZH-CN_TOPIC_0000002489752798-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_async_event {
@@ -2951,7 +2951,7 @@ typedef struct urma_async_event {
 
 7. [urma_async_event_type_t](#_ZH-CN_TOPIC_0000002521872571-chtext)<a id="_ZH-CN_TOPIC_0000002521872571-chtext"></a>
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 \`\`\`c
 typedef enum urma_async_event_type {
@@ -2981,7 +2981,7 @@ typedef enum urma_async_event_type {
 
 void urma_ack_async_event([urma_async_event_t](#_ZH-CN_TOPIC_0000002489752798-chtext) *event);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3011,7 +3011,7 @@ Return: void
 
 [urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *urma_create_jfs([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jfs_cfg_t](#_ZH-CN_TOPIC_0000002521992529-chtext) *jfs_cfg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3029,7 +3029,7 @@ Return: the handle of created jfs, not NULL on success, NULL on error.
 
 6. [urma_jfs_cfg_t](#_ZH-CN_TOPIC_0000002521992529-chtext)<a id="_ZH-CN_TOPIC_0000002521992529-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfs_cfg {
@@ -3060,7 +3060,7 @@ The err_timeout range is 0~31. The actual timeout calculation method: Timeout=4.
 
 7. [urma_jfs_flag_t](#_ZH-CN_TOPIC_0000002489912722-chtext)<a id="_ZH-CN_TOPIC_0000002489912722-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_jfs_flag {
@@ -3095,7 +3095,7 @@ Whether out-of-order completion is supported. Supported when the transport mode 
 
 8. urma_order_type_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_order_type {
@@ -3109,7 +3109,7 @@ typedef enum urma_order_type {
 
 9. [urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext)<a id="_ZH-CN_TOPIC_0000002489752746-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfs {
@@ -3135,9 +3135,9 @@ typedef struct [urma_jetty_id](#_ZH-CN_TOPIC_0000002492112454-chtext) urma_jfs_i
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_jfs_attr_t](#_ZH-CN_TOPIC_0000002489912724-chtext) *attr);
+[urma_status_t](#22112-urma_status_t) urma_modify_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_jfs_attr_t](#_ZH-CN_TOPIC_0000002489912724-chtext) *attr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3157,7 +3157,7 @@ Return: 0 on success, `URMA_FAIL` when a concurrent modification cannot obtain e
 
 6. [urma_jfs_attr_t](#_ZH-CN_TOPIC_0000002489912724-chtext)<a id="_ZH-CN_TOPIC_0000002489912724-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfs_attr {
@@ -3168,7 +3168,7 @@ typedef struct urma_jfs_attr {
 
 7. urma_jfs_attr_mask_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_jfs_attr_mask {
@@ -3188,9 +3188,9 @@ typedef urma_jetty_state_t urma_jfs_state_t;
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_jfs_cfg_t](#_ZH-CN_TOPIC_0000002521992529-chtext) *cfg, [urma_jfs_attr_t](#_ZH-CN_TOPIC_0000002489912724-chtext) *attr);
+[urma_status_t](#22112-urma_status_t) urma_query_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_jfs_cfg_t](#_ZH-CN_TOPIC_0000002521992529-chtext) *cfg, [urma_jfs_attr_t](#_ZH-CN_TOPIC_0000002489912724-chtext) *attr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3216,9 +3216,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs);
+[urma_status_t](#22112-urma_status_t) urma_delete_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3230,7 +3230,7 @@ Delete the JFS. After successful deletion, the JFS can no longer be accessed.
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfs comes from the [3.3.1.4.1](#23141-urma_create_jfs) [urma_create_jfs](#23141-urma_create_jfs) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jfs comes from the [urma_create_jfs](#23141-urma_create_jfs) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -3244,9 +3244,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfs_batch([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) **jfs_arr, int jfs_num, urma_jfs_t **bad_jfs);
+[urma_status_t](#22112-urma_status_t) urma_delete_jfs_batch([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) **jfs_arr, int jfs_num, urma_jfs_t **bad_jfs);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3280,9 +3280,9 @@ Return: 0 on success, EINVAL on invalid parameter, other value on other batch de
 
 2. Prototype
 
-int urma_flush_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, int cr_cnt, [3.4.2.1.1](#24211-urma_cr_t) [urma_cr_t](#24211-urma_cr_t) *cr);
+int urma_flush_jfs([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, int cr_cnt, [urma_cr_t](#24211-urma_cr_t) *cr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3314,7 +3314,7 @@ If execution is successful, the output parameter cr status will be URMA_CR_WR_FL
 
 urma_status_t urma_alloc_jfs(urma_context_t *urma_ctx, urma_jfs_cfg_t *cfg, urma_jfs_t **jfs);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3342,7 +3342,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_free_jfs(urma_jfs_t *jfs);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3366,7 +3366,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_active_jfs(urma_jfs_t *jfs);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3390,7 +3390,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_deactive_jfs(urma_jfs_t *jfs);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3414,7 +3414,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_set_jfs_opt(urma_jfs_t *jfs, uint64_t opt, void *buf, uint32_t len);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3444,7 +3444,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_get_jfs_opt(urma_jfs_t *jfs, uint64_t opt, void *buf, uint32_t len);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3476,7 +3476,7 @@ Return: 0 on success, other value on error.
 
 [urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *urma_create_jfr([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jfr_cfg_t](#_ZH-CN_TOPIC_0000002489752752-chtext) *jfr_cfg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3494,7 +3494,7 @@ Return: the handle of created jfr, not NULL on success, NULL on error.
 
 6. [urma_jfr_cfg_t](#_ZH-CN_TOPIC_0000002489752752-chtext)<a id="_ZH-CN_TOPIC_0000002489752752-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfr_cfg {
@@ -3550,7 +3550,7 @@ The values of min_rnr_timer correspond to the following time definitions:
 
 7. [urma_jfr_flag_t](#_ZH-CN_TOPIC_0000002521872525-chtext)<a id="_ZH-CN_TOPIC_0000002521872525-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_jfr_flag {
@@ -3576,7 +3576,7 @@ typedef union urma_jfr_flag {
 
 8. [urma_transport_mode_t](#_ZH-CN_TOPIC_0000002521992519-chtext)<a id="_ZH-CN_TOPIC_0000002521992519-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_transport_mode {
@@ -3588,7 +3588,7 @@ typedef enum urma_transport_mode {
 
 9. [urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext)<a id="_ZH-CN_TOPIC_0000002521992537-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfr {
@@ -3615,9 +3615,9 @@ typedef [urma_jetty_id_t](#_ZH-CN_TOPIC_0000002492112454-chtext) urma_jfr_id_t;
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521872527-chtext) *attr);
+[urma_status_t](#22112-urma_status_t) urma_modify_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521872527-chtext) *attr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3637,7 +3637,7 @@ Return: 0 on success, `URMA_FAIL` when a concurrent modification cannot obtain e
 
 6. [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521872527-chtext)<a id="_ZH-CN_TOPIC_0000002521872527-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jfr_attr {
@@ -3649,7 +3649,7 @@ typedef struct urma_jfr_attr {
 
 7. urma_jfr_attr_mask_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_jfr_attr_mask {
@@ -3660,7 +3660,7 @@ typedef enum urma_jfr_attr_mask {
 
 8. [urma_jfr_state_t](#_ZH-CN_TOPIC_0000002489912732-chtext)<a id="_ZH-CN_TOPIC_0000002489912732-chtext"></a>
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 \`\`\`c
 typedef enum urma_jfr_state {
@@ -3678,9 +3678,9 @@ typedef enum urma_jfr_state {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_cfg_t](#_ZH-CN_TOPIC_0000002489752752-chtext) *cfg, [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521872527-chtext) *attr);
+[urma_status_t](#22112-urma_status_t) urma_query_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_cfg_t](#_ZH-CN_TOPIC_0000002489752752-chtext) *cfg, [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521872527-chtext) *attr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3706,9 +3706,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr);
+[urma_status_t](#22112-urma_status_t) urma_delete_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3724,7 +3724,7 @@ Return: 0 on success, other value on error.
 
 ![](figures/urma_notice.png)
 
-1. The caller must ensure that the parameter jfr comes from the [3.3.1.5.1](#23151-urma_create_jfr) [urma_create_jfr](#23151-urma_create_jfr) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+1. The caller must ensure that the parameter jfr comes from the [urma_create_jfr](#23151-urma_create_jfr) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 2. The caller must ensure that when calling the urma_delete_jfr interface, the lifecycle of other URMA objects (jetties using the shared jfr) that depend on this jfr has already ended; otherwise, it may cause use-after-free issues.
 
@@ -3736,9 +3736,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jfr_batch([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) **jfr_arr, int jfr_num, urma_jfr_t **bad_jfr);
+[urma_status_t](#22112-urma_status_t) urma_delete_jfr_batch([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) **jfr_arr, int jfr_num, urma_jfr_t **bad_jfr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3772,9 +3772,9 @@ Return: 0 on success, EINVAL on invalid parameter, other value on other batch de
 
 2. Prototype
 
-[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jfr([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjfr_t](#_ZH-CN_TOPIC_0000002489752758-chtext) *rjfr, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value);
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jfr([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjfr_t](#_ZH-CN_TOPIC_0000002489752758-chtext) *rjfr, [urma_token_t](#23217-urma_token_t) *token_value);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3798,7 +3798,7 @@ Return: the address of target jfr, not NULL on success, NULL on error.
 
 6. [urma_rjfr_t](#_ZH-CN_TOPIC_0000002489752758-chtext)<a id="_ZH-CN_TOPIC_0000002489752758-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_rjfr {
@@ -3811,7 +3811,7 @@ typedef struct urma_rjfr {
 
 7. [urma_import_jetty_flag_t](#_ZH-CN_TOPIC_0000002491952470-chtext)<a id="_ZH-CN_TOPIC_0000002491952470-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_import_jetty_flag {
@@ -3835,7 +3835,7 @@ typedef union urma_import_jetty_flag {
 
 8. [urma_tp_type_t](#_ZH-CN_TOPIC_0000002524152199-chtext)<a id="_ZH-CN_TOPIC_0000002524152199-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_tp_type {
@@ -3847,7 +3847,7 @@ typedef enum urma_tp_type {
 
 9. [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext)<a id="_ZH-CN_TOPIC_0000002521992545-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_target_jetty {
@@ -3865,7 +3865,7 @@ typedef struct urma_target_jetty {
 
 10. [urma_jetty_id_t](#_ZH-CN_TOPIC_0000002492112454-chtext)<a id="_ZH-CN_TOPIC_0000002492112454-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jetty_id {
@@ -3877,7 +3877,7 @@ typedef struct urma_jetty_id {
 
 11. [urma_tp_t](#_ZH-CN_TOPIC_0000002489912738-chtext)<a id="_ZH-CN_TOPIC_0000002489912738-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_tp {
@@ -3887,7 +3887,7 @@ typedef struct urma_tp {
 
 12. [urma_target_type_t](#_ZH-CN_TOPIC_0000002489752762-chtext)<a id="_ZH-CN_TOPIC_0000002489752762-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_target_type {
@@ -3899,7 +3899,7 @@ typedef enum urma_target_type {
 
 13. [urma_jetty_grp_policy_t](#_ZH-CN_TOPIC_0000002524072165-chtext)<a id="_ZH-CN_TOPIC_0000002524072165-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_jetty_grp_policy {
@@ -3916,17 +3916,17 @@ typedef enum urma_jetty_grp_policy {
 
 2. Prototype
 
-[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jfr_ex([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjfr_t](#_ZH-CN_TOPIC_0000002489752758-chtext) *rjfr, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, [urma_import_jfr_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872535-chtext) *cfg);
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jfr_ex([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjfr_t](#_ZH-CN_TOPIC_0000002489752758-chtext) *rjfr, [urma_token_t](#23217-urma_token_t) *token_value, [urma_import_jfr_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872535-chtext) *cfg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Extended interface for [3.3.1.5.6](#23156-urma_import_jfr) [urma_import_jfr](#23156-urma_import_jfr)(), adds an input parameter urma_import_jfr_ex_cfg_t *cfg.
+Extended interface for [urma_import_jfr](#23156-urma_import_jfr)(), adds an input parameter urma_import_jfr_ex_cfg_t *cfg.
 
 ![](figures/urma_notice.png)
 
-Usage flow constraint: After calling [3.3.1.5.8](#23158-urma_unimport_jfr) [urma_unimport_jfr](#23158-urma_unimport_jfr), TP-aware users must not directly call this interface; the flow of [3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jfr_ex](#23157-urma_import_jfr_ex) must be re-invoked. See [1.3.1](#131-general-constraints) [General Constraints](#131-general-constraints).
+Usage flow constraint: After calling [urma_unimport_jfr](#23158-urma_unimport_jfr), TP-aware users must not directly call this interface; the flow of [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jfr_ex](#23157-urma_import_jfr_ex) must be re-invoked. See [General Constraints](#131-general-constraints).
 
 4. Parameters
 
@@ -3948,7 +3948,7 @@ typedef struct [urma_active_tp_cfg_t](#_ZH-CN_TOPIC_0000002525470775-chtext) urm
 
 7. [urma_active_tp_cfg_t](#_ZH-CN_TOPIC_0000002525470775-chtext)<a id="_ZH-CN_TOPIC_0000002525470775-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_active_tp_cfg {
@@ -3961,7 +3961,7 @@ typedef struct urma_active_tp_cfg {
 
 8. [urma_active_tp_attr_t](#_ZH-CN_TOPIC_0000002528696683-chtext)<a id="_ZH-CN_TOPIC_0000002528696683-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_active_tp_attr {
@@ -3979,9 +3979,9 @@ typedef struct urma_active_tp_attr {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_jfr([urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *target_jfr);
+[urma_status_t](#22112-urma_status_t) urma_unimport_jfr([urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *target_jfr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -3993,11 +3993,11 @@ Unimport the remote JFR. After successful operation, the process cannot access t
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter target_jfr comes from the [3.3.1.5.6](#23156-urma_import_jfr) [urma_import_jfr](#23156-urma_import_jfr) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter target_jfr comes from the [urma_import_jfr](#23156-urma_import_jfr) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 ![](figures/urma_notice.png)
 
-Usage flow constraint: After calling this interface, TP-aware users must not directly call [3.3.1.5.7](#23157-urma_import_jfr_ex) [urma_import_jfr_ex](#23157-urma_import_jfr_ex); the flow of [3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jfr_ex](#23157-urma_import_jfr_ex) must be re-invoked. See [1.3.1](#131-general-constraints) [General Constraints](#131-general-constraints). This restriction does not apply to TP-unaware users who directly call [urma_import_jfr](#23156-urma_import_jfr).
+Usage flow constraint: After calling this interface, TP-aware users must not directly call [urma_import_jfr_ex](#23157-urma_import_jfr_ex); the flow of [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jfr_ex](#23157-urma_import_jfr_ex) must be re-invoked. See [General Constraints](#131-general-constraints). This restriction does not apply to TP-unaware users who directly call [urma_import_jfr](#23156-urma_import_jfr).
 
 5. Return Value
 
@@ -4011,9 +4011,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_advise_jfr([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjfr);
+[urma_status_t](#22112-urma_status_t) urma_advise_jfr([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjfr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4037,13 +4037,13 @@ Return: 0 on success, URMA_EEXIST if the JFR has already been advised by the pro
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_advise_jfr_async([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjfr, urma_advise_async_cb_func cb_fun, void *cb_arg);
+[urma_status_t](#22112-urma_status_t) urma_advise_jfr_async([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjfr, urma_advise_async_cb_func cb_fun, void *cb_arg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Asynchronous version of [3.3.1.5.9](#23159-urma_advise_jfr) [urma_advise_jfr](#23159-urma_advise_jfr). It constructs the transport channel between a JFS and a remote JFR. The JFS and target JFR must both use RM transport mode and belong to the same URMA context. For UB transport devices, this API returns URMA_SUCCESS without invoking a provider operation.
+Asynchronous version of [urma_advise_jfr](#23159-urma_advise_jfr). It constructs the transport channel between a JFS and a remote JFR. The JFS and target JFR must both use RM transport mode and belong to the same URMA context. For UB transport devices, this API returns URMA_SUCCESS without invoking a provider operation.
 
 4. Parameters
 
@@ -4071,9 +4071,9 @@ The caller must provide a non-NULL callback function and callback argument to pr
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unadvise_jfr([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjfr);
+[urma_status_t](#22112-urma_status_t) urma_unadvise_jfr([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjfr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4099,7 +4099,7 @@ Return: 0 on success, URMA_EINVAL on invalid parameters or unsupported provider 
 
 urma_status_t urma_alloc_jfr(urma_context_t *urma_ctx, urma_jfr_cfg_t *cfg, urma_jfr_t **jfr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4127,7 +4127,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_free_jfr(urma_jfr_t *jfr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4151,7 +4151,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_active_jfr(urma_jfr_t *jfr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4175,7 +4175,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_deactive_jfr(urma_jfr_t *jfr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4199,7 +4199,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_set_jfr_opt(urma_jfr_t *jfr, uint64_t opt, void *buf, uint32_t len);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4229,7 +4229,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_get_jfr_opt(urma_jfr_t *jfr, uint64_t opt, void *buf, uint32_t len);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4261,7 +4261,7 @@ Return: 0 on success, other value on error.
 
 [urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *urma_create_jetty([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jetty_cfg_t](#_ZH-CN_TOPIC_0000002489752766-chtext) *jetty_cfg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4287,7 +4287,7 @@ Return: the handle of created jetty, not NULL on success, NULL on error.
 
 6. [urma_jetty_cfg_t](#_ZH-CN_TOPIC_0000002489752766-chtext)<a id="_ZH-CN_TOPIC_0000002489752766-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jetty_cfg {
@@ -4310,7 +4310,7 @@ typedef struct urma_jetty_cfg {
 
 7. [urma_jetty_flag_t](#_ZH-CN_TOPIC_0000002521872541-chtext)<a id="_ZH-CN_TOPIC_0000002521872541-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_jetty_flag {
@@ -4346,7 +4346,7 @@ struct urma_jetty_grp {
 
 9. [urma_jetty_grp_cfg_t](#_ZH-CN_TOPIC_0000002527065929-chtext)<a id="_ZH-CN_TOPIC_0000002527065929-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jetty_grp_cfg {
@@ -4362,7 +4362,7 @@ typedef struct urma_jetty_grp_cfg {
 
 10. [urma_jetty_grp_flag_t](#_ZH-CN_TOPIC_0000002521872565-chtext)<a id="_ZH-CN_TOPIC_0000002521872565-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef union urma_jetty_grp_flag {
@@ -4403,9 +4403,9 @@ typedef struct urma_jetty {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_modify_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_jetty_attr_t](#_ZH-CN_TOPIC_0000002521872543-chtext) *attr);
+[urma_status_t](#22112-urma_status_t) urma_modify_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_jetty_attr_t](#_ZH-CN_TOPIC_0000002521872543-chtext) *attr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4429,7 +4429,7 @@ Return: 0 on success, `URMA_FAIL` when a concurrent modification cannot obtain e
 
 6. [urma_jetty_attr_t](#_ZH-CN_TOPIC_0000002521872543-chtext)<a id="_ZH-CN_TOPIC_0000002521872543-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_jetty_attr {
@@ -4441,7 +4441,7 @@ typedef struct urma_jetty_attr {
 
 7. urma_jetty_attr_mask_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_jetty_attr_mask {
@@ -4452,7 +4452,7 @@ typedef enum urma_jetty_attr_mask {
 
 8. [urma_jetty_state_t](#_ZH-CN_TOPIC_0000002489912748-chtext)<a id="_ZH-CN_TOPIC_0000002489912748-chtext"></a>
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 \`\`\`c
 typedef enum urma_jetty_state {
@@ -4471,9 +4471,9 @@ typedef enum urma_jetty_state {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_query_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_jetty_cfg_t](#_ZH-CN_TOPIC_0000002489752766-chtext) *cfg, [urma_jetty_attr_t](#_ZH-CN_TOPIC_0000002521872543-chtext) *attr)
+[urma_status_t](#22112-urma_status_t) urma_query_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_jetty_cfg_t](#_ZH-CN_TOPIC_0000002489752766-chtext) *cfg, [urma_jetty_attr_t](#_ZH-CN_TOPIC_0000002521872543-chtext) *attr)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4493,7 +4493,7 @@ Return: 0 on success, other value on error.
 
 ![](figures/urma_notice.png)
 
-For a jetty using a shared jfr, [3.3.1.6.3](#23163-urma_query_jetty) [urma_query_jetty](#23163-urma_query_jetty) will not query jfr attributes. Please use [3.3.1.5.3](#23153-urma_query_jfr) [urma_query_jfr](#23153-urma_query_jfr) for that.
+For a jetty using a shared jfr, [urma_query_jetty](#23163-urma_query_jetty) will not query jfr attributes. Please use [urma_query_jfr](#23153-urma_query_jfr) for that.
 
 ##### 2.3.1.6.4 urma_delete_jetty
 
@@ -4503,9 +4503,9 @@ For a jetty using a shared jfr, [3.3.1.6.3](#23163-urma_query_jetty) [urma_query
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty);
+[urma_status_t](#22112-urma_status_t) urma_delete_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4527,9 +4527,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jetty_batch([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) **jetty_arr, int jetty_num, urma_jetty_t **bad_jetty);
+[urma_status_t](#22112-urma_status_t) urma_delete_jetty_batch([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) **jetty_arr, int jetty_num, urma_jetty_t **bad_jetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4563,9 +4563,9 @@ Return: 0 on success, EINVAL on invalid parameter, other value on other batch de
 
 2. Prototype
 
-[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jetty([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value);
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jetty([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty, [urma_token_t](#23217-urma_token_t) *token_value);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4597,7 +4597,7 @@ The maximum response time for ubcore to wait for UVS is 30s. If the import task 
 
 6. [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext)<a id="_ZH-CN_TOPIC_0000002489912752-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_rjetty {
@@ -4618,17 +4618,17 @@ typedef struct urma_rjetty {
 
 2. Prototype
 
-[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jetty_ex([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, [urma_import_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872549-chtext) *cfg);
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jetty_ex([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty, [urma_token_t](#23217-urma_token_t) *token_value, [urma_import_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872549-chtext) *cfg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Extended interface for [3.3.1.6.6](#23166-urma_import_jetty) [urma_import_jetty](#23166-urma_import_jetty), adds parameter [urma_import_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872549-chtext) *cfg.
+Extended interface for [urma_import_jetty](#23166-urma_import_jetty), adds parameter [urma_import_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002521872549-chtext) *cfg.
 
 ![](figures/urma_notice.png)
 
-Usage flow constraint: After calling [3.3.1.6.8](#23168-urma_unimport_jetty) [urma_unimport_jetty](#23168-urma_unimport_jetty), TP-aware users must not directly call this interface; the flow of [3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jetty_ex](#23167-urma_import_jetty_ex) must be re-invoked. See [1.3.1](#131-general-constraints) [General Constraints](#131-general-constraints).
+Usage flow constraint: After calling [urma_unimport_jetty](#23168-urma_unimport_jetty), TP-aware users must not directly call this interface; the flow of [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jetty_ex](#23167-urma_import_jetty_ex) must be re-invoked. See [General Constraints](#131-general-constraints).
 
 4. Parameters
 
@@ -4656,9 +4656,9 @@ typedef struct [urma_active_tp_cfg](#_ZH-CN_TOPIC_0000002525470775-chtext) urma_
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_jetty([urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
+[urma_status_t](#22112-urma_status_t) urma_unimport_jetty([urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4670,11 +4670,11 @@ Unimport remote Jetty information. After successful operation, the process canno
 
 ![](figures/urma_info.png)
 
-The caller must ensure that the parameter tjetty comes from the [3.3.1.6.6](#23166-urma_import_jetty) [urma_import_jetty](#23166-urma_import_jetty) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter tjetty comes from the [urma_import_jetty](#23166-urma_import_jetty) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 ![](figures/urma_notice.png)
 
-Usage flow constraint: After calling this interface, TP-aware users must not directly call [3.3.1.6.7](#23167-urma_import_jetty_ex) [urma_import_jetty_ex](#23167-urma_import_jetty_ex); the flow of [3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jetty_ex](#23167-urma_import_jetty_ex) must be re-invoked. See [1.3.1](#131-general-constraints) [General Constraints](#131-general-constraints). This restriction does not apply to TP-unaware users who directly call [urma_import_jetty](#23166-urma_import_jetty).
+Usage flow constraint: After calling this interface, TP-aware users must not directly call [urma_import_jetty_ex](#23167-urma_import_jetty_ex); the flow of [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_import_jetty_ex](#23167-urma_import_jetty_ex) must be re-invoked. See [General Constraints](#131-general-constraints). This restriction does not apply to TP-unaware users who directly call [urma_import_jetty](#23166-urma_import_jetty).
 
 5. Return Value
 
@@ -4688,9 +4688,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_advise_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
+[urma_status_t](#22112-urma_status_t) urma_advise_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4718,9 +4718,9 @@ A local jetty can be advised with several remote jetties. A connectionless jetty
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unadvise_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
+[urma_status_t](#22112-urma_status_t) urma_unadvise_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4744,9 +4744,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_bind_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty)
+[urma_status_t](#22112-urma_status_t) urma_bind_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4792,17 +4792,17 @@ Return: 0 on success, URMA_EEXIST if the jetty has been binded, other value on e
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_bind_jetty_ex([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty, [urma_bind_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002524072167-chtext) *cfg);
+[urma_status_t](#22112-urma_status_t) urma_bind_jetty_ex([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty, [urma_bind_jetty_ex_cfg_t](#_ZH-CN_TOPIC_0000002524072167-chtext) *cfg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Extended interface for [3.3.1.6.11](#231611-urma_bind_jetty) [urma_bind_jetty](#231611-urma_bind_jetty), adds parameter urma_bind_jetty_ex_cfg_t *cfg.
+Extended interface for [urma_bind_jetty](#231611-urma_bind_jetty), adds parameter urma_bind_jetty_ex_cfg_t *cfg.
 
 ![](figures/urma_notice.png)
 
-Usage flow constraint: After calling [3.3.1.6.13](#231613-urma_unbind_jetty) [urma_unbind_jetty](#231613-urma_unbind_jetty), TP-aware users must not directly call this interface; the flow of [3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_bind_jetty_ex](#231612-urma_bind_jetty_ex) must be re-invoked. See [1.3.1](#131-general-constraints) [General Constraints](#131-general-constraints).
+Usage flow constraint: After calling [urma_unbind_jetty](#231613-urma_unbind_jetty), TP-aware users must not directly call this interface; the flow of [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_bind_jetty_ex](#231612-urma_bind_jetty_ex) must be re-invoked. See [General Constraints](#131-general-constraints).
 
 4. Parameters
 
@@ -4828,9 +4828,9 @@ typedef struct [urma_active_tp_cfg](#_ZH-CN_TOPIC_0000002525470775-chtext) urma_
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unbind_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty)
+[urma_status_t](#22112-urma_status_t) urma_unbind_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4846,7 +4846,7 @@ Unbind a remote Jetty and disconnect.
 
 ![](figures/urma_notice.png)
 
-Usage flow constraint: After calling this interface, TP-aware users must not directly call [3.3.1.6.12](#231612-urma_bind_jetty_ex) [urma_bind_jetty_ex](#231612-urma_bind_jetty_ex); the flow of [3.3.3.3](#2333-urma_get_tp_list) [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_bind_jetty_ex](#231612-urma_bind_jetty_ex) must be re-invoked. See [1.3.1](#131-general-constraints) [General Constraints](#131-general-constraints). This restriction does not apply to TP-unaware users who directly call [urma_bind_jetty](#231611-urma_bind_jetty).
+Usage flow constraint: After calling this interface, TP-aware users must not directly call [urma_bind_jetty_ex](#231612-urma_bind_jetty_ex); the flow of [urma_get_tp_list](#2333-urma_get_tp_list) -> [urma_bind_jetty_ex](#231612-urma_bind_jetty_ex) must be re-invoked. See [General Constraints](#131-general-constraints). This restriction does not apply to TP-unaware users who directly call [urma_bind_jetty](#231611-urma_bind_jetty).
 
 4. Parameters
 
@@ -4864,9 +4864,9 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-int urma_flush_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, int cr_cnt, [3.4.2.1.1](#24211-urma_cr_t) [urma_cr_t](#24211-urma_cr_t) *cr);
+int urma_flush_jetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, int cr_cnt, [urma_cr_t](#24211-urma_cr_t) *cr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4896,9 +4896,9 @@ If execution is successful, the output parameter cr status will be URMA_CR_WR_FL
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_rjetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) **rjetty, uint32_t *length);
+[urma_status_t](#22112-urma_status_t) urma_get_rjetty([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) **rjetty, uint32_t *length);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4930,7 +4930,7 @@ The memory returned in rjetty is allocated by this API. The caller must call [ur
 
 void urma_put_rjetty([urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -4952,13 +4952,13 @@ void
 
 2. Prototype
 
-[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jetty_async([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier, const [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty, const [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, uint64_t user_ctx, int timeout);
+[urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *urma_import_jetty_async([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier, const [urma_rjetty_t](#_ZH-CN_TOPIC_0000002489912752-chtext) *rjetty, const [urma_token_t](#23217-urma_token_t) *token_value, uint64_t user_ctx, int timeout);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Asynchronous version of [3.3.1.6.6](#23166-urma_import_jetty) [urma_import_jetty](#23166-urma_import_jetty).
+Asynchronous version of [urma_import_jetty](#23166-urma_import_jetty).
 
 4. Parameters
 
@@ -4978,7 +4978,7 @@ Return: the address of target jetty, not NULL on success, NULL on error.
 
 6. [urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext)<a id="_ZH-CN_TOPIC_0000002524152205-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_notifier {
@@ -4996,13 +4996,13 @@ typedef struct urma_notifier {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_jetty_async([urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
+[urma_status_t](#22112-urma_status_t) urma_unimport_jetty_async([urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Asynchronous version of [3.3.1.6.8](#23168-urma_unimport_jetty) [urma_unimport_jetty](#23168-urma_unimport_jetty).
+Asynchronous version of [urma_unimport_jetty](#23168-urma_unimport_jetty).
 
 4. Parameters
 
@@ -5020,13 +5020,13 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_bind_jetty_async([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier, [urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty, uint64_t user_ctx, int timeout);
+[urma_status_t](#22112-urma_status_t) urma_bind_jetty_async([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier, [urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *tjetty, uint64_t user_ctx, int timeout);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
-Asynchronous version of [3.3.1.6.11](#231611-urma_bind_jetty) [urma_bind_jetty](#231611-urma_bind_jetty).
+Asynchronous version of [urma_bind_jetty](#231611-urma_bind_jetty).
 
 4. Parameters
 
@@ -5052,9 +5052,9 @@ Return: 0 on success, URMA_EEXIST if the jetty has been binded, other value on e
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unbind_jetty_async([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty);
+[urma_status_t](#22112-urma_status_t) urma_unbind_jetty_async([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5090,7 +5090,7 @@ This API checks whether jetty or jetty->remote_jetty is NULL; if either is NULL,
 
 [urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *urma_create_notifier([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5112,9 +5112,9 @@ Return: the address of urma notifier, not NULL on success, NULL on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_notifier([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier);
+[urma_status_t](#22112-urma_status_t) urma_delete_notifier([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5126,7 +5126,7 @@ Delete the structure variable for notifying asynchronous link establishment resu
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter notifier comes from the [3.3.1.6.21](#231621-urma_create_notifier) [urma_create_notifier](#231621-urma_create_notifier) interface; the validity of internal pointers and other parameters is guaranteed by this interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter notifier comes from the [urma_create_notifier](#231621-urma_create_notifier) interface; the validity of internal pointers and other parameters is guaranteed by this interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -5142,7 +5142,7 @@ Return: 0 on success, other value on error.
 
 int urma_wait_notify([urma_notifier_t](#_ZH-CN_TOPIC_0000002524152205-chtext) *notifier, uint32_t cnt, [urma_notify_t](#_ZH-CN_TOPIC_0000002492112460-chtext) *notify, int timeout);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5164,7 +5164,7 @@ Return: the number of target jetty returned, 0 means no target jetty returned, -
 
 6. [urma_notify_t](#_ZH-CN_TOPIC_0000002492112460-chtext)<a id="_ZH-CN_TOPIC_0000002492112460-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef struct urma_notify {
@@ -5180,7 +5180,7 @@ typedef struct urma_notify {
 
 7. [urma_notify_type_t](#_ZH-CN_TOPIC_0000002524072171-chtext)<a id="_ZH-CN_TOPIC_0000002524072171-chtext"></a>
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 \`\`\`c
 typedef enum urma_notify_type {
@@ -5197,9 +5197,9 @@ typedef enum urma_notify_type {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_ack_notify([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, uint32_t cnt, [urma_notify_t](#_ZH-CN_TOPIC_0000002492112460-chtext) *notify);
+[urma_status_t](#22112-urma_status_t) urma_ack_notify([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, uint32_t cnt, [urma_notify_t](#_ZH-CN_TOPIC_0000002492112460-chtext) *notify);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5229,7 +5229,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_alloc_jetty(urma_context_t *urma_ctx, urma_jetty_cfg_t *cfg, urma_jetty_t **jetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5257,7 +5257,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_free_jetty(urma_jetty_t *jetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5281,7 +5281,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_active_jetty(urma_jetty_t *jetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5305,7 +5305,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_deactive_jetty(urma_jetty_t *jetty);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5329,7 +5329,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_set_jetty_opt(urma_jetty_t *jetty, uint64_t opt, void *buf, uint32_t len);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5359,7 +5359,7 @@ Return: 0 on success, other value on error.
 
 urma_status_t urma_get_jetty_opt(urma_jetty_t *jetty, uint64_t opt, void *buf, uint32_t len);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5397,7 +5397,7 @@ Some chips do not support Jetty group management APIs.
 
 [urma_jetty_grp_t](#_ZH-CN_TOPIC_0000002524152201-chtext) *urma_create_jetty_grp([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_jetty_grp_cfg_t](#_ZH-CN_TOPIC_0000002527065929-chtext) *cfg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5421,9 +5421,9 @@ Return: a non-NULL urma_jetty_grp_t pointer on success; if a Jetty group with th
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_delete_jetty_grp([urma_jetty_grp_t](#_ZH-CN_TOPIC_0000002524152201-chtext) *jetty_grp);
+[urma_status_t](#22112-urma_status_t) urma_delete_jetty_grp([urma_jetty_grp_t](#_ZH-CN_TOPIC_0000002524152201-chtext) *jetty_grp);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5435,7 +5435,7 @@ Destroy a Jetty group. By default, only the Jetty group owner can call this inte
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jetty_grp comes from the [3.3.1.7.1](#23171-urma_create_jetty_grp) [urma_create_jetty_grp](#23171-urma_create_jetty_grp) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jetty_grp comes from the [urma_create_jetty_grp](#23171-urma_create_jetty_grp) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -5453,7 +5453,7 @@ Segment APIs include registering and unregistering segments, importing and unimp
 
 2. Prototype
 
-[3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *urma_register_seg([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.3.2.1.1](#23211-urma_seg_cfg_t) [urma_seg_cfg_t](#23211-urma_seg_cfg_t) *seg_cfg);
+[urma_target_seg_t](#23213-urma_target_seg_t) *urma_register_seg([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_seg_cfg_t](#23211-urma_seg_cfg_t) *seg_cfg);
 
 3. Description
 
@@ -5477,7 +5477,7 @@ Return: pointer to target segment on success, NULL on error.
 
 ##### 2.3.2.1.1 urma_seg_cfg_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_seg_cfg {
@@ -5493,7 +5493,7 @@ typedef struct urma_seg_cfg {
 
 ##### 2.3.2.1.2 urma_reg_seg_flag_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef union urma_reg_seg_flag {
@@ -5538,7 +5538,7 @@ About urma_reg_seg_flag_t:
 
 ##### 2.3.2.1.3 urma_target_seg_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_target_seg {
@@ -5553,7 +5553,7 @@ typedef struct urma_target_seg {
 
 ##### 2.3.2.1.4 urma_seg_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_seg {
@@ -5568,7 +5568,7 @@ Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID sh
 
 ##### 2.3.2.1.5 urma_ubva_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_ubva {
@@ -5580,7 +5580,7 @@ typedef struct urma_ubva {
 
 ##### 2.3.2.1.6 urma_seg_attr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef union urma_seg_attr {
@@ -5613,7 +5613,7 @@ typedef union urma_seg_attr {
 
 ##### 2.3.2.1.7 urma_token_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_token {
@@ -5629,9 +5629,9 @@ typedef struct urma_token {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unregister_seg([3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *target_seg)
+[urma_status_t](#22112-urma_status_t) urma_unregister_seg([urma_target_seg_t](#23213-urma_target_seg_t) *target_seg)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5643,7 +5643,7 @@ Unregister a local segment.
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter target_seg comes from the [3.3.2.1](#2321-urma_register_seg) [urma_register_seg](#2321-urma_register_seg) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter target_seg comes from the [urma_register_seg](#2321-urma_register_seg) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 5. Return Value
 
@@ -5657,7 +5657,7 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *urma_import_seg([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.3.2.1.4](#23214-urma_seg_t) [urma_seg_t](#23214-urma_seg_t) *seg, [3.3.2.1.7](#23217-urma_token_t) [urma_token_t](#23217-urma_token_t) *token_value, uint64_t addr, [3.3.2.3.1](#23231-urma_import_seg_flag_t) [urma_import_seg_flag_t](#23231-urma_import_seg_flag_t) flag);
+[urma_target_seg_t](#23213-urma_target_seg_t) *urma_import_seg([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_seg_t](#23214-urma_seg_t) *seg, [urma_token_t](#23217-urma_token_t) *token_value, uint64_t addr, [urma_import_seg_flag_t](#23231-urma_import_seg_flag_t) flag);
 
 3. Description
 
@@ -5693,7 +5693,7 @@ Return: pointer to target segment on success, NULL on error.
 
 ##### 2.3.2.3.1 urma_import_seg_flag_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef union urma_import_seg_flag {
@@ -5721,9 +5721,9 @@ typedef union urma_import_seg_flag {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unimport_seg([3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *tseg);
+[urma_status_t](#22112-urma_status_t) urma_unimport_seg([urma_target_seg_t](#23213-urma_target_seg_t) *tseg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5743,7 +5743,7 @@ Return: 0 on success, other value on error.
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter tseg comes from the [3.3.2.3](#2323-urma_import_seg) [urma_import_seg](#2323-urma_import_seg) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter tseg comes from the [urma_import_seg](#2323-urma_import_seg) interface; the validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 #### 2.3.2.5 urma_get_seg_ctx
 
@@ -5753,9 +5753,9 @@ The caller must ensure that the parameter tseg comes from the [3.3.2.3](#2323-ur
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_seg_ctx([3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *tseg, [3.3.2.1.4](#23214-urma_seg_t) [urma_seg_t](#23214-urma_seg_t) **seg, uint32_t *size);
+[urma_status_t](#22112-urma_status_t) urma_get_seg_ctx([urma_target_seg_t](#23213-urma_target_seg_t) *tseg, [urma_seg_t](#23214-urma_seg_t) **seg, uint32_t *size);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5785,9 +5785,9 @@ The memory returned in seg is allocated by this API. The caller must call [urma_
 
 2. Prototype
 
-void urma_put_seg_ctx([3.3.2.1.4](#23214-urma_seg_t) [urma_seg_t](#23214-urma_seg_t) *seg);
+void urma_put_seg_ctx([urma_seg_t](#23214-urma_seg_t) *seg);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -5821,7 +5821,7 @@ Get the corresponding tpn from the driver based on the jetty pointer passed in b
 
 ![](figures/urma_info.png)
 
-This interface is only used for the UB protocol user link establishment scheme. It should be called after calling the [3.3.1.6.1](#23161-urma_create_jetty) [urma_create_jetty](#23161-urma_create_jetty) interface.
+This interface is only used for the UB protocol user link establishment scheme. It should be called after calling the [urma_create_jetty](#23161-urma_create_jetty) interface.
 
 4. Parameters
 
@@ -5839,7 +5839,7 @@ Return: >= 0 on success, return as tpn; < 0 on error.
 
 2. Prototype
 
-int urma_modify_tp([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, uint32_t tpn, [3.3.3.2.1](#23321-urma_tp_cfg_t) [urma_tp_cfg_t](#23321-urma_tp_cfg_t) *cfg, [3.3.3.2.3](#23323-urma_tp_attr_t) [urma_tp_attr_t](#23323-urma_tp_attr_t) *attr, [3.3.3.2.6](#23326-urma_tp_attr_mask_t) [urma_tp_attr_mask_t](#23326-urma_tp_attr_mask_t) mask);
+int urma_modify_tp([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, uint32_t tpn, [urma_tp_cfg_t](#23321-urma_tp_cfg_t) *cfg, [urma_tp_attr_t](#23323-urma_tp_attr_t) *attr, [urma_tp_attr_mask_t](#23326-urma_tp_attr_mask_t) mask);
 
 3. Description
 
@@ -5865,7 +5865,7 @@ Return: 0 on success; a concurrent call has no dedicated error code and may retu
 
 ##### 2.3.3.2.1 urma_tp_cfg_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_tp_cfg {
@@ -5882,7 +5882,7 @@ typedef struct urma_tp_cfg {
 
 ##### 2.3.3.2.2 urma_tp_cfg_flag_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef union urma_tp_cfg_flag {
@@ -5904,7 +5904,7 @@ typedef union urma_tp_cfg_flag {
 
 ##### 2.3.3.2.3 urma_tp_attr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_tp_attr {
@@ -5931,7 +5931,7 @@ typedef struct urma_tp_attr {
 
 ##### 2.3.3.2.4 urma_tp_mod_flag_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef union urma_tp_mod_flag {
@@ -5950,7 +5950,7 @@ typedef union urma_tp_mod_flag {
 
 ##### 2.3.3.2.5 urma_tp_state_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef enum urma_tp_state {
@@ -5964,7 +5964,7 @@ typedef enum urma_tp_state {
 
 ##### 2.3.3.2.6 urma_tp_attr_mask_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef union urma_tp_attr_mask {
@@ -6001,9 +6001,9 @@ typedef union urma_tp_attr_mask {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_tp_list([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.3.3.3.1](#23331-urma_get_tp_cfg_t) [urma_get_tp_cfg_t](#23331-urma_get_tp_cfg_t) *cfg, uint32_t *tp_cnt, [3.3.3.3.3](#23333-urma_tp_info_t) [urma_tp_info_t](#23333-urma_tp_info_t) *tp_list);
+[urma_status_t](#22112-urma_status_t) urma_get_tp_list([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_get_tp_cfg_t](#23331-urma_get_tp_cfg_t) *cfg, uint32_t *tp_cnt, [urma_tp_info_t](#23333-urma_tp_info_t) *tp_list);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -6025,7 +6025,7 @@ Return: 0 on success, other value on error.
 
 ##### 2.3.3.3.1 urma_get_tp_cfg_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_get_tp_cfg {
@@ -6038,7 +6038,7 @@ typedef struct urma_get_tp_cfg {
 
 ##### 2.3.3.3.2 urma_get_tp_cfg_flag_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef union urma_get_tp_cfg_flag {
@@ -6063,7 +6063,7 @@ If `uboe` is enabled, one of `ctp`, `rtp`, or `utp` must also be enabled to expl
 
 ##### 2.3.3.3.3 urma_tp_info_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_tp_info {
@@ -6079,9 +6079,9 @@ typedef struct urma_tp_info {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_get_tp_attr(const [urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, const uint64_t tp_handle, uint8_t *tp_attr_cnt, uint32_t *tp_attr_bitmap, [3.3.3.4.1](#23341-urma_tp_attr_value_t) [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) *tp_attr);
+[urma_status_t](#22112-urma_status_t) urma_get_tp_attr(const [urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, const uint64_t tp_handle, uint8_t *tp_attr_cnt, uint32_t *tp_attr_bitmap, [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) *tp_attr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -6101,7 +6101,7 @@ Get TP attributes.
 
 ![](figures/urma_info.png)
 
-The correspondence between each bit of tp_attr_bitmap and the tp_attr field is as follows (see [3.3.3.4.1](#23341-urma_tp_attr_value_t) [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) for field meanings):
+The correspondence between each bit of tp_attr_bitmap and the tp_attr field is as follows (see [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) for field meanings):
 
 0-retry_times_init: 3 bit 1-at: 5 bit 2-SIP: 128 bit
 
@@ -6121,7 +6121,7 @@ Return: 0 on success, other value on error.
 #pragma pack(1)
 ```
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_tp_attr_value {
@@ -6159,9 +6159,9 @@ typedef struct urma_tp_attr_value {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_set_tp_attr(const [urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, const uint64_t tp_handle, const uint8_t tp_attr_cnt, const uint32_t tp_attr_bitmap, const [3.3.3.4.1](#23341-urma_tp_attr_value_t) [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) *tp_attr);
+[urma_status_t](#22112-urma_status_t) urma_set_tp_attr(const [urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, const uint64_t tp_handle, const uint8_t tp_attr_cnt, const uint32_t tp_attr_bitmap, const [urma_tp_attr_value_t](#23341-urma_tp_attr_value_t) *tp_attr);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -6201,7 +6201,7 @@ Return: 0 on success, other value on error.
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jfs_wr([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) *wr, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) **bad_wr);
+[urma_status_t](#22112-urma_status_t) urma_post_jfs_wr([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_jfs_wr_t](#24111-urma_jfs_wr_t) *wr, [urma_jfs_wr_t](#24111-urma_jfs_wr_t) **bad_wr);
 
 3. Description
 
@@ -6227,11 +6227,11 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfs comes from the [3.3.1.4.1](#23141-urma_create_jfs) [urma_create_jfs](#23141-urma_create_jfs) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfs interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jfs comes from the [urma_create_jfs](#23141-urma_create_jfs) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfs interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 ##### 2.4.1.1.1 urma_jfs_wr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_jfs_wr {
@@ -6251,7 +6251,7 @@ typedef struct urma_jfs_wr {
 
 ##### 2.4.1.1.2 urma_rw_wr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_rw_wr {
@@ -6270,7 +6270,7 @@ typedef struct urma_rw_wr {
 
 ##### 2.4.1.1.3 urma_send_wr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_send_wr {
@@ -6283,7 +6283,7 @@ typedef struct urma_send_wr {
 
 ##### 2.4.1.1.4 urma_cas_wr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_cas_wr {
@@ -6302,7 +6302,7 @@ typedef struct urma_cas_wr {
 
 ##### 2.4.1.1.5 urma_faa_wr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_faa_wr {
@@ -6317,7 +6317,7 @@ typedef struct urma_faa_wr {
 
 ##### 2.4.1.1.6 urma_opcode_t
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 ```c
 typedef enum urma_opcode {
@@ -6344,7 +6344,7 @@ typedef enum urma_opcode {
 
 ##### 2.4.1.1.7 urma_jfs_wr_flag_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef union urma_jfs_wr_flag {
@@ -6382,7 +6382,7 @@ typedef union urma_jfs_wr_flag {
 
 ##### 2.4.1.1.8 urma_place_order_t
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 ```c
 typedef enum urma_place_order{
@@ -6394,7 +6394,7 @@ typedef enum urma_place_order{
 
 ##### 2.4.1.1.9 urma_sge_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_sge {
@@ -6412,7 +6412,7 @@ typedef struct urma_sge {
 
 ##### 2.4.1.1.10 urma_sg_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_sg {
@@ -6429,9 +6429,9 @@ typedef struct urma_sg {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jfr_wr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t) *wr, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t) **bad_wr)
+[urma_status_t](#22112-urma_status_t) urma_post_jfr_wr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_wr_t](#24121-urma_jfr_wr_t) *wr, [urma_jfr_wr_t](#24121-urma_jfr_wr_t) **bad_wr)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -6455,11 +6455,11 @@ Return: 0 on success, other value on error.
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfr comes from the [3.3.1.5.1](#23151-urma_create_jfr) [urma_create_jfr](#23151-urma_create_jfr) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfr interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jfr comes from the [urma_create_jfr](#23151-urma_create_jfr) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfr interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 ##### 2.4.1.2.1 urma_jfr_wr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_jfr_wr {
@@ -6481,9 +6481,9 @@ In IB scenarios, when src in urma_jfr_wr contains an sge with len 0, the corresp
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jetty_send_wr([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) *wr, [3.4.1.1.1](#24111-urma_jfs_wr_t) [urma_jfs_wr_t](#24111-urma_jfs_wr_t) **bad_wr)
+[urma_status_t](#22112-urma_status_t) urma_post_jetty_send_wr([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_jfs_wr_t](#24111-urma_jfs_wr_t) *wr, [urma_jfs_wr_t](#24111-urma_jfs_wr_t) **bad_wr)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -6509,7 +6509,7 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jetty comes from the [3.3.1.6.1](#23161-urma_create_jetty) [urma_create_jetty](#23161-urma_create_jetty) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jetty interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jetty comes from the [urma_create_jetty](#23161-urma_create_jetty) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jetty interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 #### 2.4.1.4 urma_post_jetty_recv_wr
 
@@ -6519,7 +6519,7 @@ The caller must ensure that the parameter jetty comes from the [3.3.1.6.1](#2316
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_post_jetty_recv_wr([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t) *wr, [3.4.1.2.1](#24121-urma_jfr_wr_t) [urma_jfr_wr_t](#24121-urma_jfr_wr_t)**bad_wr)
+[urma_status_t](#22112-urma_status_t) urma_post_jetty_recv_wr([urma_jetty_t](#_ZH-CN_TOPIC_0000002489912746-chtext) *jetty, [urma_jfr_wr_t](#24121-urma_jfr_wr_t) *wr, [urma_jfr_wr_t](#24121-urma_jfr_wr_t)**bad_wr)
 
 3. Description
 
@@ -6543,7 +6543,7 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jetty comes from the [3.3.1.6.1](#23161-urma_create_jetty) [urma_create_jetty](#23161-urma_create_jetty) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jetty interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jetty comes from the [urma_create_jetty](#23161-urma_create_jetty) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jetty interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 ### 2.4.2 Poll Related
 
@@ -6555,7 +6555,7 @@ The caller must ensure that the parameter jetty comes from the [3.3.1.6.1](#2316
 
 2. Prototype
 
-int urma_poll_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc, int cr_cnt, [3.4.2.1.1](#24211-urma_cr_t) [urma_cr_t](#24211-urma_cr_t) *cr)
+int urma_poll_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc, int cr_cnt, [urma_cr_t](#24211-urma_cr_t) *cr)
 
 3. Description
 
@@ -6581,13 +6581,13 @@ Note that: at most 16 completion records can be polled for RDMA device
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfc comes from the [3.3.1.1.1](#23111-urma_create_jfc) [urma_create_jfc](#23111-urma_create_jfc) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfc interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jfc comes from the [urma_create_jfc](#23111-urma_create_jfc) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfc interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 The caller must ensure that the number of cr_cnt and the address count in cr are consistent. The interface only performs a non-zero check on cr_cnt. Otherwise, it may cause abnormal termination of the caller's process.
 
 ##### 2.4.2.1.1 urma_cr_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_cr {
@@ -6610,7 +6610,7 @@ typedef struct urma_cr {
 
 ##### 2.4.2.1.2 urma_cr_status_t
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 ```c
 typedef enum urma_cr_status { // completion record status
@@ -6636,7 +6636,7 @@ typedef enum urma_cr_status { // completion record status
 
 ##### 2.4.2.1.3 urma_cr_opcode_t
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 ```c
 typedef enum urma_cr_opcode {
@@ -6650,7 +6650,7 @@ typedef enum urma_cr_opcode {
 
 ##### 2.4.2.1.4 urma_cr_flag_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef union urma_cr_flag {
@@ -6667,7 +6667,7 @@ typedef union urma_cr_flag {
 
 ##### 2.4.2.1.5 urma_cr_token_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_cr_token {
@@ -6686,9 +6686,9 @@ Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID sh
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_rearm_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc, bool solicited_only)
+[urma_status_t](#22112-urma_status_t) urma_rearm_jfc([urma_jfc_t](#_ZH-CN_TOPIC_0000002521872513-chtext) *jfc, bool solicited_only)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -6706,7 +6706,7 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfc comes from the [3.3.1.1.1](#23111-urma_create_jfc) [urma_create_jfc](#23111-urma_create_jfc) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfc interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jfc comes from the [urma_create_jfc](#23111-urma_create_jfc) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfc interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 #### 2.4.2.3 urma_wait_jfc
 
@@ -6724,7 +6724,7 @@ Wait for a JFC to generate a new JFCE. This operation blocks the calling process
 
 ![](figures/urma_info.png)
 
-In interrupt mode, the relative order of urma_wait_jfc, [3.4.2.1](#2421-urma_poll_jfc) [urma_poll_jfc](#2421-urma_poll_jfc), and [3.4.2.4](#2424-urma_ack_jfc) [urma_ack_jfc](#2424-urma_ack_jfc) must be strictly guaranteed; otherwise, unexpected results may occur.
+In interrupt mode, the relative order of urma_wait_jfc, [urma_poll_jfc](#2421-urma_poll_jfc), and [urma_ack_jfc](#2424-urma_ack_jfc) must be strictly guaranteed; otherwise, unexpected results may occur.
 
 4. Parameters
 
@@ -6746,7 +6746,7 @@ Return: the number of jfc returned, 0 means no jfc returned, -1 on error
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfce comes from the [3.3.1.2.1](#23121-urma_create_jfce) [urma_create_jfce](#23121-urma_create_jfce) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfce interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jfce comes from the [urma_create_jfce](#23121-urma_create_jfce) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_jfce interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 The caller must ensure that jfc_cnt and the number of addresses in jfc are consistent. The interface only performs a non-zero check on jfc_cnt. Otherwise, it may cause abnormal termination of the caller's process.
 
@@ -6780,7 +6780,7 @@ Return: void
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfc comes from the [3.4.2.3](#2423-urma_wait_jfc) [urma_wait_jfc](#2423-urma_wait_jfc) interface; the validity of internal pointers and other parameters is guaranteed by the urma_wait_jfc interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter jfc comes from the [urma_wait_jfc](#2423-urma_wait_jfc) interface; the validity of internal pointers and other parameters is guaranteed by the urma_wait_jfc interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 The caller must ensure that the number of addresses in jfc, the number of elements in the nevents array, and jfc_cnt are consistent. The interface only performs a non-zero check on jfc_cnt. Otherwise, it may cause abnormal termination of the caller's process.
 
@@ -6794,7 +6794,7 @@ The caller must ensure that the number of addresses in jfc, the number of elemen
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_write([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext)*target_jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *dst_tseg, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t)*src_tseg, uint64_t dst, uint64_t src, uint32_t len, [3.4.1.1.7](#24117-urma_jfs_wr_flag_t) [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
+[urma_status_t](#22112-urma_status_t) urma_write([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *target_jfr, [urma_target_seg_t](#23213-urma_target_seg_t) *dst_tseg, [urma_target_seg_t](#23213-urma_target_seg_t) *src_tseg, uint64_t dst, uint64_t src, uint32_t len, [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
 
 3. Description
 
@@ -6830,7 +6830,7 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfs comes from the [3.3.1.4.1](#23141-urma_create_jfs) [urma_create_jfs](#23141-urma_create_jfs) interface, dst_tseg comes from the [3.3.2.3](#2323-urma_import_seg) [urma_import_seg](#2323-urma_import_seg) interface, and src_tseg comes from the [3.3.2.1](#2321-urma_register_seg) [urma_register_seg](#2321-urma_register_seg) interface; otherwise, it may cause abnormal termination of the caller's process. The validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them.
+The caller must ensure that the parameter jfs comes from the [urma_create_jfs](#23141-urma_create_jfs) interface, dst_tseg comes from the [urma_import_seg](#2323-urma_import_seg) interface, and src_tseg comes from the [urma_register_seg](#2321-urma_register_seg) interface; otherwise, it may cause abnormal termination of the caller's process. The validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them.
 
 #### 2.4.3.2 urma_read
 
@@ -6840,7 +6840,7 @@ The caller must ensure that the parameter jfs comes from the [3.3.1.4.1](#23141-
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_read([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext)*target_jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *dst_tseg, urma_target_seg_t *src_tseg, uint64_t dst, uint64_t src, uint32_t len, [3.4.1.1.7](#24117-urma_jfs_wr_flag_t) [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
+[urma_status_t](#22112-urma_status_t) urma_read([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *target_jfr, [urma_target_seg_t](#23213-urma_target_seg_t) *dst_tseg, urma_target_seg_t *src_tseg, uint64_t dst, uint64_t src, uint32_t len, [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
 
 3. Description
 
@@ -6876,7 +6876,7 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfs comes from the [3.3.1.4.1](#23141-urma_create_jfs) [urma_create_jfs](#23141-urma_create_jfs) interface, dst_tseg comes from the [3.3.2.1](#2321-urma_register_seg) [urma_register_seg](#2321-urma_register_seg) interface, and src_tseg comes from the [3.3.2.3](#2323-urma_import_seg) [urma_import_seg](#2323-urma_import_seg) interface; otherwise, it may cause abnormal termination of the caller's process. The validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them.
+The caller must ensure that the parameter jfs comes from the [urma_create_jfs](#23141-urma_create_jfs) interface, dst_tseg comes from the [urma_register_seg](#2321-urma_register_seg) interface, and src_tseg comes from the [urma_import_seg](#2323-urma_import_seg) interface; otherwise, it may cause abnormal termination of the caller's process. The validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them.
 
 ### 2.4.4 Send/Recv
 
@@ -6888,7 +6888,7 @@ The caller must ensure that the parameter jfs comes from the [3.3.1.4.1](#23141-
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_send([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *target_jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *src_tseg, uint64_t src, uint32_t len, [3.4.1.1.7](#24117-urma_jfs_wr_flag_t) [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
+[urma_status_t](#22112-urma_status_t) urma_send([urma_jfs_t](#_ZH-CN_TOPIC_0000002489752746-chtext) *jfs, [urma_target_jetty_t](#_ZH-CN_TOPIC_0000002521992545-chtext) *target_jfr, [urma_target_seg_t](#23213-urma_target_seg_t) *src_tseg, uint64_t src, uint32_t len, [urma_jfs_wr_flag_t](#24117-urma_jfs_wr_flag_t) flag, uint64_t user_ctx);
 
 3. Description
 
@@ -6920,7 +6920,7 @@ Return: 0 on success, other value on error.
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfs comes from the [3.3.1.4.1](#23141-urma_create_jfs) [urma_create_jfs](#23141-urma_create_jfs) interface, target_jfr comes from the [3.3.1.5.6](#23156-urma_import_jfr) [urma_import_jfr](#23156-urma_import_jfr) interface, and src_tseg comes from the [3.3.2.1](#2321-urma_register_seg) [urma_register_seg](#2321-urma_register_seg) interface unless flag.bs.inline_flag is URMA_INLINE_ENABLE; otherwise, it may cause abnormal termination of the caller's process. The validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them.
+The caller must ensure that the parameter jfs comes from the [urma_create_jfs](#23141-urma_create_jfs) interface, target_jfr comes from the [urma_import_jfr](#23156-urma_import_jfr) interface, and src_tseg comes from the [urma_register_seg](#2321-urma_register_seg) interface unless flag.bs.inline_flag is URMA_INLINE_ENABLE; otherwise, it may cause abnormal termination of the caller's process. The validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them.
 
 #### 2.4.4.2 urma_recv
 
@@ -6930,7 +6930,7 @@ The caller must ensure that the parameter jfs comes from the [3.3.1.4.1](#23141-
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_recv([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [3.3.2.1.3](#23213-urma_target_seg_t) [urma_target_seg_t](#23213-urma_target_seg_t) *recv_tseg, uint64_t buf, uint32_t len, uint64_t user_ctx)
+[urma_status_t](#22112-urma_status_t) urma_recv([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_target_seg_t](#23213-urma_target_seg_t) *recv_tseg, uint64_t buf, uint32_t len, uint64_t user_ctx)
 
 3. Description
 
@@ -6956,7 +6956,7 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter jfr comes from the [3.3.1.5.1](#23151-urma_create_jfr) [urma_create_jfr](#23151-urma_create_jfr) interface, and recv_tseg comes from the [3.3.2.1](#2321-urma_register_seg) [urma_register_seg](#2321-urma_register_seg) interface; otherwise, it may cause abnormal termination of the caller's process. The validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them.
+The caller must ensure that the parameter jfr comes from the [urma_create_jfr](#23151-urma_create_jfr) interface, and recv_tseg comes from the [urma_register_seg](#2321-urma_register_seg) interface; otherwise, it may cause abnormal termination of the caller's process. The validity of internal pointers and other parameters is guaranteed by these interfaces, and this interface will not re-validate them.
 
 ## 2.5 Other
 
@@ -6970,7 +6970,7 @@ The caller must ensure that the parameter jfr comes from the [3.3.1.5.1](#23151-
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_user_ctl([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [3.5.1.1.1](#25111-urma_user_ctl_in_t) [urma_user_ctl_in_t](#25111-urma_user_ctl_in_t) *in, [3.5.1.1.2](#25112-urma_user_ctl_out_t) [urma_user_ctl_out_t](#25112-urma_user_ctl_out_t) *out)
+[urma_status_t](#22112-urma_status_t) urma_user_ctl([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_user_ctl_in_t](#25111-urma_user_ctl_in_t) *in, [urma_user_ctl_out_t](#25112-urma_user_ctl_out_t) *out)
 
 3. Description
 
@@ -6990,11 +6990,11 @@ Return: 0 on success, other value on error
 
 ![](figures/urma_notice.png)
 
-The caller must ensure that the parameter ctx comes from the [3.2.2.4.1](#22241-urma_create_context) [urma_create_context](#22241-urma_create_context) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_context interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
+The caller must ensure that the parameter ctx comes from the [urma_create_context](#22241-urma_create_context) interface; the validity of internal pointers and other parameters is guaranteed by the urma_create_context interface, and this interface will not re-validate them; otherwise, it may cause abnormal termination of the caller's process.
 
 ##### 2.5.1.1.1 urma_user_ctl_in_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_user_ctl_in {
@@ -7010,7 +7010,7 @@ typedef struct urma_user_ctl_in {
 
 ##### 2.5.1.1.2 urma_user_ctl_out_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef struct urma_user_ctl_out {
@@ -7022,7 +7022,7 @@ typedef struct urma_user_ctl_out {
 
 ##### 2.5.1.1.3 BONDP_USER_CTL_SET_BONDING_PORT
 
-A bonding device may set a unified physical port list through this opcode before creating JFC, JFS, JFR, and Jetty, so that subsequently created objects establish physical connections only on this port subset, reducing the number of physical connections. The opcode and its input structure are defined in [urma_ubagg.h](../../../src/urma/lib/urma/bond/include/urma_ubagg.h).
+A bonding device may set a unified physical port list through this opcode before creating JFC, JFS, JFR, and Jetty, so that subsequently created objects establish physical connections only on this port subset, reducing the number of physical connections. The opcode and its input structure are defined in src/urma/lib/urma/bond/include/urma_ubagg.h.
 
 Usage:
 
@@ -7066,7 +7066,7 @@ Return: 0 on success, `URMA_EAGAIN` when the context is still referenced by exis
 
 ##### 2.5.1.1.4 Bond per-port WR posting
 
-[urma_ubagg.h](../../../src/urma/lib/urma/bond/include/urma_ubagg.h) provides four interfaces for posting WRs on a specified bond member port:
+src/urma/lib/urma/bond/include/urma_ubagg.h provides four interfaces for posting WRs on a specified bond member port:
 
 ```c
 urma_status_t bondp_post_jfs_wr(urma_jfs_t *jfs, bondp_wr_hint_t *hint,
@@ -7107,7 +7107,7 @@ A send WR posted this way is pinned to the specified target port and is never re
 
 ##### 2.5.1.1.5 BONDP_USER_CTL_AUTO_SKIP_FAULTY
 
-A one-way switch for automatic faulty-port avoidance in balance mode; the opcode is defined in [urma_ubagg.h](../../../src/urma/lib/urma/bond/include/urma_ubagg.h). After enabling, RM Jetty send scheduling in the same context avoids local ports marked faulty.
+A one-way switch for automatic faulty-port avoidance in balance mode; the opcode is defined in src/urma/lib/urma/bond/include/urma_ubagg.h. After enabling, RM Jetty send scheduling in the same context avoids local ports marked faulty.
 
 1. Header File
 
@@ -7145,9 +7145,9 @@ A one-way switch for automatic faulty-port avoidance in balance mode; the opcode
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) bondp_modify_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *attr, bondp_wr_hint_t *hint);
+[urma_status_t](#22112-urma_status_t) bondp_modify_jfr([urma_jfr_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *jfr, [urma_jfr_attr_t](#_ZH-CN_TOPIC_0000002521872527-chtext) *attr, bondp_wr_hint_t *hint);
 
-Definition file: [urma_ubagg.h](../../../src/urma/lib/urma/bond/include/urma_ubagg.h)
+Definition file: src/urma/lib/urma/bond/include/urma_ubagg.h
 
 3. Description
 
@@ -7197,9 +7197,9 @@ status = bondp_modify_jfr(v_jfr, &attr, &hint);
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) bondp_get_async_event([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_async_event_t](#_ZH-CN_TOPIC_0000002521992537-chtext) *event, bondp_port_id_t *port_id);
+[urma_status_t](#22112-urma_status_t) bondp_get_async_event([urma_context_t](#_ZH-CN_TOPIC_0000002489912714-chtext) *ctx, [urma_async_event_t](#_ZH-CN_TOPIC_0000002489752798-chtext) *event, bondp_port_id_t *port_id);
 
-Definition file: [urma_ubagg.h](../../../src/urma/lib/urma/bond/include/urma_ubagg.h)
+Definition file: src/urma/lib/urma/bond/include/urma_ubagg.h
 
 3. Description
 
@@ -7252,9 +7252,9 @@ if (status == URMA_SUCCESS) {
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_register_log_func([3.5.2.1.1](#25211-urma_log_cb_t) [urma_log_cb_t](#25211-urma_log_cb_t) func);
+[urma_status_t](#22112-urma_status_t) urma_register_log_func([urma_log_cb_t](#25211-urma_log_cb_t) func);
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -7280,9 +7280,9 @@ typedef void (*urma_log_cb_t)(int level, char *message);
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_register_loc_log_func([3.5.2.2.1](#25221-urma_loc_log_cb) [urma_loc_log_cb](#25221-urma_loc_log_cb) func)
+[urma_status_t](#22112-urma_status_t) urma_register_loc_log_func([urma_loc_log_cb](#25221-urma_loc_log_cb) func)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -7312,9 +7312,9 @@ typedef void (*urma_loc_log_cb)(int level, const char *file, const char *functio
 
 2. Prototype
 
-[3.2.1.1.2](#22112-urma_status_t) [urma_status_t](#22112-urma_status_t) urma_unregister_log_func(void)
+[urma_status_t](#22112-urma_status_t) urma_unregister_log_func(void)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -7336,7 +7336,7 @@ Return: 0 on success, other value on error
 
 2. Prototype
 
-[3.5.2.4.1](#25241-urma_vlog_level_t) [urma_vlog_level_t](#25241-urma_vlog_level_t) urma_log_get_level(void)
+[urma_vlog_level_t](#25241-urma_vlog_level_t) urma_log_get_level(void)
 
 3. Description
 
@@ -7352,7 +7352,7 @@ Return: log level urma_vlog_level_t
 
 ##### 2.5.2.4.1 urma_vlog_level_t
 
-Definition file: [urma_types.h](../../../src/urma/lib/urma/core/include/urma_types.h)
+Definition file: src/urma/lib/urma/core/include/urma_types.h
 
 ```c
 typedef enum urma_vlog_level {
@@ -7376,9 +7376,9 @@ typedef enum urma_vlog_level {
 
 2. Prototype
 
-void urma_log_set_level([3.5.2.4.1](#25241-urma_vlog_level_t) [urma_vlog_level_t](#25241-urma_vlog_level_t) level)
+void urma_log_set_level([urma_vlog_level_t](#25241-urma_vlog_level_t) level)
 
-Definition file: [urma_api.h](../../../src/urma/lib/urma/core/include/urma_api.h)
+Definition file: src/urma/lib/urma/core/include/urma_api.h
 
 3. Description
 
@@ -7438,7 +7438,7 @@ Return: void
 
 ### 2.5.3 Macro Definitions
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 ```c
 #define URMA_TOKEN_NONE 0 /* Indicates the verification policy of the key. */
@@ -7472,7 +7472,7 @@ Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_op
 successfully. */
 ```
 
-Definition file: [urma_opcode.h](../../../src/urma/lib/urma/core/include/urma_opcode.h)
+Definition file: src/urma/lib/urma/core/include/urma_opcode.h
 
 ```c
 #define URMA_NOTIFY_DISABLE 0 /* The destination is not notified when the task is completed. */
@@ -7741,7 +7741,7 @@ if (ret != 0) {
 }
 ```
 
-After posting wr, when the send/receive is complete, you can attempt to obtain completion information through a poll operation. You can use either polling or interrupt methods (see [2.1.3.1](#2131-one-sided-readwrite) [One-sided read/write](#2131-one-sided-readwrite)). In kernel mode, interrupts are recommended.
+After posting wr, when the send/receive is complete, you can attempt to obtain completion information through a poll operation. You can use either polling or interrupt methods (see [One-sided read/write](#2131-one-sided-readwrite)). In kernel mode, interrupts are recommended.
 
 ```c
 /* Interrupt + napi to obtain and process receive completion information, supplement recv wr example */
@@ -7787,7 +7787,7 @@ int my_napi_rx_poll(struct napi_struct *napi, int budget)
 
 2. Prototype
 
-int ubcore_register_device([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev);
+int ubcore_register_device([ubcore_device](#3211-ubcore_device) *dev);
 
 3. Description
 
@@ -8861,7 +8861,7 @@ struct ubcore_vtp_bitmap {
 
 2.  Prototype
 
-void ubcore_unregister_device([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev)
+void ubcore_unregister_device([ubcore_device](#3211-ubcore_device) *dev)
 
 3.  Description
 
@@ -8883,7 +8883,7 @@ void
 
 2.  Prototype
 
-void **ubcore_stop_requests**([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev);
+void **ubcore_stop_requests**([ubcore_device](#3211-ubcore_device) *dev);
 
 3.  Description
 
@@ -8905,7 +8905,7 @@ void
 
 2.  Prototype
 
-[4.2.4.1](#3241-ubcore_ucontext) [ubcore_ucontext](#3241-ubcore_ucontext) *ubcore_alloc_ucontext([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, uint32_t eid_index, [4.2.4.2](#3242-ubcore_udrv_priv) [ubcore_udrv_priv](#3242-ubcore_udrv_priv) *udrv_data);
+[ubcore_ucontext](#3241-ubcore_ucontext) *ubcore_alloc_ucontext([ubcore_device](#3211-ubcore_device) *dev, uint32_t eid_index, [ubcore_udrv_priv](#3242-ubcore_udrv_priv) *udrv_data);
 
 3.  Description
 
@@ -8957,7 +8957,7 @@ struct ubcore_udrv_priv {
 
 2.  Prototype
 
-void ubcore_free_ucontext([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.4.1](#3241-ubcore_ucontext) [ubcore_ucontext](#3241-ubcore_ucontext) *ucontext);
+void ubcore_free_ucontext([ubcore_device](#3211-ubcore_device) *dev, [ubcore_ucontext](#3241-ubcore_ucontext) *ucontext);
 
 3.  Description
 
@@ -8979,7 +8979,7 @@ Note: this API is called only by uburma representing user-space application, not
 
 2.  Prototype
 
-int ubcore_register_client([4.2.6.1](#3261-ubcore_client) [ubcore_client](#3261-ubcore_client) *new_client);
+int ubcore_register_client([ubcore_client](#3261-ubcore_client) *new_client);
 
 3.  Description
 
@@ -9017,7 +9017,7 @@ struct ubcore_client {
 
 2.  Prototype
 
-void ubcore_unregister_client([4.2.6.1](#3261-ubcore_client) [ubcore_client](#3261-ubcore_client) *rm_client);
+void ubcore_unregister_client([ubcore_client](#3261-ubcore_client) *rm_client);
 
 3.  Description
 
@@ -9039,7 +9039,7 @@ NA
 
 2.  Prototype
 
-void ubcore_set_client_ctx_data([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.6.1](#3261-ubcore_client) [ubcore_client](#3261-ubcore_client) *client, void *data);
+void ubcore_set_client_ctx_data([ubcore_device](#3211-ubcore_device) *dev, [ubcore_client](#3261-ubcore_client) *client, void *data);
 
 3.  Description
 
@@ -9065,7 +9065,7 @@ NA
 
 2.  Prototype
 
-void *ubcore_get_client_ctx_data([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.6.1](#3261-ubcore_client) [ubcore_client](#3261-ubcore_client) *client);
+void *ubcore_get_client_ctx_data([ubcore_device](#3211-ubcore_device) *dev, [ubcore_client](#3261-ubcore_client) *client);
 
 3.  Description
 
@@ -9091,7 +9091,7 @@ The data pointer previously set by calling ubcore_set_client_ctx_data, may be NU
 
 2.  Prototype
 
-[4.2.10.1](#32101-ubcore_eid_info) [ubcore_eid_info](#32101-ubcore_eid_info) *ubcore_get_eid_list([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, uint32_t *cnt);
+[ubcore_eid_info](#32101-ubcore_eid_info) *ubcore_get_eid_list([ubcore_device](#3211-ubcore_device) *dev, uint32_t *cnt);
 
 3.  Description
 
@@ -9141,7 +9141,7 @@ union ubcore_eid {
 
 2.  Prototype
 
-void ubcore_free_eid_list([4.2.10.1](#32101-ubcore_eid_info) [ubcore_eid_info](#32101-ubcore_eid_info) *eid_list);
+void ubcore_free_eid_list([ubcore_eid_info](#32101-ubcore_eid_info) *eid_list);
 
 3.  Description
 
@@ -9163,7 +9163,7 @@ void
 
 2.  Prototype
 
-int ubcore_query_device_attr([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.12.1](#32121-ubcore_device_attr) [ubcore_device_attr](#32121-ubcore_device_attr) *attr);
+int ubcore_query_device_attr([ubcore_device](#3211-ubcore_device) *dev, [ubcore_device_attr](#32121-ubcore_device_attr) *attr);
 
 3.  Description
 
@@ -9360,7 +9360,7 @@ struct ubcore_port_attr {
 
 2.  Prototype
 
-int ubcore_query_device_status([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.13.1](#32131-ubcore_device_status) [ubcore_device_status](#32131-ubcore_device_status) *status);
+int ubcore_query_device_status([ubcore_device](#3211-ubcore_device) *dev, [ubcore_device_status](#32131-ubcore_device_status) *status);
 
 3.  Description
 
@@ -9450,7 +9450,7 @@ enum ubcore_link_width {
 
 2.  Prototype
 
-void ubcore_cgroup_reg_dev([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev);
+void ubcore_cgroup_reg_dev([ubcore_device](#3211-ubcore_device) *dev);
 
 3.  Description
 
@@ -9472,7 +9472,7 @@ void
 
 2.  Prototype
 
-void ubcore_cgroup_unreg_dev([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev);
+void ubcore_cgroup_unreg_dev([ubcore_device](#3211-ubcore_device) *dev);
 
 3.  Description
 
@@ -9494,7 +9494,7 @@ void
 
 2.  Prototype
 
-int ubcore_cgroup_try_charge([4.2.16.1](#32161-struct-ubcore_cg_object) [struct ubcore_cg_object](#32161-struct-ubcore_cg_object) *cg_obj, [4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.16.2](#32162-enum-ubcore_resource_type) [enum ubcore_resource_type](#32162-enum-ubcore_resource_type) type);
+int ubcore_cgroup_try_charge([struct ubcore_cg_object](#32161-struct-ubcore_cg_object) *cg_obj, [ubcore_device](#3211-ubcore_device) *dev, [enum ubcore_resource_type](#32162-enum-ubcore_resource_type) type);
 
 3.  Description
 
@@ -9548,7 +9548,7 @@ token, segment, target_seg, jfr, jfs, jfc, target_jfr, jetty, target_jetty, jett
 
 2.  Prototype
 
-int ubcore_cgroup_uncharge([4.2.16.1](#32161-struct-ubcore_cg_object) [struct ubcore_cg_object](#32161-struct-ubcore_cg_object) *cg_obj, [4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.16.2](#32162-enum-ubcore_resource_type) [enum ubcore_resource_type](#32162-enum-ubcore_resource_type) type);
+int ubcore_cgroup_uncharge([struct ubcore_cg_object](#32161-struct-ubcore_cg_object) *cg_obj, [ubcore_device](#3211-ubcore_device) *dev, [enum ubcore_resource_type](#32162-enum-ubcore_resource_type) type);
 
 3.  Description
 
@@ -9574,7 +9574,7 @@ void
 
 2.  Prototype
 
-[4.2.18.1](#32181-ubcore_mtu) [ubcore_mtu](#32181-ubcore_mtu) ubcore_get_mtu(int mtu);
+[ubcore_mtu](#32181-ubcore_mtu) ubcore_get_mtu(int mtu);
 
 3.  Description
 
@@ -9609,7 +9609,7 @@ enum ubcore_mtu {
 
 2.  Prototype
 
-int ubcore_recv_req([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.19.1](#32191-ubcore_req_host) [ubcore_req_host](#32191-ubcore_req_host) *req);
+int ubcore_recv_req([ubcore_device](#3211-ubcore_device) *dev, [ubcore_req_host](#32191-ubcore_req_host) *req);
 
 3.  Description
 
@@ -9685,7 +9685,7 @@ enum ubcore_msg_opcode {
 
 2.  Prototype
 
-int ubcore_recv_resp([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.20.1](#32201-ubcore_resp) [ubcore_resp](#32201-ubcore_resp)*resp);
+int ubcore_recv_resp([ubcore_device](#3211-ubcore_device) *dev, [ubcore_resp](#32201-ubcore_resp) *resp);
 
 3.  Description
 
@@ -9720,7 +9720,7 @@ struct ubcore_resp {
 
 2.  Prototype
 
-[4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *ubcore_get_device_by_eid([4.2.10.2](#32102-ubcore_eid) [ubcore_eid](#32102-ubcore_eid), [4.2.21.1](#32211-ubcore_transport_type) [ubcore_transport_type](#32211-ubcore_transport_type) type);
+[ubcore_device](#3211-ubcore_device) *ubcore_get_device_by_eid([ubcore_eid](#32102-ubcore_eid), [ubcore_transport_type](#32211-ubcore_transport_type) type);
 
 3.  Description
 
@@ -9756,7 +9756,7 @@ enum ubcore_transport_type {
 
 2.  Prototype
 
-[4.3.1.3](#3313-ubcore_token_id) [ubcore_token_id](#3313-ubcore_token_id)*ubcore_alloc_token_id([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.3.1.1](#3311-ubcore_token_id_flag) [ubcore_token_id_flag](#3311-ubcore_token_id_flag) flag, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_token_id](#3313-ubcore_token_id) *ubcore_alloc_token_id([ubcore_device](#3211-ubcore_device) *dev, [ubcore_token_id_flag](#3311-ubcore_token_id_flag) flag, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -9818,7 +9818,7 @@ Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID sh
 
 2.  Prototype
 
-int ubcore_free_token_id([4.3.1.3](#3313-ubcore_token_id) [ubcore_token_id](#3313-ubcore_token_id) *token_id);
+int ubcore_free_token_id([ubcore_token_id](#3313-ubcore_token_id) *token_id);
 
 3.  Description
 
@@ -9840,7 +9840,7 @@ Release the token id registered on the UB device.
 
 2.  Prototype
 
-[4.3.3.4](#3334-ubcore_target_seg) [ubcore_target_seg](#3334-ubcore_target_seg) *ubcore_register_seg([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.3.3.1](#3331-ubcore_seg_cfg) [ubcore_seg_cfg](#3331-ubcore_seg_cfg) *cfg, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_target_seg](#3334-ubcore_target_seg) *ubcore_register_seg([ubcore_device](#3211-ubcore_device) *dev, [ubcore_seg_cfg](#3331-ubcore_seg_cfg) *cfg, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -9976,7 +9976,7 @@ union ubcore_seg_attr {
 
 2.  Prototype
 
-int ubcore_unregister_seg([4.3.3.4](#3334-ubcore_target_seg) [ubcore_target_seg](#3334-ubcore_target_seg) *tseg);
+int ubcore_unregister_seg([ubcore_target_seg](#3334-ubcore_target_seg) *tseg);
 
 3.  Description
 
@@ -9998,7 +9998,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-[4.3.3.4](#3334-ubcore_target_seg) [ubcore_target_seg](#3334-ubcore_target_seg) *ubcore_import_seg([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.3.5.1](#3351-ubcore_target_seg_cfg) [ubcore_target_seg_cfg](#3351-ubcore_target_seg_cfg) *cfg, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_target_seg](#3334-ubcore_target_seg) *ubcore_import_seg([ubcore_device](#3211-ubcore_device) *dev, [ubcore_target_seg_cfg](#3351-ubcore_target_seg_cfg) *cfg, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -10049,7 +10049,7 @@ union ubcore_import_seg_flag {
 
 2.  Prototype
 
-int ubcore_unimport_seg([4.3.3.4](#3334-ubcore_target_seg) [ubcore_target_seg](#3334-ubcore_target_seg) *tseg);
+int ubcore_unimport_seg([ubcore_target_seg](#3334-ubcore_target_seg) *tseg);
 
 3.  Description
 
@@ -10075,9 +10075,9 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-[4.4.1.1.5](#34115-ubcore_jfc) [ubcore_jfc](#34115-ubcore_jfc) *ubcore_create_jfc([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.4.1.1.1](#34111-ubcore_jfc_cfg) [ubcore_jfc_cfg](#34111-ubcore_jfc_cfg) *cfg,
+[ubcore_jfc](#34115-ubcore_jfc) *ubcore_create_jfc([ubcore_device](#3211-ubcore_device) *dev, [ubcore_jfc_cfg](#34111-ubcore_jfc_cfg) *cfg,
 
-[4.4.1.1.3](#34113-ubcore_comp_callback_t) [ubcore_comp_callback_t](#34113-ubcore_comp_callback_t) jfce_handler, [4.4.1.1.4](#34114-ubcore_event_callback_t) [ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_comp_callback_t](#34113-ubcore_comp_callback_t) jfce_handler, [ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -10139,7 +10139,7 @@ union ubcore_jfc_flag {
 
 ##### 3.4.1.1.3 ubcore_comp_callback_t
 
-typedef void (*ubcore_comp_callback_t)([4.4.1.1.5](#34115-ubcore_jfc) [ubcore_jfc](#34115-ubcore_jfc) *jfc);
+typedef void (*ubcore_comp_callback_t)([ubcore_jfc](#34115-ubcore_jfc) *jfc);
 
 ##### 3.4.1.1.4 ubcore_event_callback_t
 
@@ -10172,7 +10172,7 @@ struct ubcore_jfc {
 
 2.  Prototype
 
-int ubcore_modify_jfc([4.4.1.1.5](#34115-ubcore_jfc) [ubcore_jfc](#34115-ubcore_jfc) *jfc, [4.4.1.2.1](#34121-ubcore_jfc_attr) [ubcore_jfc_attr](#34121-ubcore_jfc_attr)r *attr, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+int ubcore_modify_jfc([ubcore_jfc](#34115-ubcore_jfc) *jfc, [ubcore_jfc_attr](#34121-ubcore_jfc_attr)r *attr, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -10217,7 +10217,7 @@ enum ubcore_jfc_attr_mask {
 
 2.  Prototype
 
-int ubcore_delete_jfc([4.4.1.1.5](#34115-ubcore_jfc) [ubcore_jfc](#34115-ubcore_jfc) *jfc);
+int ubcore_delete_jfc([ubcore_jfc](#34115-ubcore_jfc) *jfc);
 
 3.  Description
 
@@ -10239,7 +10239,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_delete_jfc_batch([4.4.1.1.5](#34115-ubcore_jfc) [ubcore_jfc](#34115-ubcore_jfc) **jfc_arr, int jfc_num, int *bad_jfc_index);
+int ubcore_delete_jfc_batch([ubcore_jfc](#34115-ubcore_jfc) **jfc_arr, int jfc_num, int *bad_jfc_index);
 
 3.  Description
 
@@ -10271,9 +10271,9 @@ Batch destroy JFCs.
 
 2.  Prototype
 
-[4.4.2.1.4](#34214-ubcore_jfs) [ubcore_jfs](#34214-ubcore_jfs) *ubcore_create_jfs([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.4.2.1.1](#34211-ubcore_jfs_cfg) [ubcore_jfs_cfg](#34211-ubcore_jfs_cfg) *cfg,
+[ubcore_jfs](#34214-ubcore_jfs) *ubcore_create_jfs([ubcore_device](#3211-ubcore_device) *dev, [ubcore_jfs_cfg](#34211-ubcore_jfs_cfg) *cfg,
 
-[4.4.1.1.4](#34114-ubcore_event_callback_t) [ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -10391,7 +10391,7 @@ struct ubcore_jetty_id {
 
 2.  Prototype
 
-int ubcore_modify_jfs( [4.4.2.1.4](#34214-ubcore_jfs) [ubcore_jfs](#34214-ubcore_jfs) *jfs, [4.4.2.2.1](#34221-ubcore_jfs_attr) [ubcore_jfs_attr](#34221-ubcore_jfs_attr) *attr, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+int ubcore_modify_jfs( [ubcore_jfs](#34214-ubcore_jfs) *jfs, [ubcore_jfs_attr](#34221-ubcore_jfs_attr) *attr, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -10445,7 +10445,7 @@ enum ubcore_jetty_state {
 
 2.  Prototype
 
-int ubcore_query_jfs([4.4.2.1.4](#34214-ubcore_jfs) [ubcore_jfs](#34214-ubcore_jfs) *jfs, [4.4.2.1.1](#34211-ubcore_jfs_cfg) [ubcore_jfs_cfg](#34211-ubcore_jfs_cfg) *cfg, [4.4.2.2.1](#34221-ubcore_jfs_attr) [ubcore_jfs_attr](#34221-ubcore_jfs_attr) *attr);
+int ubcore_query_jfs([ubcore_jfs](#34214-ubcore_jfs) *jfs, [ubcore_jfs_cfg](#34211-ubcore_jfs_cfg) *cfg, [ubcore_jfs_attr](#34221-ubcore_jfs_attr) *attr);
 
 3.  Description
 
@@ -10471,7 +10471,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_delete_jfs([4.4.2.1.4](#34214-ubcore_jfs) [ubcore_jfs](#34214-ubcore_jfs) *jfs);
+int ubcore_delete_jfs([ubcore_jfs](#34214-ubcore_jfs) *jfs);
 
 3.  Description
 
@@ -10493,7 +10493,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_delete_jfs_batch([4.4.2.1.4](#34214-ubcore_jfs) [ubcore_jfs](#34214-ubcore_jfs) **jfs_arr, int jfs_num, int *bad_jfs_index);
+int ubcore_delete_jfs_batch([ubcore_jfs](#34214-ubcore_jfs) **jfs_arr, int jfs_num, int *bad_jfs_index);
 
 3.  Description
 
@@ -10523,7 +10523,7 @@ Batch delete JFSs.
 
 2.  Prototype
 
-int ubcore_flush_jfs([4.4.2.1.4](#34214-ubcore_jfs) [ubcore_jfs](#34214-ubcore_jfs) *jfs, int cr_cnt, [4.4.2.6.1](#34261-ubcore_cr) [ubcore_cr](#34261-ubcore_cr) *cr);
+int ubcore_flush_jfs([ubcore_jfs](#34214-ubcore_jfs) *jfs, int cr_cnt, [ubcore_cr](#34261-ubcore_cr) *cr);
 
 3.  Description
 
@@ -10638,9 +10638,9 @@ Note: Only bits [27:8] of `token_id` are valid, corresponding to a 20-bit TID sh
 
 2.  Prototype
 
-[4.4.3.1.3](#34313-ubcore_jfr) [ubcore_jfr](#34313-ubcore_jfr) *ubcore_create_jfr([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.4.3.1.1](#34311-ubcore_jfr_cfg) [ubcore_jfr_cfg](#34311-ubcore_jfr_cfg) *cfg,
+[ubcore_jfr](#34313-ubcore_jfr) *ubcore_create_jfr([ubcore_device](#3211-ubcore_device) *dev, [ubcore_jfr_cfg](#34311-ubcore_jfr_cfg) *cfg,
 
-[4.4.1.1.4](#34114-ubcore_event_callback_t) [ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -10730,7 +10730,7 @@ struct ubcore_jfr {
 
 2.  Prototype
 
-int ubcore_modify_jfr([4.4.3.1.3](#34313-ubcore_jfr) [ubcore_jfr](#34313-ubcore_jfr) *jfr, [4.4.3.2.1](#34321-ubcore_jfr_attr) [ubcore_jfr_attr](#34321-ubcore_jfr_attr) *attr, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+int ubcore_modify_jfr([ubcore_jfr](#34313-ubcore_jfr) *jfr, [ubcore_jfr_attr](#34321-ubcore_jfr_attr) *attr, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -10785,7 +10785,7 @@ enum ubcore_jfr_state {
 
 2.  Prototype
 
-int ubcore_query_jfr([4.4.3.1.3](#34313-ubcore_jfr) [ubcore_jfr](#34313-ubcore_jfr) *jfr, [4.4.3.1.1](#34311-ubcore_jfr_cfg) [ubcore_jfr_cfg](#34311-ubcore_jfr_cfg) *cfg, [4.4.3.2.1](#34321-ubcore_jfr_attr) [ubcore_jfr_attr](#34321-ubcore_jfr_attr) *attr);
+int ubcore_query_jfr([ubcore_jfr](#34313-ubcore_jfr) *jfr, [ubcore_jfr_cfg](#34311-ubcore_jfr_cfg) *cfg, [ubcore_jfr_attr](#34321-ubcore_jfr_attr) *attr);
 
 3.  Description
 
@@ -10811,7 +10811,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_delete_jfr([4.4.3.1.3](#34313-ubcore_jfr) [ubcore_jfr](#34313-ubcore_jfr) *jfr);
+int ubcore_delete_jfr([ubcore_jfr](#34313-ubcore_jfr) *jfr);
 
 3.  Description
 
@@ -10833,7 +10833,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_delete_jfr_batch([4.4.3.1.3](#34313-ubcore_jfr) [ubcore_jfr](#34313-ubcore_jfr) **jfr_arr, int jfr_num, int *bad_jfr_index);
+int ubcore_delete_jfr_batch([ubcore_jfr](#34313-ubcore_jfr) **jfr_arr, int jfr_num, int *bad_jfr_index);
 
 3.  Description
 
@@ -10863,7 +10863,7 @@ Batch delete JFRs.
 
 2.  Prototype
 
-[4.4.3.6.5](#34365-ubcore_tjetty) [ubcore_tjetty](#34365-ubcore_tjetty) *ubcore_import_jfr([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.4.3.6.1](#34361-ubcore_tjetty_cfg) [ubcore_tjetty_cfg](#34361-ubcore_tjetty_cfg) *cfg, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_tjetty](#34365-ubcore_tjetty) *ubcore_import_jfr([ubcore_device](#3211-ubcore_device) *dev, [ubcore_tjetty_cfg](#34361-ubcore_tjetty_cfg) *cfg, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -11068,9 +11068,9 @@ Importing an RM-type JFR implicitly establishes a link with the remote node. Imp
 
 ![](figures/urma_notice.png)
 
-General constraint: After calling [3.4.3.8](#3438-ubcore_unimport_jfr) [ubcore_unimport_jfr](#3438-ubcore_unimport_jfr), TP-aware user-mode users must not directly call this interface; the flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) must be re-invoked.
+General constraint: After calling [ubcore_unimport_jfr](#3438-ubcore_unimport_jfr), TP-aware user-mode users must not directly call this interface; the flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) must be re-invoked.
 
-Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.3.7](#3437-ubcore_import_jfr_ex) [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) -> [3.4.3.8](#3438-ubcore_unimport_jfr) [ubcore_unimport_jfr](#3438-ubcore_unimport_jfr) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users (who directly call [3.4.3.6](#3436-ubcore_import_jfr) [ubcore_import_jfr](#3436-ubcore_import_jfr)). See [1.3.2](#132-kernel-mode-user-constraints) [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
+Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) -> [ubcore_unimport_jfr](#3438-ubcore_unimport_jfr) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users (who directly call [ubcore_import_jfr](#3436-ubcore_import_jfr)). See [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
 
 4.  Parameters
 
@@ -11115,7 +11115,7 @@ struct ubcore_active_tp_attr {
 
 2.  Prototype
 
-int ubcore_unimport_jfr([4.4.3.6.5](#34365-ubcore_tjetty) [ubcore_tjetty](#34365-ubcore_tjetty) *tjfr);
+int ubcore_unimport_jfr([ubcore_tjetty](#34365-ubcore_tjetty) *tjfr);
 
 3.  Description
 
@@ -11125,9 +11125,9 @@ Unimporting a target jetty will release the tjfr structure. The application must
 
 ![](figures/urma_notice.png)
 
-General constraint: After calling this interface, TP-aware user-mode users must not directly call [3.4.3.7](#3437-ubcore_import_jfr_ex) [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex); the flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) must be re-invoked.
+General constraint: After calling this interface, TP-aware user-mode users must not directly call [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex); the flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) must be re-invoked.
 
-Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.3.7](#3437-ubcore_import_jfr_ex) [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) -> [3.4.3.8](#3438-ubcore_unimport_jfr) [ubcore_unimport_jfr](#3438-ubcore_unimport_jfr) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users. See [1.3.2](#132-kernel-mode-user-constraints) [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
+Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jfr_ex](#3437-ubcore_import_jfr_ex) -> [ubcore_unimport_jfr](#3438-ubcore_unimport_jfr) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users. See [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
 
 4.  Parameters
 
@@ -11147,9 +11147,9 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-[4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *ubcore_create_jetty([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.4.4.1.1](#34411-ubcore_jetty_cfg) [ubcore_jetty_cfg](#34411-ubcore_jetty_cfg) *cfg,
+[ubcore_jetty](#34413-ubcore_jetty) *ubcore_create_jetty([ubcore_device](#3211-ubcore_device) *dev, [ubcore_jetty_cfg](#34411-ubcore_jetty_cfg) *cfg,
 
-[4.4.1.1.4](#34114-ubcore_event_callback_t) [ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -11253,7 +11253,7 @@ struct ubcore_jetty {
 
 2.  Prototype
 
-int ubcore_modify_jetty([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty, [4.4.4.2.1](#34421-ubcore_jetty_attr) [ubcore_jetty_attr](#34421-ubcore_jetty_attr) *attr, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+int ubcore_modify_jetty([ubcore_jetty](#34413-ubcore_jetty) *jetty, [ubcore_jetty_attr](#34421-ubcore_jetty_attr) *attr, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -11298,7 +11298,7 @@ enum ubcore_jetty_attr_mask {
 
 2.  Prototype
 
-int ubcore_query_jetty([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty, [4.4.4.1.1](#34411-ubcore_jetty_cfg) [ubcore_jetty_cfg](#34411-ubcore_jetty_cfg) *cfg, [4.4.4.2.1](#34421-ubcore_jetty_attr) [ubcore_jetty_attr](#34421-ubcore_jetty_attr) *attr);
+int ubcore_query_jetty([ubcore_jetty](#34413-ubcore_jetty) *jetty, [ubcore_jetty_cfg](#34411-ubcore_jetty_cfg) *cfg, [ubcore_jetty_attr](#34421-ubcore_jetty_attr) *attr);
 
 3.  Description
 
@@ -11324,7 +11324,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_delete_jetty([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty);
+int ubcore_delete_jetty([ubcore_jetty](#34413-ubcore_jetty) *jetty);
 
 3.  Description
 
@@ -11350,7 +11350,7 @@ The caller must ensure that the parameter jetty comes from the return value of t
 
 2.  Prototype
 
-int ubcore_delete_jetty_batch([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) **jetty_arr, int jetty_num, int *bad_jetty_index);
+int ubcore_delete_jetty_batch([ubcore_jetty](#34413-ubcore_jetty) **jetty_arr, int jetty_num, int *bad_jetty_index);
 
 3.  Description
 
@@ -11382,7 +11382,7 @@ Batch destroy jetties. Before deleting jetties, the application should ensure th
 
 2.  Prototype
 
-int ubcore_flush_jetty([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty, int cr_cnt, [4.4.2.6.1](#34261-ubcore_cr) [ubcore_cr](#34261-ubcore_cr) *cr);
+int ubcore_flush_jetty([ubcore_jetty](#34413-ubcore_jetty) *jetty, int cr_cnt, [ubcore_cr](#34261-ubcore_cr) *cr);
 
 3.  Description
 
@@ -11408,7 +11408,7 @@ Return: the number of completion record returned, 0 means no completion record r
 
 2.  Prototype
 
-[4.4.3.6.5](#34365-ubcore_tjetty) [ubcore_tjetty](#34365-ubcore_tjetty) *ubcore_import_jetty([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.4.4.1.1](#34411-ubcore_jetty_cfg) [ubcore_jetty_cfg](#34411-ubcore_jetty_cfg) *cfg, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_tjetty](#34365-ubcore_tjetty) *ubcore_import_jetty([ubcore_device](#3211-ubcore_device) *dev, [ubcore_jetty_cfg](#34411-ubcore_jetty_cfg) *cfg, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -11454,9 +11454,9 @@ When importing a jetty group, only RM and UM type jetty groups are supported. If
 
 ![](figures/urma_notice.png)
 
-General constraint: After calling [3.4.4.9](#3449-ubcore_unimport_jetty) [ubcore_unimport_jetty](#3449-ubcore_unimport_jetty), TP-aware user-mode users must not directly call this interface; the flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) must be re-invoked.
+General constraint: After calling [ubcore_unimport_jetty](#3449-ubcore_unimport_jetty), TP-aware user-mode users must not directly call this interface; the flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) must be re-invoked.
 
-Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.4.8](#3448-ubcore_import_jetty_ex) [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) -> [3.4.4.9](#3449-ubcore_unimport_jetty) [ubcore_unimport_jetty](#3449-ubcore_unimport_jetty) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users (who directly call [3.4.4.7](#3447-ubcore_import_jetty) [ubcore_import_jetty](#3447-ubcore_import_jetty)). See [1.3.2](#132-kernel-mode-user-constraints) [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
+Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) -> [ubcore_unimport_jetty](#3449-ubcore_unimport_jetty) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users (who directly call [ubcore_import_jetty](#3447-ubcore_import_jetty)). See [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
 
 4.  Parameters
 
@@ -11480,7 +11480,7 @@ target jetty pointer on success, NULL on error
 
 2.  Prototype
 
-int ubcore_unimport_jetty([4.4.3.6.5](#34365-ubcore_tjetty) [ubcore_tjetty](#34365-ubcore_tjetty) *tjetty);
+int ubcore_unimport_jetty([ubcore_tjetty](#34365-ubcore_tjetty) *tjetty);
 
 3.  Description
 
@@ -11490,9 +11490,9 @@ Unimporting a target jetty will release the tjetty structure. The application mu
 
 ![](figures/urma_notice.png)
 
-General constraint: After calling this interface, TP-aware user-mode users must not directly call [3.4.4.8](#3448-ubcore_import_jetty_ex) [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex); the flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) must be re-invoked.
+General constraint: After calling this interface, TP-aware user-mode users must not directly call [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex); the flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) must be re-invoked.
 
-Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.4.8](#3448-ubcore_import_jetty_ex) [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) -> [3.4.4.9](#3449-ubcore_unimport_jetty) [ubcore_unimport_jetty](#3449-ubcore_unimport_jetty) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users. See [1.3.2](#132-kernel-mode-user-constraints) [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
+Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_import_jetty_ex](#3448-ubcore_import_jetty_ex) -> [ubcore_unimport_jetty](#3449-ubcore_unimport_jetty) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users. See [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
 
 4.  Parameters
 
@@ -11510,7 +11510,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_bind_jetty(struct [4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty, [4.4.3.6.5](#34365-ubcore_tjetty) [ubcore_tjetty](#34365-ubcore_tjetty) *tjetty, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+int ubcore_bind_jetty(struct [ubcore_jetty](#34413-ubcore_jetty) *jetty, [ubcore_tjetty](#34365-ubcore_tjetty) *tjetty, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -11559,9 +11559,9 @@ Binding can be done one-sidedly, without depending on the peer having already im
 
 ![](figures/urma_notice.png)
 
-General constraint: After calling [3.4.4.12](#34412-ubcore_unbind_jetty) [ubcore_unbind_jetty](#34412-ubcore_unbind_jetty), TP-aware user-mode users must not directly call this interface; the flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) must be re-invoked.
+General constraint: After calling [ubcore_unbind_jetty](#34412-ubcore_unbind_jetty), TP-aware user-mode users must not directly call this interface; the flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) must be re-invoked.
 
-Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.4.11](#34411-ubcore_bind_jetty_ex) [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) -> [3.4.4.12](#34412-ubcore_unbind_jetty) [ubcore_unbind_jetty](#34412-ubcore_unbind_jetty) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users (who directly call [3.4.4.10](#34410-ubcore_bind_jetty) [ubcore_bind_jetty](#34410-ubcore_bind_jetty)). See [1.3.2](#132-kernel-mode-user-constraints) [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
+Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) -> [ubcore_unbind_jetty](#34412-ubcore_unbind_jetty) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users (who directly call [ubcore_bind_jetty](#34410-ubcore_bind_jetty)). See [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
 
 4.  Parameters
 
@@ -11589,7 +11589,7 @@ Note: A local jetty can be binded with only one remote jetty. Only supported by 
 
 2.  Prototype
 
-int ubcore_unbind_jetty([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty);
+int ubcore_unbind_jetty([ubcore_jetty](#34413-ubcore_jetty) *jetty);
 
 3.  Description
 
@@ -11597,9 +11597,9 @@ Unbind the binding relationship between a local jetty and a remote jetty. Both c
 
 ![](figures/urma_notice.png)
 
-General constraint: After calling this interface, TP-aware user-mode users must not directly call [3.4.4.11](#34411-ubcore_bind_jetty_ex) [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex); the flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) must be re-invoked.
+General constraint: After calling this interface, TP-aware user-mode users must not directly call [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex); the flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) must be re-invoked.
 
-Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [3.13.2](#3132-ubcore_get_tp_list) [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [3.4.4.11](#34411-ubcore_bind_jetty_ex) [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) -> [3.4.4.12](#34412-ubcore_unbind_jetty) [ubcore_unbind_jetty](#34412-ubcore_unbind_jetty) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users. See [1.3.2](#132-kernel-mode-user-constraints) [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
+Kernel-mode user constraint: For kernel-mode TP-aware users using ubcore interfaces, the complete flow of [ubcore_get_tp_list](#3132-ubcore_get_tp_list) -> [ubcore_bind_jetty_ex](#34411-ubcore_bind_jetty_ex) -> [ubcore_unbind_jetty](#34412-ubcore_unbind_jetty) must be invoked, otherwise TP resources may be left over. This constraint does not apply to kernel-mode TP-unaware users. See [Kernel-mode User Constraints](#132-kernel-mode-user-constraints).
 
 4.  Parameters
 
@@ -11617,7 +11617,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-[4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *ubcore_import_jetty_async([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.4.3.6.1](#34361-ubcore_tjetty_cfg) [ubcore_tjetty_cfg](#34361-ubcore_tjetty_cfg) *cfg, int timeout, [4.4.4.13.1](#344131-ubcore_import_cb) [ubcore_import_cb](#344131-ubcore_import_cb) *cb,[4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_jetty](#34413-ubcore_jetty) *ubcore_import_jetty_async([ubcore_device](#3211-ubcore_device) *dev, [ubcore_tjetty_cfg](#34361-ubcore_tjetty_cfg) *cfg, int timeout, [ubcore_import_cb](#344131-ubcore_import_cb) *cb,[ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -11661,7 +11661,7 @@ struct ubcore_import_cb {
 
 2.  Prototype
 
-int ubcore_unimport_jetty_async([4.4.3.6.5](#34365-ubcore_tjetty) [ubcore_tjetty](#34365-ubcore_tjetty) *tjetty, int timeout, [4.4.4.14.1](#344141-ubcore_unimport_cb) [ubcore_unimport_cb](#344141-ubcore_unimport_cb) *cb);
+int ubcore_unimport_jetty_async([ubcore_tjetty](#34365-ubcore_tjetty) *tjetty, int timeout, [ubcore_unimport_cb](#344141-ubcore_unimport_cb) *cb);
 
 3.  Description
 
@@ -11698,7 +11698,7 @@ struct ubcore_unimport_cb {
 
 2.  Prototype
 
-int ubcore_bind_jetty_async([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty, [4.4.3.6.5](#34365-ubcore_tjetty) [ubcore_tjetty](#34365-ubcore_tjetty) *tjetty, int timeout, [4.4.4.15.1](#344151-ubcore_bind_cb) [ubcore_bind_cb](#344151-ubcore_bind_cb) *cb, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+int ubcore_bind_jetty_async([ubcore_jetty](#34413-ubcore_jetty) *jetty, [ubcore_tjetty](#34365-ubcore_tjetty) *tjetty, int timeout, [ubcore_bind_cb](#344151-ubcore_bind_cb) *cb, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -11745,7 +11745,7 @@ struct ubcore_bind_cb {
 
 2.  Prototype
 
-int ubcore_unbind_jetty_async([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty, int timeout, [4.4.4.16.1](#344161-ubcore_unbind_cb) [ubcore_unbind_cb](#344161-ubcore_unbind_cb) *cb);
+int ubcore_unbind_jetty_async([ubcore_jetty](#34413-ubcore_jetty) *jetty, int timeout, [ubcore_unbind_cb](#344161-ubcore_unbind_cb) *cb);
 
 3.  Description
 
@@ -11782,9 +11782,9 @@ struct ubcore_unbind_cb {
 
 2.  Prototype
 
-[4.4.5.1.3](#34513-ubcore_jetty_group) [ubcore_jetty_group](#34513-ubcore_jetty_group) *ubcore_create_jetty_grp([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.4.5.1.2](#34512-ubcore_jetty_grp_cfg) [ubcore_jetty_grp_cfg](#34512-ubcore_jetty_grp_cfg) *cfg,
+[ubcore_jetty_group](#34513-ubcore_jetty_group) *ubcore_create_jetty_grp([ubcore_device](#3211-ubcore_device) *dev, [ubcore_jetty_grp_cfg](#34512-ubcore_jetty_grp_cfg) *cfg,
 
-[4.4.1.1.4](#34114-ubcore_event_callback_t) [ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [4.3.1.2](#3312-ubcore_udata) [ubcore_udata](#3312-ubcore_udata) *udata);
+[ubcore_event_callback_t](#34114-ubcore_event_callback_t) jfae_handler, [ubcore_udata](#3312-ubcore_udata) *udata);
 
 3.  Description
 
@@ -11858,7 +11858,7 @@ struct ubcore_jetty_group {
 
 2.  Prototype
 
-int ubcore_delete_jetty_grp([4.4.5.1.3](#34513-ubcore_jetty_group) [ubcore_jetty_group](#34513-ubcore_jetty_group) *jetty_grp);
+int ubcore_delete_jetty_grp([ubcore_jetty_group](#34513-ubcore_jetty_group) *jetty_grp);
 
 3.  Description
 
@@ -11882,7 +11882,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-void ubcore_register_event_handler([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.5.1.1](#3511-ubcore_event_handler) [ubcore_event_handler](#3511-ubcore_event_handler) *handler);
+void ubcore_register_event_handler([ubcore_device](#3211-ubcore_device) *dev, [ubcore_event_handler](#3511-ubcore_event_handler) *handler);
 
 3.  Description
 
@@ -11961,7 +11961,7 @@ enum ubcore_event_type {
 
 2.  Prototype
 
-void ubcore_unregister_event_handler([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.5.1.1](#3511-ubcore_event_handler) [ubcore_event_handler](#3511-ubcore_event_handler) *handler);
+void ubcore_unregister_event_handler([ubcore_device](#3211-ubcore_device) *dev, [ubcore_event_handler](#3511-ubcore_event_handler) *handler);
 
 3.  Description
 
@@ -11987,7 +11987,7 @@ Return: void
 
 2.  Prototype
 
-int ubcore_post_jfs_wr([4.4.2.1.4](#34214-ubcore_jfs) [ubcore_jfs](#34214-ubcore_jfs) *jfs, [4.6.1.1](#3611-ubcore_jfs_wr) [ubcore_jfs_wr](#3611-ubcore_jfs_wr) *wr, [4.6.1.1](#3611-ubcore_jfs_wr) [ubcore_jfs_wr](#3611-ubcore_jfs_wr) **bad_wr);
+int ubcore_post_jfs_wr([ubcore_jfs](#34214-ubcore_jfs) *jfs, [ubcore_jfs_wr](#3611-ubcore_jfs_wr) *wr, [ubcore_jfs_wr](#3611-ubcore_jfs_wr) **bad_wr);
 
 3.  Description
 
@@ -12205,7 +12205,7 @@ struct ubcore_faa_wr {
 
 2.  Prototype
 
-int ubcore_post_jfr_wr([4.4.3.1.3](#34313-ubcore_jfr) [ubcore_jfr](#34313-ubcore_jfr) *jfr, [4.6.2.1](#3621-ubcore_jfr_wr) [ubcore_jfr_wr](#3621-ubcore_jfr_wr) *wr, [4.6.2.1](#3621-ubcore_jfr_wr) [ubcore_jfr_wr](#3621-ubcore_jfr_wr) **bad_wr);
+int ubcore_post_jfr_wr([ubcore_jfr](#34313-ubcore_jfr) *jfr, [ubcore_jfr_wr](#3621-ubcore_jfr_wr) *wr, [ubcore_jfr_wr](#3621-ubcore_jfr_wr) **bad_wr);
 
 3.  Description
 
@@ -12241,7 +12241,7 @@ struct ubcore_jfr_wr {
 
 2.  Prototype
 
-int ubcore_post_jetty_send_wr([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty, [4.6.1.1](#3611-ubcore_jfs_wr) [ubcore_jfs_wr](#3611-ubcore_jfs_wr) *wr, [4.6.1.1](#3611-ubcore_jfs_wr) [ubcore_jfs_wr](#3611-ubcore_jfs_wr) **bad_wr);
+int ubcore_post_jetty_send_wr([ubcore_jetty](#34413-ubcore_jetty) *jetty, [ubcore_jfs_wr](#3611-ubcore_jfs_wr) *wr, [ubcore_jfs_wr](#3611-ubcore_jfs_wr) **bad_wr);
 
 3.  Description
 
@@ -12267,7 +12267,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_post_jetty_recv_wr([4.4.4.1.3](#34413-ubcore_jetty) [ubcore_jetty](#34413-ubcore_jetty) *jetty, [4.6.2.1](#3621-ubcore_jfr_wr) [ubcore_jfr_wr](#3621-ubcore_jfr_wr) *wr, [4.6.2.1](#3621-ubcore_jfr_wr) [ubcore_jfr_wr](#3621-ubcore_jfr_wr) **bad_wr);
+int ubcore_post_jetty_recv_wr([ubcore_jetty](#34413-ubcore_jetty) *jetty, [ubcore_jfr_wr](#3621-ubcore_jfr_wr) *wr, [ubcore_jfr_wr](#3621-ubcore_jfr_wr) **bad_wr);
 
 3.  Description
 
@@ -12295,7 +12295,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_poll_jfc([4.4.1.1.5](#34115-ubcore_jfc) [ubcore_jfc](#34115-ubcore_jfc) *jfc, int cr_cnt, [4.4.2.6.1](#34261-ubcore_cr) [ubcore_cr](#34261-ubcore_cr) *cr);
+int ubcore_poll_jfc([ubcore_jfc](#34115-ubcore_jfc) *jfc, int cr_cnt, [ubcore_cr](#34261-ubcore_cr) *cr);
 
 3.  Description
 
@@ -12325,7 +12325,7 @@ Note that: at most 16 completion records can be polled for RDMA device
 
 2.  Prototype
 
-int ubcore_rearm_jfc([4.4.1.1.5](#34115-ubcore_jfc) [ubcore_jfc](#34115-ubcore_jfc) *jfc, bool solicited_only);
+int ubcore_rearm_jfc([ubcore_jfc](#34115-ubcore_jfc) *jfc, bool solicited_only);
 
 3.  Description
 
@@ -12353,7 +12353,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_set_port_netdev([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, struct net_device *ndev, unsigned int port_id);
+int ubcore_set_port_netdev([ubcore_device](#3211-ubcore_device) *dev, struct net_device *ndev, unsigned int port_id);
 
 3.  Description
 
@@ -12379,7 +12379,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_unset_port_netdev([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, struct net_device *ndev, unsigned int port_id);
+int ubcore_unset_port_netdev([ubcore_device](#3211-ubcore_device) *dev, struct net_device *ndev, unsigned int port_id);
 
 3.  Description
 
@@ -12405,7 +12405,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-void ubcore_put_port_netdev([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev);
+void ubcore_put_port_netdev([ubcore_device](#3211-ubcore_device) *dev);
 
 3.  Description
 
@@ -12427,7 +12427,7 @@ Return: void
 
 2.  Prototype
 
-int ubcore_add_ueid([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, uint16_t ue_idx, [4.8.4.1](#3841-ubcore_ueid_cfg) [ubcore_ueid_cfg](#3841-ubcore_ueid_cfg) *cfg);
+int ubcore_add_ueid([ubcore_device](#3211-ubcore_device) *dev, uint16_t ue_idx, [ubcore_ueid_cfg](#3841-ubcore_ueid_cfg) *cfg);
 
 3.  Description
 
@@ -12464,7 +12464,7 @@ struct ubcore_ueid_cfg {
 
 2.  Prototype
 
-int ubcore_delete_ueid([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, uint16_t ue_idx, [4.8.4.1](#3841-ubcore_ueid_cfg) [ubcore_ueid_cfg](#3841-ubcore_ueid_cfg) *cfg);
+int ubcore_delete_ueid([ubcore_device](#3211-ubcore_device) *dev, uint16_t ue_idx, [ubcore_ueid_cfg](#3841-ubcore_ueid_cfg) *cfg);
 
 3.  Description
 
@@ -12490,7 +12490,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_config_device([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.2.1.3](#3213-ubcore_device_cfg) [ubcore_device_cfg](#3213-ubcore_device_cfg) *cfg);
+int ubcore_config_device([ubcore_device](#3211-ubcore_device) *dev, [ubcore_device_cfg](#3213-ubcore_device_cfg) *cfg);
 
 3.  Description
 
@@ -12514,7 +12514,7 @@ Return: 0 on success, other value on error
 
 2.  Prototype
 
-int ubcore_add_sip([4.8.7.1](#3871-ubcore_sip_info) [ubcore_sip_info](#3871-ubcore_sip_info) *sip, uint32_t *sip_idx);
+int ubcore_add_sip([ubcore_sip_info](#3871-ubcore_sip_info) *sip, uint32_t *sip_idx);
 
 3.  Description
 
@@ -12591,7 +12591,7 @@ union ubcore_net_addr_union {
 
 2.  Prototype
 
-int ubcore_delete_sip([4.8.7.1](#3871-ubcore_sip_info) [ubcore_sip_info](#3871-ubcore_sip_info) *sip);
+int ubcore_delete_sip([ubcore_sip_info](#3871-ubcore_sip_info) *sip);
 
 3.  Description
 
@@ -12617,7 +12617,7 @@ This section only defines DFX functions. The data structure definitions for the 
 
 2.  Prototype
 
-int ubcore_query_stats([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.9.1.1](#3911-ubcore_stats_key) [ubcore_stats_key](#3911-ubcore_stats_key) *key, [4.9.1.2](#3912-ubcore_stats_val) [ubcore_stats_val](#3912-ubcore_stats_val) *val);
+int ubcore_query_stats([ubcore_device](#3211-ubcore_device) *dev, [ubcore_stats_key](#3911-ubcore_stats_key) *key, [ubcore_stats_val](#3912-ubcore_stats_val) *val);
 
 3.  Description
 
@@ -12668,7 +12668,7 @@ struct ubcore_stats_val {
 
 2.  Prototype
 
-int ubcore_query_resource([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.9.2.1](#3921-ubcore_res_key) [ubcore_res_key](#3921-ubcore_res_key) *key, [4.9.2.2](#3922-ubcore_res_val) [ubcore_res_val](#3922-ubcore_res_val) *val);
+int ubcore_query_resource([ubcore_device](#3211-ubcore_device) *dev, [ubcore_res_key](#3921-ubcore_res_key) *key, [ubcore_res_val](#3922-ubcore_res_val) *val);
 
 3.  Description
 
@@ -12722,7 +12722,7 @@ This section only defines DFX functions. The data structure definitions for the 
 
 2.  Prototype
 
-int ubcore_user_control([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, [4.10.1.1](#31011-ubcore_user_ctl) [ubcore_user_ctl](#31011-ubcore_user_ctl) *k_user_ctl);
+int ubcore_user_control([ubcore_device](#3211-ubcore_device) *dev, [ubcore_user_ctl](#31011-ubcore_user_ctl) *k_user_ctl);
 
 3.  Description
 
@@ -12779,7 +12779,7 @@ struct ubcore_user_ctl_out {
 
 2.  Prototype
 
-void ubcore_dispatch_async_event([4.5.1.2](#3512-ubcore_event) [ubcore_event](#3512-ubcore_event) *event);
+void ubcore_dispatch_async_event([ubcore_event](#3512-ubcore_event) *event);
 
 3.  Description
 
@@ -12805,9 +12805,9 @@ void
 
 2.  Prototype
 
-[4.12.1.1](#31211-ubcore_umem) [ubcore_umem](#31211-ubcore_umem) *ubcore_umem_get([4.2.1.1](#3211-ubcore_device) [ubcore_device](#3211-ubcore_device) *dev, uint64_t va,
+[ubcore_umem](#31211-ubcore_umem) *ubcore_umem_get([ubcore_device](#3211-ubcore_device) *dev, uint64_t va,
 
-uint64_t len, [4.12.1.2](#31212-ubcore_umem_flag) [ubcore_umem_flag](#31212-ubcore_umem_flag) flag)
+uint64_t len, [ubcore_umem_flag](#31212-ubcore_umem_flag) flag)
 
 3.  Description
 
@@ -12862,7 +12862,7 @@ union ubcore_umem_flag {
 
 2.  Prototype
 
-void ubcore_umem_release([4.12.1.1](#31211-ubcore_umem) [ubcore_umem](#31211-ubcore_umem) *umem);
+void ubcore_umem_release([ubcore_umem](#31211-ubcore_umem) *umem);
 
 3.  Description
 
@@ -12884,7 +12884,7 @@ void
 
 2.  Prototype
 
-uint64_t ubcore_umem_find_best_page_size([4.12.1.1](#31211-ubcore_umem) [ubcore_umem](#31211-ubcore_umem) *umem, uint64_t page_size_bitmap, uint64_t va)
+uint64_t ubcore_umem_find_best_page_size([ubcore_umem](#31211-ubcore_umem) *umem, uint64_t page_size_bitmap, uint64_t va)
 
 3.  Description
 
@@ -12912,7 +12912,7 @@ Return: For kernel versions earlier than 5.3, returns a fixed size of 4k. For ke
 
 2.  Prototype
 
-void ubcore_dispatch_mgmt_event([4.13.1.1](#31311-ubcore_mgmt_event) [ubcore_mgmt_event](#31311-ubcore_mgmt_event) *event);
+void ubcore_dispatch_mgmt_event([ubcore_mgmt_event](#31311-ubcore_mgmt_event) *event);
 
 3.  Description
 
