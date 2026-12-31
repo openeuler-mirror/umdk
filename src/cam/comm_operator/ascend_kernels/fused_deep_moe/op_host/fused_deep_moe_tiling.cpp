@@ -63,6 +63,9 @@ constexpr uint32_t ATTR_GLOBAL_BS_INDEX = 5;
 
 constexpr uint32_t MIN_BATCH_SIZE = 0;
 constexpr uint32_t MAX_BATCH_SIZE = 256;
+constexpr uint32_t LARGE_BATCH_MAX_SIZE = 512;
+constexpr uint32_t LARGE_BATCH_MAX_TOP_K = 8;
+constexpr uint32_t LARGE_BATCH_MAX_HIDDEN = 4096;
 constexpr uint32_t MAX_MOE_EXERT_NUM = 1024;
 // Deep fuse stores per-expert 128B slots in the 1MB windowsExp status window. Two regions
 // bound the local expert count: GROUP_TOKEN_NUM at 932KB must fit before the 964KB
@@ -578,12 +581,25 @@ static ge::graphStatus CheckGlobalBatchSize(const char *nodeName, FusedDeepMoeTi
     return ge::GRAPH_SUCCESS;
 }
 
+static uint32_t GetBatchSizeLimit(const FusedDeepMoeInfo &info)
+{
+    // Limit larger batches to the split receive path. Top-K bounds the route
+    // buffers (at most 4096 entries), and H bounds the per-token UB scratch.
+    const bool splitRecv = info.moeExpertNumPerRank > 1 && info.moeExpertNumPerRank <= info.aicNum &&
+                           info.moeExpertNumPerRank <= FdmRecvState::MAX_GROUPS &&
+                           info.epRankSize > 0 && info.epRankSize <= FdmRecvState::MAX_SPLIT_EP;
+    const bool fits = info.k > 0 && info.k <= LARGE_BATCH_MAX_TOP_K && info.h <= LARGE_BATCH_MAX_HIDDEN &&
+                      info.globalBs <= static_cast<uint64_t>(info.epRankSize) * LARGE_BATCH_MAX_SIZE;
+    return splitRecv && fits ? LARGE_BATCH_MAX_SIZE : MAX_BATCH_SIZE;
+}
+
 static ge::graphStatus CheckData(const char *nodeName, FusedDeepMoeTilingData &tilingData)
 {
     uint32_t batchSize = tilingData.fusedDeepMoeInfo.bs;
     OPS_ERR_IF(batchSize < MIN_BATCH_SIZE, OPS_LOG_E(nodeName, "batchSize(bs) must >= %u.", MIN_BATCH_SIZE),
         return ge::GRAPH_FAILED);
-    OPS_ERR_IF(batchSize > MAX_BATCH_SIZE, OPS_LOG_E(nodeName, "batchSize(bs) must <= %u.", MAX_BATCH_SIZE),
+    const uint32_t limit = GetBatchSizeLimit(tilingData.fusedDeepMoeInfo);
+    OPS_ERR_IF(batchSize > limit, OPS_LOG_E(nodeName, "batchSize(bs) must <= %u.", limit),
         return ge::GRAPH_FAILED);
     uint32_t tokenLength = tilingData.fusedDeepMoeInfo.h;
     OPS_ERR_IF(
