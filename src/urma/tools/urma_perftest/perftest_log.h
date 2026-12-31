@@ -11,7 +11,6 @@
 #ifndef PERFTEST_LOG_H
 #define PERFTEST_LOG_H
 
-#include <stdarg.h>
 #include <stdio.h>
 
 typedef enum perftest_vlog_level {
@@ -33,23 +32,18 @@ static inline perftest_vlog_level_t verbose_get_level(void)
     return verbose_level;
 }
 
-static inline void verbose_print(FILE *stream, perftest_vlog_level_t level,
-                                 const char *fmt, ...)
-{
-    if (verbose_level < level) {
-        return;
-    }
+#define PERFTEST_LOG_AT_LEVEL(stream, level, ...)  \
+    do {                                           \
+        if (verbose_get_level() >= (level)) {      \
+            (void)fprintf(stream, __VA_ARGS__);    \
+        }                                          \
+    } while (0)
 
-    va_list va;
-    va_start(va, fmt);
-    (void)vfprintf(stream, fmt, va);
-    va_end(va);
-}
-
-#define LOG_QUIET(...)    verbose_print(stdout, VLOG_LEVEL_QUIET, __VA_ARGS__)
-#define LOG_INFO(...)     verbose_print(stdout, VLOG_LEVEL_INFO, __VA_ARGS__)
-#define LOG_VERBOSE(...)  verbose_print(stdout, VLOG_LEVEL_VERBOSE, __VA_ARGS__)
-#define LOG_VVERBOSE(...) verbose_print(stdout, VLOG_LEVEL_VVERBOSE, __VA_ARGS__)
-#define LOG_ERROR(...)    verbose_print(stderr, VLOG_LEVEL_QUIET, __VA_ARGS__)
+#define PERFTEST_LOG_ALWAYS(...)   ((void)fprintf(stdout, __VA_ARGS__))
+#define PERFTEST_LOG_INFO(...)     PERFTEST_LOG_AT_LEVEL(stdout, VLOG_LEVEL_INFO, __VA_ARGS__)
+#define PERFTEST_LOG_VERBOSE(...)  PERFTEST_LOG_AT_LEVEL(stderr, VLOG_LEVEL_VERBOSE, __VA_ARGS__)
+#define PERFTEST_LOG_VVERBOSE(...) PERFTEST_LOG_AT_LEVEL(stderr, VLOG_LEVEL_VVERBOSE, __VA_ARGS__)
+#define PERFTEST_LOG_WARN(...)     ((void)fprintf(stderr, __VA_ARGS__))
+#define PERFTEST_LOG_ERROR(...)    ((void)fprintf(stderr, __VA_ARGS__))
 
 #endif
