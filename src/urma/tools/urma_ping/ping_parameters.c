@@ -90,26 +90,26 @@ int str_to_eid(const char *buf, urma_eid_t *eid)
 
 void version()
 {
-    LOG_QUIET("Version: 0.0.1\n");
+    PING_LOG_ALWAYS("Version: 0.0.1\n");
 }
 
 void usage(const char *filename)
 {
-    LOG_QUIET("Usage:\n"
-              "  urma_ping [option] <destination>\n"
-              "\n"
-              "Options:\n"
-              "  <destination>    Primary EID or bonding EID\n"
-              "  -c <count>       Packet count (default: INT_MAX)\n"
-              "  -I <eid>         Local primary EID used to ping\n"
-              "  -i <interval>    Interval between packets in seconds (default: 1)\n"
-              "  -s <size>        Send buffer size in bytes (default: 4)\n"
-              "  -w <deadline>    Total execution time limit in seconds (default: unlimited)\n"
-              "  -W <timeout>     Per-reply timeout in seconds (default: 1)\n"
-              "  -q               Quiet output\n"
-              "  -v --verbose     Verbose output\n"
-              "  -h --help        Show this help and exit\n"
-              "  -V --version     Show version and exit\n");
+    PING_LOG_ALWAYS("Usage:\n"
+                    "  urma_ping [option] <destination>\n"
+                    "\n"
+                    "Options:\n"
+                    "  <destination>    Primary EID or bonding EID\n"
+                    "  -c <count>       Packet count (default: INT_MAX)\n"
+                    "  -I <eid>         Local primary EID used to ping\n"
+                    "  -i <interval>    Interval between packets in seconds (default: 1)\n"
+                    "  -s <size>        Send buffer size in bytes (default: 4)\n"
+                    "  -w <deadline>    Total execution time limit in seconds (default: unlimited)\n"
+                    "  -W <timeout>     Per-reply timeout in seconds (default: 1)\n"
+                    "  -q               Quiet output\n"
+                    "  -v --verbose     Verbose output\n"
+                    "  -h --help        Show this help and exit\n"
+                    "  -V --version     Show version and exit\n");
 }
 
 int parse_args(ping_cfg_t *cfg)
@@ -156,28 +156,28 @@ int parse_args(ping_cfg_t *cfg)
                 version();
                 return -EINVAL;
             case ':':
-                LOG_ERROR("Missing argument for option -%c\n", optopt);
+                PING_LOG_ERROR("Missing argument for option -%c\n", optopt);
                 return -EINVAL;
             default:
-                LOG_ERROR("Unknown option %s\n", cfg->argv[optind - 1]);
+                PING_LOG_ERROR("Unknown option %s\n", cfg->argv[optind - 1]);
                 usage(cfg->filename);
                 return -EINVAL;
         }
         if (ret != 0) {
-            LOG_ERROR("Invalid value for -%c: %s\n", opt, optarg);
+            PING_LOG_ERROR("Invalid value for -%c: %s\n", opt, optarg);
             return -EINVAL;
         }
     }
 
     if (optind >= cfg->argc) {
-        LOG_ERROR("Destination EID is required\n");
+        PING_LOG_ERROR("Destination EID is required\n");
         usage(cfg->filename);
         return -EINVAL;
     }
 
     ret = str_to_eid(cfg->argv[optind], &cfg->dst_eid);
     if (ret != 0) {
-        LOG_ERROR("Invalid destination EID: %s\n", cfg->argv[optind]);
+        PING_LOG_ERROR("Invalid destination EID: %s\n", cfg->argv[optind]);
         return -EINVAL;
     }
     return 0;
@@ -186,22 +186,22 @@ int parse_args(ping_cfg_t *cfg)
 int check_args(ping_cfg_t *cfg)
 {
     if (cfg->count == 0) {
-        LOG_ERROR("Count must be greater than 0\n");
+        PING_LOG_ERROR("Count must be greater than 0\n");
         return -EINVAL;
     }
 
     if (cfg->size == 0) {
-        LOG_ERROR("Size must be greater than 0\n");
+        PING_LOG_ERROR("Size must be greater than 0\n");
         return -EINVAL;
     }
 
     if (cfg->size > MAX_PING_SIZE) {
-        LOG_ERROR("Size must be less than or equal to 4096\n");
+        PING_LOG_ERROR("Size must be less than or equal to 4096\n");
         return -EINVAL;
     }
 
     if (cfg->priority != PING_INVALID_PRIORITY && cfg->priority > URMA_MAX_PRIORITY) {
-        LOG_ERROR("Priority must be in range [0, %d]\n", URMA_MAX_PRIORITY);
+        PING_LOG_ERROR("Priority must be in range [0, %d]\n", URMA_MAX_PRIORITY);
         return -EINVAL;
     }
 
