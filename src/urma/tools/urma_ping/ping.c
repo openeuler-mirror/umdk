@@ -26,7 +26,7 @@ int main(int argc, char *argv[])
         .count = UINT32_MAX,
         .interval = 1,
         .size = 4,
-        .verbose_level = VLOG_LEVEL_NORMAL,
+        .verbose_level = VLOG_LEVEL_INFO,
         .deadline = 0,
         .timeout = 1,
         .priority = PING_INVALID_PRIORITY,

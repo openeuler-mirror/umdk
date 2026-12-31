@@ -88,7 +88,7 @@ static int get_dst_eid_and_chip_id(const urma_eid_t *original_eid, urma_eid_t *p
 {
     ping_core_cmd_topo_info_t *arg = malloc(sizeof(*arg));
     if (arg == NULL) {
-        LOG_ERROR("Failed to alloc topo query buffer\n");
+        PING_LOG_ERROR("Failed to alloc topo query buffer\n");
         return -ENOMEM;
     }
 
@@ -100,7 +100,7 @@ static int get_dst_eid_and_chip_id(const urma_eid_t *original_eid, urma_eid_t *p
     for (uint32_t i = 0; i < node_num; i++) {
         ret = ping_get_topo_info(i, arg);
         if (ret != 0) {
-            LOG_ERROR("Failed to get destination ubagg topo, node_idx=%u, ret=%d\n", i, ret);
+            PING_LOG_ERROR("Failed to get destination ubagg topo, node_idx=%u, ret=%d\n", i, ret);
             goto free_topo;
         }
         node_num = arg->out.node_num;
@@ -138,13 +138,13 @@ static int get_dst_eid_and_chip_id(const urma_eid_t *original_eid, urma_eid_t *p
         }
     }
 
-    LOG_VERBOSE("Destination bonding EID: " EID_FMT "\n", EID_ARGS(*original_eid));
+    PING_LOG_VERBOSE("Destination bonding EID: " EID_FMT "\n", EID_ARGS(*original_eid));
     if (found_bonding) {
         *primary_eid = bonding_primary_eid;
         *chip_id = bonding_chip_id;
         ret = 0;
     } else {
-        LOG_ERROR("Failed to find the destination primary EID.\n");
+        PING_LOG_ERROR("Failed to find the destination primary EID.\n");
         ret = -ENODEV;
     }
 
@@ -157,17 +157,17 @@ static int get_source_eid_by_bonding_eid_and_chip_id(urma_eid_t *eid, uint32_t c
 {
     ping_core_cmd_topo_info_t *arg = malloc(sizeof(*arg));
     if (arg == NULL) {
-        LOG_ERROR("Failed to alloc topo query buffer\n");
+        PING_LOG_ERROR("Failed to alloc topo query buffer\n");
         return -ENOMEM;
     }
 
     int ret;
     uint32_t node_num = 1;
-    LOG_VERBOSE("Source bonding EID: " EID_FMT "\n", EID_ARGS(*eid));
+    PING_LOG_VERBOSE("Source bonding EID: " EID_FMT "\n", EID_ARGS(*eid));
     for (uint32_t i = 0; i < node_num; i++) {
         ret = ping_get_topo_info(i, arg);
         if (ret != 0) {
-            LOG_ERROR("Failed to get source ubagg topo, node_idx=%u, ret=%d\n", i, ret);
+            PING_LOG_ERROR("Failed to get source ubagg topo, node_idx=%u, ret=%d\n", i, ret);
             goto free_topo;
         }
         node_num = arg->out.node_num;
@@ -179,7 +179,7 @@ static int get_source_eid_by_bonding_eid_and_chip_id(urma_eid_t *eid, uint32_t c
                     if (node->agg_devs[j].ues[k].chip_id == chip_id &&
                         !is_empty_eid(&node->agg_devs[j].ues[k].primary_eid)) {
                         memcpy(eid->raw, node->agg_devs[j].ues[k].primary_eid, EID_LEN);
-                        LOG_VERBOSE("Source EID resolved to primary EID " EID_FMT "\n", EID_ARGS(*eid));
+                        PING_LOG_VERBOSE("Source EID resolved to primary EID " EID_FMT "\n", EID_ARGS(*eid));
                         ret = 0;
                         goto free_topo;
                     }
@@ -188,7 +188,7 @@ static int get_source_eid_by_bonding_eid_and_chip_id(urma_eid_t *eid, uint32_t c
         }
     }
 
-    LOG_ERROR("Failed to find the source primary EID.\n");
+    PING_LOG_ERROR("Failed to find the source primary EID.\n");
     ret = -ENODEV;
 free_topo:
     free(arg);
@@ -234,7 +234,7 @@ static urma_device_t *find_first_bonding_device()
 
 static void urma_log_func(int level, char *message)
 {
-    LOG_VVERBOSE("%s", message);
+    PING_LOG_VVERBOSE("%s", message);
 }
 
 static inline bool priority_supports_tp(urma_device_attr_t *attr, uint8_t p, union urma_tp_type_en tp_type)
@@ -252,7 +252,7 @@ static int get_jetty_priority_by_tp_type(urma_device_attr_t *dev_attr, union urm
             return i;
         }
     }
-    LOG_ERROR("Failed to get sl resources for tp_type=0x%x\n", tp_type.value);
+    PING_LOG_ERROR("Failed to get sl resources for tp_type=0x%x\n", tp_type.value);
     return PING_INVALID_PRIORITY;
 }
 
@@ -271,11 +271,11 @@ static int resolve_priority(ping_cfg_t *cfg, urma_context_t *ctx, urma_device_at
             }
             cfg->priority = (uint8_t)pri;
         }
-        LOG_VERBOSE("Priority auto-selected to %hhu (ctp)\n", cfg->priority);
+        PING_LOG_VERBOSE("Priority auto-selected to %hhu (ctp)\n", cfg->priority);
     } else {
         if (ctx->ops->import_jetty_ex != NULL) {
             if (!priority_supports_tp(dev_attr, cfg->priority, tp_type)) {
-                LOG_ERROR("Priority %hhu is not a valid CTP priority\n", cfg->priority);
+                PING_LOG_ERROR("Priority %hhu is not a valid CTP priority\n", cfg->priority);
                 return -EINVAL;
             }
         }
@@ -291,8 +291,8 @@ static int get_src_and_dst_eid(ping_cfg_t *cfg, urma_eid_t *src_eid, urma_eid_t 
         return ret;
     }
 
-    LOG_VERBOSE("Destination EID resolved to " EID_FMT " (chip_id=%u)\n",
-                EID_ARGS(*dst_eid), chip_id);
+    PING_LOG_VERBOSE("Destination EID resolved to " EID_FMT " (chip_id=%u)\n",
+                     EID_ARGS(*dst_eid), chip_id);
 
     if (cfg->has_src_eid) {
         *src_eid = cfg->src_eid;
@@ -301,18 +301,18 @@ static int get_src_and_dst_eid(ping_cfg_t *cfg, urma_eid_t *src_eid, urma_eid_t 
 
     urma_device_t *dev = find_first_bonding_device();
     if (dev == NULL) {
-        LOG_ERROR("Failed to find first bonding device.\n");
+        PING_LOG_ERROR("Failed to find first bonding device.\n");
         return -ENODEV;
     }
 
     uint32_t eid_cnt = 1;
     urma_eid_info_t *eid_list = urma_get_eid_list(dev, &eid_cnt);
     if (eid_list == NULL) {
-        LOG_ERROR("Failed to get eid list.\n");
+        PING_LOG_ERROR("Failed to get eid list.\n");
         return -ENODEV;
     }
     if (eid_cnt != 1) {
-        LOG_ERROR("Multiple EIDs found for bonding_dev.\n");
+        PING_LOG_ERROR("Multiple EIDs found for bonding_dev.\n");
         urma_free_eid_list(eid_list);
         return -ENODEV;
     }
@@ -325,8 +325,8 @@ static int get_src_and_dst_eid(ping_cfg_t *cfg, urma_eid_t *src_eid, urma_eid_t 
         return ret;
     }
 
-    LOG_VERBOSE("Source EID resolved to " EID_FMT " (chip_id=%u)\n",
-                EID_ARGS(*src_eid), chip_id);
+    PING_LOG_VERBOSE("Source EID resolved to " EID_FMT " (chip_id=%u)\n",
+                     EID_ARGS(*src_eid), chip_id);
     return 0;
 }
 
@@ -334,48 +334,48 @@ static int init_urma_resource(ping_cfg_t *cfg, ping_urma_resource_t *res)
 {
     int ret = 0;
     if ((ret = urma_register_log_func(urma_log_func)) != URMA_SUCCESS) {
-        LOG_ERROR("Failed to register urma log func, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to register urma log func, ret:%d\n", ret);
         return ret;
     }
 
     urma_init_attr_t conf = {0};
     if ((ret = urma_init(&conf)) != URMA_SUCCESS) {
-        LOG_ERROR("Failed to init urma, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to init urma, ret:%d\n", ret);
         return ret;
     }
 
     urma_eid_t src_eid, dst_eid;
     if ((ret = get_src_and_dst_eid(cfg, &src_eid, &dst_eid)) != 0) {
-        LOG_ERROR("Failed to get source and destination EIDs, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to get source and destination EIDs, ret:%d\n", ret);
         goto uninit_urma;
     }
 
     urma_device_t *dev = urma_get_device_by_eid(src_eid, URMA_TRANSPORT_UB);
     if (dev == NULL) {
-        LOG_ERROR("Failed to find primary urma device.\n");
+        PING_LOG_ERROR("Failed to find primary urma device.\n");
         ret = -ENODEV;
         goto uninit_urma;
     }
 
     urma_device_attr_t dev_attr = {0};
     if ((ret = urma_query_device(dev, &dev_attr)) != URMA_SUCCESS) {
-        LOG_ERROR("Failed to query urma device attr, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to query urma device attr, ret:%d\n", ret);
         goto uninit_urma;
     }
     if (cfg->size > dev_attr.dev_cap.max_msg_size) {
-        LOG_ERROR("Ping message size %u exceeds device max msg size %u.\n",
-                  cfg->size, dev_attr.dev_cap.max_msg_size);
+        PING_LOG_ERROR("Ping message size %u exceeds device max msg size %lu.\n",
+                       cfg->size, dev_attr.dev_cap.max_msg_size);
         ret = -EINVAL;
         goto uninit_urma;
     }
 
-    LOG_VERBOSE("Selected device: %s\n", dev->name);
+    PING_LOG_VERBOSE("Selected device: %s\n", dev->name);
 
     uint32_t src_eid_idx = EID_MAX_VALUE;
     uint32_t eid_cnt;
     urma_eid_info_t *eid_list = urma_get_eid_list(dev, &eid_cnt);
     if (eid_list == NULL) {
-        LOG_ERROR("Failed to get source device EID list.\n");
+        PING_LOG_ERROR("Failed to get source device EID list.\n");
         ret = -ENODEV;
         goto uninit_urma;
     }
@@ -387,16 +387,16 @@ static int init_urma_resource(ping_cfg_t *cfg, ping_urma_resource_t *res)
     }
     urma_free_eid_list(eid_list);
     if (src_eid_idx == EID_MAX_VALUE) {
-        LOG_ERROR("Failed to find the source EID index.\n");
+        PING_LOG_ERROR("Failed to find the source EID index.\n");
         ret = -ENODEV;
         goto uninit_urma;
     }
 
-    LOG_VERBOSE("Source EID index: %d\n", src_eid_idx);
+    PING_LOG_VERBOSE("Source EID index: %d\n", src_eid_idx);
 
     res->ctx = urma_create_context(dev, src_eid_idx);
     if (res->ctx == NULL) {
-        LOG_ERROR("Failed to create urma context.\n");
+        PING_LOG_ERROR("Failed to create urma context.\n");
         ret = -EINVAL;
         goto uninit_urma;
     }
@@ -408,7 +408,7 @@ static int init_urma_resource(ping_cfg_t *cfg, ping_urma_resource_t *res)
 
     res->buf = memalign(getpagesize(), cfg->size);
     if (res->buf == NULL) {
-        LOG_ERROR("Failed to alloc memory for ping buffer.\n");
+        PING_LOG_ERROR("Failed to alloc memory for ping buffer.\n");
         ret = -ENOMEM;
         goto delete_context;
     }
@@ -420,7 +420,7 @@ static int init_urma_resource(ping_cfg_t *cfg, ping_urma_resource_t *res)
     };
     res->seg = urma_register_seg(res->ctx, &seg_cfg);
     if (res->seg == NULL) {
-        LOG_ERROR("Failed to register urma segment.\n");
+        PING_LOG_ERROR("Failed to register urma segment.\n");
         ret = -EINVAL;
         goto free_buf;
     }
@@ -430,14 +430,14 @@ static int init_urma_resource(ping_cfg_t *cfg, ping_urma_resource_t *res)
     };
     res->send_jfc = urma_create_jfc(res->ctx, &send_jfc_cfg);
     if (res->send_jfc == NULL) {
-        LOG_ERROR("Failed to create urma jfc for send.\n");
+        PING_LOG_ERROR("Failed to create urma jfc for send.\n");
         ret = -EINVAL;
         goto unregister_seg;
     }
 
     res->recv_jfce = urma_create_jfce(res->ctx);
     if (res->recv_jfce == NULL) {
-        LOG_ERROR("Failed to create urma jfce for recv.\n");
+        PING_LOG_ERROR("Failed to create urma jfce for recv.\n");
         ret = -EINVAL;
         goto delete_send_jfc;
     }
@@ -448,14 +448,14 @@ static int init_urma_resource(ping_cfg_t *cfg, ping_urma_resource_t *res)
     };
     res->recv_jfc = urma_create_jfc(res->ctx, &recv_jfc_cfg);
     if (res->recv_jfc == NULL) {
-        LOG_ERROR("Failed to create urma jfc for recv.\n");
+        PING_LOG_ERROR("Failed to create urma jfc for recv.\n");
         ret = -EINVAL;
         goto delete_recv_jfce;
     }
 
     ret = urma_rearm_jfc(res->recv_jfc, false);
     if (ret != URMA_SUCCESS) {
-        LOG_ERROR("Failed to rearm recv jfc, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to rearm recv jfc, ret:%d\n", ret);
         ret = -EINVAL;
         goto delete_recv_jfc;
     }
@@ -468,7 +468,7 @@ static int init_urma_resource(ping_cfg_t *cfg, ping_urma_resource_t *res)
     };
     res->jfr = urma_create_jfr(res->ctx, &jfr_cfg);
     if (res->jfr == NULL) {
-        LOG_ERROR("Failed to create urma jfr.\n");
+        PING_LOG_ERROR("Failed to create urma jfr.\n");
         ret = -EINVAL;
         goto delete_recv_jfc;
     }
@@ -488,7 +488,7 @@ static int init_urma_resource(ping_cfg_t *cfg, ping_urma_resource_t *res)
     };
     res->jetty = urma_create_jetty(res->ctx, &jetty_cfg);
     if (res->jetty == NULL) {
-        LOG_ERROR("Failed to create urma jetty.\n");
+        PING_LOG_ERROR("Failed to create urma jetty.\n");
         ret = -EINVAL;
         goto delete_jfr;
     }
@@ -503,7 +503,7 @@ static int init_urma_resource(ping_cfg_t *cfg, ping_urma_resource_t *res)
     urma_token_t token_value = {0};
     res->tjetty = urma_import_jetty(res->ctx, &rjetty, &token_value);
     if (res->tjetty == NULL) {
-        LOG_ERROR("Failed to import target urma jetty.\n");
+        PING_LOG_ERROR("Failed to import target urma jetty.\n");
         ret = -EINVAL;
         goto delete_jetty;
     }
@@ -597,7 +597,7 @@ static int send_ping_msg(ping_cfg_t *cfg, ping_urma_resource_t *res, ping_per_se
     urma_jfs_wr_t *badwr = NULL;
     int ret = urma_post_jetty_send_wr(res->jetty, &wr, &badwr);
     if (ret != 0) {
-        LOG_ERROR("Failed to post jetty send wr, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to post jetty send wr, ret:%d\n", ret);
         return ret;
     }
 
@@ -625,24 +625,24 @@ static int wait_for_recv_jfc(ping_urma_resource_t *res, int wait_timeout_ms, urm
     urma_jfc_t *event_jfc = NULL;
     int ret = urma_wait_jfc(res->recv_jfce, 1, wait_timeout_ms, &event_jfc);
     if (ret < 0) {
-        LOG_ERROR("Failed to wait recv jfc event, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to wait recv jfc event, ret:%d\n", ret);
         return ret;
     }
     if (ret == 0) {
         return 0;
     }
     if (event_jfc != res->recv_jfc) {
-        LOG_ERROR("Unexpected recv jfc event.\n");
+        PING_LOG_ERROR("Unexpected recv jfc event.\n");
         return -EINVAL;
     }
 
     ret = urma_poll_jfc(res->recv_jfc, 1, cr);
     if (ret < 0) {
-        LOG_ERROR("Failed to poll recv jfc, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to poll recv jfc, ret:%d\n", ret);
         return ret;
     }
     if (ret == 0) {
-        LOG_ERROR("No CQE found after recv jfc event.\n");
+        PING_LOG_ERROR("No CQE found after recv jfc event.\n");
         return -EIO;
     }
 
@@ -650,7 +650,7 @@ static int wait_for_recv_jfc(ping_urma_resource_t *res, int wait_timeout_ms, urm
     urma_ack_jfc(&event_jfc, &ack_cnt, 1);
     ret = urma_rearm_jfc(res->recv_jfc, false);
     if (ret != URMA_SUCCESS) {
-        LOG_ERROR("Failed to rearm recv jfc after event, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to rearm recv jfc after event, ret:%d\n", ret);
         return -EINVAL;
     }
 
@@ -664,7 +664,7 @@ static int recv_ping_msg(ping_cfg_t *cfg, ping_urma_resource_t *res, ping_per_se
         if (wait_timeout_ms == 0) {
             seq_info->end_time = get_time_in_ms();
             seq_info->rtt = seq_info->end_time - seq_info->start_time;
-            LOG_NORMAL("Request timeout for seq=%d\n", seq_info->seq);
+            PING_LOG_INFO("Request timeout for seq=%u\n", seq_info->seq);
             return 0;
         }
 
@@ -673,7 +673,7 @@ static int recv_ping_msg(ping_cfg_t *cfg, ping_urma_resource_t *res, ping_per_se
         if (ret == 0) {
             seq_info->end_time = get_time_in_ms();
             seq_info->rtt = seq_info->end_time - seq_info->start_time;
-            LOG_NORMAL("Request timeout for seq=%d\n", seq_info->seq);
+            PING_LOG_INFO("Request timeout for seq=%u\n", seq_info->seq);
             return 0;
         }
         if (ret < 0) {
@@ -682,13 +682,13 @@ static int recv_ping_msg(ping_cfg_t *cfg, ping_urma_resource_t *res, ping_per_se
 
         ret = fill_recv_wr(cfg, res);
         if (ret != 0) {
-            LOG_ERROR("Failed to fill recv wr, ret:%d\n", ret);
+            PING_LOG_ERROR("Failed to fill recv wr, ret:%d\n", ret);
             return ret;
         }
 
         if (cr.imm_data != seq_info->seq) {
-            LOG_ERROR("Unmatched reply received: expected seq=%d, got seq=%d\n",
-                      seq_info->seq, cr.imm_data);
+            PING_LOG_ERROR("Unmatched reply received: expected seq=%u, got seq=%lu\n",
+                           seq_info->seq, cr.imm_data);
             continue;
         }
 
@@ -697,11 +697,11 @@ static int recv_ping_msg(ping_cfg_t *cfg, ping_urma_resource_t *res, ping_per_se
 
         if (cr.status == URMA_CR_SUCCESS) {
             update_stat_on_recv(seq_info->rtt);
-            LOG_NORMAL("%d bytes from " EID_FMT ": seq=%d time=%.3f ms\n",
-                       cfg->size, EID_ARGS(cfg->dst_eid), seq_info->seq, seq_info->rtt);
+            PING_LOG_INFO("%u bytes from " EID_FMT ": seq=%u time=%.3f ms\n",
+                          cfg->size, EID_ARGS(cfg->dst_eid), seq_info->seq, seq_info->rtt);
         } else {
-            LOG_NORMAL("From " EID_FMT " seq=%d cr_status=%d\n",
-                       EID_ARGS(cfg->dst_eid), seq_info->seq, cr.status);
+            PING_LOG_INFO("From " EID_FMT " seq=%u cr_status=%d\n",
+                          EID_ARGS(cfg->dst_eid), seq_info->seq, cr.status);
         }
 
         return 0;
@@ -710,7 +710,7 @@ static int recv_ping_msg(ping_cfg_t *cfg, ping_urma_resource_t *res, ping_per_se
 
 static void signal_handler(int signum)
 {
-    LOG_VERBOSE("Received signal %d\n", signum);
+    PING_LOG_VERBOSE("Received signal %d\n", signum);
     print_stat();
     exit(0);
 }
@@ -727,17 +727,17 @@ int start_ping(ping_cfg_t *cfg)
     }
 
     if ((ret = fill_recv_wr(cfg, &res)) != 0) {
-        LOG_ERROR("Failed to prepare recv wr, ret:%d\n", ret);
+        PING_LOG_ERROR("Failed to prepare recv wr, ret:%d\n", ret);
         goto out;
     }
 
-    LOG_QUIET("URMA_PING " EID_FMT " %u bytes of data.\n", EID_ARGS(cfg->dst_eid), cfg->size);
-    LOG_VERBOSE("Count       : %u\n", cfg->count);
-    LOG_VERBOSE("Interval(s) : %u\n", cfg->interval);
-    LOG_VERBOSE("Size(bytes) : %u\n", cfg->size);
-    LOG_VERBOSE("Deadline(s) : %u\n", cfg->deadline);
-    LOG_VERBOSE("Timeout(s)  : %u\n", cfg->timeout);
-    LOG_VERBOSE("Priority    : %hhu\n", cfg->priority);
+    PING_LOG_ALWAYS("URMA_PING " EID_FMT " %u bytes of data.\n", EID_ARGS(cfg->dst_eid), cfg->size);
+    PING_LOG_VERBOSE("Count       : %u\n", cfg->count);
+    PING_LOG_VERBOSE("Interval(s) : %u\n", cfg->interval);
+    PING_LOG_VERBOSE("Size(bytes) : %u\n", cfg->size);
+    PING_LOG_VERBOSE("Deadline(s) : %u\n", cfg->deadline);
+    PING_LOG_VERBOSE("Timeout(s)  : %u\n", cfg->timeout);
+    PING_LOG_VERBOSE("Priority    : %hhu\n", cfg->priority);
 
     init_stat();
     (void)signal(SIGINT, signal_handler);
@@ -751,13 +751,13 @@ int start_ping(ping_cfg_t *cfg)
 
         ret = send_ping_msg(cfg, &res, &seq_info);
         if (ret != 0) {
-            LOG_ERROR("Failed to send ping msg, ret:%d\n", ret);
+            PING_LOG_ERROR("Failed to send ping msg, ret:%d\n", ret);
             break;
         }
 
         ret = recv_ping_msg(cfg, &res, &seq_info);
         if (ret != 0) {
-            LOG_ERROR("Failed to receive ping msg, ret:%d\n", ret);
+            PING_LOG_ERROR("Failed to receive ping msg, ret:%d\n", ret);
             break;
         }
 
@@ -767,9 +767,9 @@ int start_ping(ping_cfg_t *cfg)
 
         double time_elapsed = get_time_in_ms() - ping_start_time;
 
-        LOG_VERBOSE("Time elapsed = %.3lfms\n", time_elapsed);
+        PING_LOG_VERBOSE("Time elapsed = %.3lfms\n", time_elapsed);
         if (cfg->deadline != 0 && time_elapsed > cfg->deadline * 1000.0) {
-            LOG_NORMAL("Deadline reached after %.3f ms, stopping.\n", time_elapsed);
+            PING_LOG_INFO("Deadline reached after %.3f ms, stopping.\n", time_elapsed);
             break;
         }
     }
