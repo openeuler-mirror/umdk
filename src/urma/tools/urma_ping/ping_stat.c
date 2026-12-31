@@ -35,7 +35,7 @@ double get_time_in_ms(void)
     struct timespec cur;
 
     if (clock_gettime(CLOCK_MONOTONIC, &cur) == -1) {
-        LOG_ERROR("clock_gettime failed.\n");
+        PING_LOG_ERROR("clock_gettime failed.\n");
         return 0;
     }
     return cur.tv_sec * 1000.0 + cur.tv_nsec / 1000000.0;
@@ -49,12 +49,12 @@ void print_stat(void)
     double loss_rate = ((g_stat.transmitted - g_stat.received) * 100.0) / g_stat.transmitted;
     double rtt_mdev = g_stat.received > 0 ? sqrt(g_stat.rtt_m2 / g_stat.received) : 0;
 
-    LOG_QUIET("\n");
-    LOG_QUIET("--- ping statistics ---\n");
-    LOG_QUIET("%u packets transmitted, %u received, %.1f%% packet loss, time %.0fms\n", g_stat.transmitted,
-              g_stat.received, loss_rate, total_time);
-    LOG_QUIET("rtt min/avg/max/mdev = %.3f/%.3f/%.3f/%.3f ms\n", g_stat.rtt_min, g_stat.rtt_avg, g_stat.rtt_max,
-              rtt_mdev);
+    PING_LOG_ALWAYS("\n");
+    PING_LOG_ALWAYS("--- ping statistics ---\n");
+    PING_LOG_ALWAYS("%u packets transmitted, %u received, %.1f%% packet loss, time %.0fms\n", g_stat.transmitted,
+                    g_stat.received, loss_rate, total_time);
+    PING_LOG_ALWAYS("rtt min/avg/max/mdev = %.3f/%.3f/%.3f/%.3f ms\n", g_stat.rtt_min, g_stat.rtt_avg, g_stat.rtt_max,
+                    rtt_mdev);
 }
 
 void init_stat(void)

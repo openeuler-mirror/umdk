@@ -43,19 +43,19 @@ static int ping_nl_init(void)
 
     struct nl_sock *sock = nl_socket_alloc();
     if (sock == NULL) {
-        LOG_ERROR("Failed to allocate netlink socket\n");
+        PING_LOG_ERROR("Failed to allocate netlink socket\n");
         return -ENOMEM;
     }
 
     int ret = genl_connect(sock);
     if (ret < 0) {
-        LOG_ERROR("Failed to connect netlink socket for \"%s\", ret=%d\n", UBAGG_GENL_FAMILY_NAME, ret);
+        PING_LOG_ERROR("Failed to connect netlink socket for \"%s\", ret=%d\n", UBAGG_GENL_FAMILY_NAME, ret);
         goto free_sock;
     }
 
     ret = genl_ctrl_resolve(sock, UBAGG_GENL_FAMILY_NAME);
     if (ret < 0) {
-        LOG_ERROR("Resolving of \"%s\" failed, ret=%d\n", UBAGG_GENL_FAMILY_NAME, ret);
+        PING_LOG_ERROR("Resolving of \"%s\" failed, ret=%d\n", UBAGG_GENL_FAMILY_NAME, ret);
         goto close_sock;
     }
 
@@ -79,13 +79,13 @@ static int ping_nl_alloc_msg(uint8_t cmd, int flags, struct nl_msg **out)
 
     struct nl_msg *msg = nlmsg_alloc();
     if (msg == NULL) {
-        LOG_ERROR("Failed to allocate netlink message\n");
+        PING_LOG_ERROR("Failed to allocate netlink message\n");
         return -ENOMEM;
     }
 
     void *msg_hdr = genlmsg_put(msg, NL_AUTO_PORT, NL_AUTO_SEQ, g_ping_genl_id, 0, flags, cmd, GENL_FAMILY_VERSION);
     if (msg_hdr == NULL) {
-        LOG_ERROR("Failed to put genl header\n");
+        PING_LOG_ERROR("Failed to put genl header\n");
         nlmsg_free(msg);
         return -ENOMEM;
     }
@@ -103,13 +103,13 @@ static int ping_nl_send_recv_msg_default(struct nl_msg *msg)
 
     ret = nl_send_auto(g_ping_nl_sock, msg);
     if (ret < 0) {
-        LOG_ERROR("Failed to send netlink msg, ret=%d\n", ret);
+        PING_LOG_ERROR("Failed to send netlink msg, ret=%d\n", ret);
         return ret;
     }
 
     ret = nl_recvmsgs_default(g_ping_nl_sock);
     if (ret < 0) {
-        LOG_ERROR("Failed to recv netlink msg, ret=%d\n", ret);
+        PING_LOG_ERROR("Failed to recv netlink msg, ret=%d\n", ret);
     }
     return ret;
 }
@@ -135,7 +135,7 @@ int ping_get_topo_info(uint32_t node_idx, ping_core_cmd_topo_info_t *arg)
     if (ret == 0) {
         ret = ping_nl_send_recv_msg_default(msg);
     } else {
-        LOG_ERROR("Failed to put u64 attribute %d, ret=%d\n", UBAGG_HDR_ARGS_ADDR, ret);
+        PING_LOG_ERROR("Failed to put u64 attribute %d, ret=%d\n", UBAGG_HDR_ARGS_ADDR, ret);
     }
     nlmsg_free(msg);
     if (ret != 0) {
@@ -143,7 +143,7 @@ int ping_get_topo_info(uint32_t node_idx, ping_core_cmd_topo_info_t *arg)
     }
 
     if (arg->out.node_num == 0 || node_idx >= arg->out.node_num) {
-        LOG_ERROR("Invalid topo node num from ubagg: %u\n", arg->out.node_num);
+        PING_LOG_ERROR("Invalid topo node num from ubagg: %u\n", arg->out.node_num);
         return -EINVAL;
     }
     return 0;
