@@ -111,7 +111,7 @@ static int parse_bw_unit(const char *name, perftest_bw_unit_t *bw_unit)
 
 static void command_usage(const char *argv0)
 {
-    LOG_QUIET(
+    PERFTEST_LOG_ALWAYS(
         "Usage: %s command [command options]\n"
         "  %s   URMA perftest tool\n"
         "Command syntax:\n"
@@ -129,7 +129,7 @@ static void command_usage(const char *argv0)
 static void usage(const char *argv0)
 {
     command_usage(argv0);
-    LOG_QUIET(
+    PERFTEST_LOG_ALWAYS(
         "Options:\n"
         "  -a, --all[order]            Run sizes from 2 till 2^23,\n"
         "                              default 2^12 for send, 2^16 for others, order: exponent of 2.\n"
@@ -260,7 +260,7 @@ int parse_va(const char *s, uint64_t *out)
     }
 
     if (errno != 0 || *endptr != '\0') {
-        LOG_ERROR("Error: invalid number format '%s'\n", s);
+        PERFTEST_LOG_ERROR("Error: invalid number format '%s'\n", s);
         return -1;
     }
     *out = val;
@@ -441,62 +441,62 @@ void print_cfg(const perftest_config_t *cfg)
     if (cfg == NULL) {
         return;
     }
-    LOG_QUIET(PERFTEST_RESULT_LINE);
-    LOG_QUIET("                    ");
-    LOG_QUIET("%s ", g_print_test_str[cfg->api_type]);
+    PERFTEST_LOG_ALWAYS(PERFTEST_RESULT_LINE);
+    PERFTEST_LOG_ALWAYS("                    ");
+    PERFTEST_LOG_ALWAYS("%s ", g_print_test_str[cfg->api_type]);
     if (cfg->api_type == PERFTEST_ATOMIC) {
-        LOG_QUIET("%s ", g_atomic_types_str[cfg->atomic_type]);
+        PERFTEST_LOG_ALWAYS("%s ", g_atomic_types_str[cfg->atomic_type]);
     }
 
     if (cfg->type == PERFTEST_BW) {
         if (cfg->bidirection) {
-            LOG_QUIET("Bidirectional ");
+            PERFTEST_LOG_ALWAYS("Bidirectional ");
         }
         if (cfg->jfs_post_list > 1) {
-            LOG_QUIET("JFS Post List ");
+            PERFTEST_LOG_ALWAYS("JFS Post List ");
         }
-        LOG_QUIET("BandWidth ");
+        PERFTEST_LOG_ALWAYS("BandWidth ");
     } else if (cfg->type == PERFTEST_LAT) {
-        LOG_QUIET("Latency ");
+        PERFTEST_LOG_ALWAYS("Latency ");
     }
-    LOG_QUIET("Test\n");
+    PERFTEST_LOG_ALWAYS("Test\n");
 
     if (cfg->use_jfce) {
-        LOG_QUIET(" Test with jfc events.\n");
+        PERFTEST_LOG_ALWAYS(" Test with jfc events.\n");
     }
 
-    LOG_QUIET(" Number of jettys    : %-10u\t\t Transport mode   : %s\n", cfg->jettys,
-              urma_tp_type_to_string(cfg->tp_type));
-    LOG_QUIET(" JFC depth           : %-10u\t\t Device name      : %s\n", cfg->jfc_depth, cfg->dev_name);
-    LOG_QUIET(" Trans mode          : %-10s\t\t JETTY mode       : %s\n", g_trans_mode_str[cfg->trans_mode],
-              g_jetty_mode_str[cfg->jetty_mode]);
+    PERFTEST_LOG_ALWAYS(" Number of jettys    : %-10u\t\t Transport mode   : %s\n", cfg->jettys,
+                        urma_tp_type_to_string(cfg->tp_type));
+    PERFTEST_LOG_ALWAYS(" JFC depth           : %-10u\t\t Device name      : %s\n", cfg->jfc_depth, cfg->dev_name);
+    PERFTEST_LOG_ALWAYS(" Trans mode          : %-10s\t\t JETTY mode       : %s\n", g_trans_mode_str[cfg->trans_mode],
+                        g_jetty_mode_str[cfg->jetty_mode]);
     if (cfg->server_ip != NULL || cfg->bidirection) {
-        LOG_QUIET(" JFS depth           : %u\n", cfg->jfs_depth);
+        PERFTEST_LOG_ALWAYS(" JFS depth           : %u\n", cfg->jfs_depth);
     }
     if (cfg->jfs_post_list > 1) {
-        LOG_QUIET(" JFS post list       : %u\n", cfg->jfs_post_list);
+        PERFTEST_LOG_ALWAYS(" JFS post list       : %u\n", cfg->jfs_post_list);
     }
     if (cfg->jfr_post_list > 1) {
-        LOG_QUIET(" JFR post list       : %u\n", cfg->jfr_post_list);
+        PERFTEST_LOG_ALWAYS(" JFR post list       : %u\n", cfg->jfr_post_list);
     }
     if (cfg->api_type == PERFTEST_SEND && (cfg->server_ip == NULL || cfg->bidirection)) {
-        LOG_QUIET(" JFR depth           : %u\n", cfg->jfr_depth);
+        PERFTEST_LOG_ALWAYS(" JFR depth           : %u\n", cfg->jfr_depth);
     }
 
     if (cfg->type == PERFTEST_BW) {
-        LOG_QUIET(" CQ Moderation       : %u\n", cfg->cq_mod);
+        PERFTEST_LOG_ALWAYS(" CQ Moderation       : %u\n", cfg->cq_mod);
     }
 
     if (cfg->api_type != PERFTEST_READ && cfg->api_type != PERFTEST_ATOMIC) {
-        LOG_QUIET(" Max inline size     : %u[B]\n", cfg->inline_size);
+        PERFTEST_LOG_ALWAYS(" Max inline size     : %u[B]\n", cfg->inline_size);
     }
-    LOG_QUIET(PERFTEST_RESULT_LINE);
+    PERFTEST_LOG_ALWAYS(PERFTEST_RESULT_LINE);
 }
 
 static void parse_arge_atomic_type(perftest_config_t *cfg, char *opt)
 {
     if (cfg->api_type != PERFTEST_ATOMIC) {
-        LOG_ERROR("You are not running the atomic_lat/bw test!\n");
+        PERFTEST_LOG_ERROR("You are not running the atomic_lat/bw test!\n");
         exit(1);
     }
 
@@ -505,7 +505,7 @@ static void parse_arge_atomic_type(perftest_config_t *cfg, char *opt)
     } else if (strcmp(g_atomic_types_str[1], opt) == 0) {
         cfg->atomic_type = PERFTEST_FAA;
     } else {
-        LOG_ERROR("Invalid Atomic type! please choose from {cas, faa}\n");
+        PERFTEST_LOG_ERROR("Invalid Atomic type! please choose from {cas, faa}\n");
         exit(1);
     }
 }
@@ -520,7 +520,7 @@ static int parse_bond_mode(perftest_config_t *cfg, const char *opt)
     } else if (strcmp(g_bond_mode_str[BONDP_BONDING_MODE_BALANCE], opt) == 0) {
         cfg->bond_mode = BONDP_BONDING_MODE_BALANCE;
     } else {
-        LOG_ERROR("Bond mode only support standalone, active_backup and balance.\n");
+        PERFTEST_LOG_ERROR("Bond mode only support standalone, active_backup and balance.\n");
         return -1;
     }
     return 0;
@@ -533,7 +533,7 @@ static int parse_bond_level(perftest_config_t *cfg, const char *opt)
     } else if (strcmp(g_bond_level_str[BONDP_BONDING_LEVEL_PORT], opt) == 0) {
         cfg->bond_level = BONDP_BONDING_LEVEL_PORT;
     } else {
-        LOG_ERROR("Bond level only support iodie and port.\n");
+        PERFTEST_LOG_ERROR("Bond level only support iodie and port.\n");
         return -1;
     }
     return 0;
@@ -550,7 +550,7 @@ static int parse_mgmt_type(perftest_config_t *cfg, const char *opt)
         return 0;
     }
 
-    LOG_ERROR("Management channel only supports tcp or ub.\n");
+    PERFTEST_LOG_ERROR("Management channel only supports tcp or ub.\n");
     return -1;
 }
 
@@ -558,8 +558,8 @@ static inline int check_value_range(const perftest_value_range_t *value_range)
 {
     if (value_range->value < (uint64_t)value_range->min ||
         value_range->value > (uint64_t)value_range->max) {
-        LOG_ERROR("%s should be between %u and %u.\n", value_range->name,
-                  value_range->min, value_range->max);
+        PERFTEST_LOG_ERROR("%s should be between %u and %u.\n", value_range->name,
+                           value_range->min, value_range->max);
         return -1;
     }
     return 0;
@@ -579,8 +579,8 @@ static int check_cfg_range(perftest_config_t *cfg)
     };
     for (uint32_t i = 0; i < sizeof(value_range) / sizeof(perftest_value_range_t); i++) {
         if (check_value_range(&value_range[i]) != 0) {
-            LOG_ERROR("Failed to check value, value: %lu, min: %u, max: %u, name: %s.\n",
-                      value_range[i].value, value_range[i].min, value_range[i].max, value_range[i].name);
+            PERFTEST_LOG_ERROR("Failed to check value, value: %lu, min: %u, max: %u, name: %s.\n",
+                               value_range[i].value, value_range[i].min, value_range[i].max, value_range[i].name);
             return -1;
         }
     }
@@ -610,7 +610,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
     int ret;
     uint32_t offset;
     if (argc == 1) {
-        LOG_ERROR("Input invalid with argc: %d.\n", argc);
+        PERFTEST_LOG_ERROR("Input invalid with argc: %d.\n", argc);
         usage(argv[0]);
         return -1;
     }
@@ -645,7 +645,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
     /* First parse the command */
     cfg->cmd = parse_command(argv[1]);
     if (cfg->cmd == PERFTEST_CMD_NUM) {
-        LOG_ERROR("Input command invalid with argv[1]: %s.\n", argv[1]);
+        PERFTEST_LOG_ERROR("Input command invalid with argv[1]: %s.\n", argv[1]);
         command_usage(argv[0]);
         return -1;
     }
@@ -774,7 +774,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case 'B':
                 cfg->bidirection = true;
                 if (cfg->type == PERFTEST_LAT) {
-                    LOG_ERROR("Bidirectional is only available in BW test.\n");
+                    PERFTEST_LOG_ERROR("Bidirectional is only available in BW test.\n");
                     return -1;
                 }
                 break;
@@ -787,7 +787,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case 'd': {
                 size_t len = strnlen(optarg, sizeof(cfg->dev_name));
                 if (len == 0 || len == sizeof(cfg->dev_name)) {
-                    LOG_ERROR("Device name must be 1 to %zu bytes long.\n", sizeof(cfg->dev_name) - 1);
+                    PERFTEST_LOG_ERROR("Device name must be 1 to %zu bytes long.\n", sizeof(cfg->dev_name) - 1);
                     return -1;
                 }
                 (void)memcpy(cfg->dev_name, optarg, len + 1);
@@ -796,8 +796,8 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case 'D':
                 (void)ub_str_to_u32(optarg, &cfg->duration);
                 if (cfg->duration < PERFTEST_DEF_WARMUP_TIME) {
-                    LOG_ERROR("Duration should be no less than %d, please check.\n",
-                              PERFTEST_DEF_WARMUP_TIME);
+                    PERFTEST_LOG_ERROR("Duration should be no less than %d, please check.\n",
+                                       PERFTEST_DEF_WARMUP_TIME);
                     return -1;
                 }
                 cfg->time_type.bs.duration = 1;
@@ -805,7 +805,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case 'e':
                 cfg->use_jfce = true;
                 if (cfg->api_type == PERFTEST_WRITE) {
-                    LOG_ERROR("Events feature not available on WRITE test\n");
+                    PERFTEST_LOG_ERROR("Events feature not available on WRITE test\n");
                     return -1;
                 }
                 break;
@@ -817,7 +817,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                 break;
             case 'f':
                 if (cfg->api_type == PERFTEST_ATOMIC) {
-                    LOG_ERROR("Use_flat_api feature NOT available on ATOMIC test.\n");
+                    PERFTEST_LOG_ERROR("Use_flat_api feature NOT available on ATOMIC test.\n");
                     return -1;
                 }
                 cfg->use_flat_api = true;
@@ -827,24 +827,24 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                 break;
             case 'I':
                 if (cfg->api_type == PERFTEST_READ || cfg->api_type == PERFTEST_ATOMIC) {
-                    LOG_ERROR("Warning: Inline feature not available for READ/ATOMIC.\n");
+                    PERFTEST_LOG_WARN("Warning: Inline feature not available for READ/ATOMIC.\n");
                 }
                 (void)ub_str_to_u32(optarg, &cfg->inline_size);
                 break;
             case 'j':
                 if (ub_str_to_bool(optarg, &cfg->share_jfr) != 0) {
-                    LOG_ERROR("Invalid parameter(share_jfr).\n");
+                    PERFTEST_LOG_ERROR("Invalid parameter(share_jfr).\n");
                     return -1;
                 }
                 break;
             case 'J':
                 (void)ub_str_to_u32(optarg, &cfg->jettys);
                 if (cfg->jettys == 0) {
-                    LOG_ERROR("Invalid parameter(jettys).\n");
+                    PERFTEST_LOG_ERROR("Invalid parameter(jettys).\n");
                     return -1;
                 }
                 if (cfg->type != PERFTEST_BW && cfg->jettys > 1) {
-                    LOG_ERROR("Multiple jettys only available on band width tests.\n");
+                    PERFTEST_LOG_ERROR("Multiple jettys only available on band width tests.\n");
                     return -1;
                 }
                 break;
@@ -858,7 +858,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case 'N':
                 cfg->no_peak = true;
                 if (cfg->type == PERFTEST_LAT) {
-                    LOG_ERROR("NoPeak only valid for BW tests\n");
+                    PERFTEST_LOG_ERROR("NoPeak only valid for BW tests\n");
                     return -1;
                 }
                 break;
@@ -873,7 +873,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                 break;
             case 'p':
                 if (ub_str_to_u32(optarg, &offset) != 0) {
-                    LOG_ERROR("Invalid trans_mode, it has been changed to URMA_TM_RM.\n");
+                    PERFTEST_LOG_ERROR("Invalid trans_mode, it has been changed to URMA_TM_RM.\n");
                     cfg->trans_mode = URMA_TM_RM;
                 } else {
                     cfg->trans_mode = (urma_transport_mode_t)(0x1U << offset);
@@ -903,7 +903,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case 'S':
                 cfg->server_ip = strdup(optarg);
                 if (cfg->server_ip == NULL) {
-                    LOG_ERROR("failed to allocate server ip memory.\n");
+                    PERFTEST_LOG_ERROR("failed to allocate server ip memory.\n");
                     return -1;
                 }
                 break;
@@ -936,7 +936,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case PERFTEST_OPT_RATE_LIMIT:
                 cfg->rate_limit = atof(optarg);
                 if (cfg->rate_limit <= 0) {
-                    LOG_ERROR(" Rate limit must be non-negative\n");
+                    PERFTEST_LOG_ERROR(" Rate limit must be non-negative\n");
                     return -1;
                 }
                 cfg->is_rate_limit = true;
@@ -949,7 +949,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                 } else if (strcmp("P", optarg) == 0) {
                     cfg->rate_units = PERFTEST_RATE_LIMIT_PS;
                 } else {
-                    LOG_ERROR(" Invalid rate limit units. Please use M, G or P\n");
+                    PERFTEST_LOG_ERROR(" Invalid rate limit units. Please use M, G or P\n");
                     return -1;
                 }
                 break;
@@ -993,7 +993,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                 break;
             case PERFTEST_OPT_ERROR_SUSPEND:
                 if (ub_str_to_bool(optarg, &cfg->error_suspend) != 0) {
-                    LOG_ERROR("Invalid parameter(error_suspend).\n");
+                    PERFTEST_LOG_ERROR("Invalid parameter(error_suspend).\n");
                     return -1;
                 }
                 break;
@@ -1060,7 +1060,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                     } else if (strcmp("ANY", optarg) == 0) {
                         cfg->huge_page = UB_HUGE_PAGE_SIZE_ANY;
                     } else {
-                        LOG_ERROR("Huge_page only support 2MB, 1GB and ANY\n");
+                        PERFTEST_LOG_ERROR("Huge_page only support 2MB, 1GB and ANY\n");
                         return -1;
                     }
                 }
@@ -1068,7 +1068,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case PERFTEST_OPT_PAGE_SIZE:
                 (void)ub_str_to_u64(optarg, &cfg->page_size);
                 if (cfg->page_size % 4096 != 0 || cfg->page_size == 0) {
-                    LOG_ERROR("Invalid page size.\n");
+                    PERFTEST_LOG_ERROR("Invalid page size.\n");
                     return -1;
                 }
                 break;
@@ -1105,7 +1105,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                 break;
             case PERFTEST_OPT_SL:
                 if (ub_str_to_u8(optarg, &cfg->sl) != 0 || cfg->sl > 0x0f) {
-                    LOG_ERROR("SL should be between 0 and 15.\n");
+                    PERFTEST_LOG_ERROR("SL should be between 0 and 15.\n");
                     return -1;
                 }
                 cfg->enable_sl = true;
@@ -1113,14 +1113,14 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case PERFTEST_OPT_BIND_IP:
                 cfg->bind_ip = strdup(optarg);
                 if (cfg->bind_ip == NULL) {
-                    LOG_ERROR("failed to allocate bind ip memory.\n");
+                    PERFTEST_LOG_ERROR("failed to allocate bind ip memory.\n");
                     return -1;
                 }
                 break;
             case PERFTEST_OPT_MGMT_ADDR:
                 cfg->mgmt_addr = strdup(optarg);
                 if (cfg->mgmt_addr == NULL) {
-                    LOG_ERROR("failed to allocate mgmt_addr memory.\n");
+                    PERFTEST_LOG_ERROR("failed to allocate mgmt_addr memory.\n");
                     return -1;
                 }
                 break;
@@ -1129,13 +1129,13 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                 break;
             case PERFTEST_OPT_SET_BW_UNIT:
                 if (parse_bw_unit(optarg, &cfg->bw_unit) != 0) {
-                    LOG_ERROR(" Invalid BW type. Please use KB, MB, GB, KiB, MiB or GiB\n");
+                    PERFTEST_LOG_ERROR(" Invalid BW type. Please use KB, MB, GB, KiB, MiB or GiB\n");
                     return -1;
                 }
                 break;
             case PERFTEST_OPT_V_ADDRESS:
                 if (optarg == NULL || *optarg == '\0') {
-                    LOG_ERROR("Invalid parameter(VA address).\n");
+                    PERFTEST_LOG_ERROR("Invalid parameter(VA address).\n");
                     return -1;
                 }
                 ret = parse_va(optarg, &cfg->v_address);
@@ -1166,11 +1166,11 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
 
     if (cfg->pair_flag == true) {
         cfg->jettys = cfg->pair_num;
-        LOG_ERROR("Warning: Multi-play multi-mode jettys must be pair_num\n");
+        PERFTEST_LOG_WARN("Warning: Multi-play multi-mode jettys must be pair_num\n");
     }
 
     if (check_cfg_range(cfg) != 0) {
-        LOG_ERROR("Failed to check config range.\n");
+        PERFTEST_LOG_ERROR("Failed to check config range.\n");
         return -1;
     }
     if (optind < argc - 1) {
@@ -1207,11 +1207,11 @@ static int check_time_type(perftest_config_t *cfg)
         return 0;
     }
     if (cfg->time_type.bs.iterations == 1 && (cfg->time_type.bs.duration == 1 || cfg->time_type.bs.infinite == 1)) {
-        LOG_ERROR("Time type conflict: %x.\n", cfg->time_type.value);
+        PERFTEST_LOG_ERROR("Time type conflict: %x.\n", cfg->time_type.value);
         return -1;
     }
     if (cfg->time_type.bs.duration == 1 && cfg->time_type.bs.infinite == 1) {
-        LOG_ERROR("Configure both duration and infinite, and the first and last results may be invalid.\n");
+        PERFTEST_LOG_ERROR("Configure both duration and infinite, and the first and last results may be invalid.\n");
     }
     return 0;
 }
@@ -1240,11 +1240,11 @@ static int calc_rate_limit_gap(perftest_config_t *cfg)
 
     cpu_mhz = get_cpu_mhz(cfg->cpu_freq_f);
     if (cpu_mhz <= 0.0) {
-        LOG_ERROR("Failed: couldn't acquire cpu frequency for rate limiter.\n");
+        PERFTEST_LOG_ERROR("Failed: couldn't acquire cpu frequency for rate limiter.\n");
         return -1;
     }
     if (rate_limit_pps < cfg->burst_size) {
-        LOG_ERROR("Failed: burst_size is too large.\n");
+        PERFTEST_LOG_ERROR("Failed: burst_size is too large.\n");
         return -1;
     }
     num_of_burst = rate_limit_pps / cfg->burst_size;
@@ -1270,19 +1270,19 @@ int check_local_cfg(perftest_config_t *cfg)
 
     size_t name_len = strnlen(cfg->dev_name, sizeof(cfg->dev_name));
     if (name_len == 0 || name_len == sizeof(cfg->dev_name)) {
-        LOG_ERROR("Missing or invalid device name.\n");
+        PERFTEST_LOG_ERROR("Missing or invalid device name.\n");
         return -1;
     }
 
     if (strstr(cfg->dev_name, "bonding_dev") != NULL) {
         if (cfg->bond_level != BONDP_BONDING_LEVEL_PORT && !cfg->use_ctp) {
-            LOG_ERROR("Invalid config: --bond_level iodie requires --ctp.\n");
+            PERFTEST_LOG_ERROR("Invalid config: --bond_level iodie requires --ctp.\n");
             return -1;
         }
     }
 
     if (cfg->priority != PERFTEST_INVALID_PRIORITY && cfg->priority > URMA_MAX_PRIORITY) {
-        LOG_ERROR("Invalid parameter(priority): %hhu, should be 0-15.\n", cfg->priority);
+        PERFTEST_LOG_ERROR("Invalid parameter(priority): %hhu, should be 0-15.\n", cfg->priority);
         return -1;
     }
 
@@ -1312,12 +1312,12 @@ int check_local_cfg(perftest_config_t *cfg)
     }
     if (cfg->share_jfr == true) {
         if (cfg->jettys < cfg->jettys_pre_jfr || cfg->jettys % cfg->jettys_pre_jfr != 0) {
-            LOG_ERROR("Number of jettys must be a multiple of jettys_pre_jfr.\n");
+            PERFTEST_LOG_ERROR("Number of jettys must be a multiple of jettys_pre_jfr.\n");
             exit(1);
         }
         if (!is_jfr_depth_valid(cfg)) {
-            LOG_ERROR("Using share jfr jfr_depth and iters should be greater than "
-                      "cfg->jettys_pre_jfr * jfr_post_list.\n");
+            PERFTEST_LOG_ERROR("Using share jfr jfr_depth and iters should be greater than "
+                               "cfg->jettys_pre_jfr * jfr_post_list.\n");
             exit(1);
         }
     }
@@ -1331,8 +1331,7 @@ int check_local_cfg(perftest_config_t *cfg)
         if (cfg->cq_mod == 0) {
             cfg->cq_mod = 1;
         } else if (cfg->cq_mod > 1) {
-            LOG_INFO("Warning: Large message requested and CQ moderation enabled\n");
-            LOG_INFO("Warning: It can lead to inaccurate results\n");
+            PERFTEST_LOG_WARN("Warning: Large messages with CQ moderation enabled may yield inaccurate results.\n");
         }
     }
 
@@ -1341,26 +1340,26 @@ int check_local_cfg(perftest_config_t *cfg)
     }
 
     if (cfg->tp_type != URMA_TRANSPORT_UB && cfg->token_policy != URMA_TOKEN_NONE) {
-        LOG_INFO("Warning: only UB can be configured token_policy.\n");
+        PERFTEST_LOG_WARN("Warning: only UB can be configured token_policy.\n");
     }
 
     if (cfg->mgmt_type == PERFTEST_MGMT_UB) {
         if (cfg->enable_ipv6) {
-            LOG_INFO("Warning: enable_ipv6 is only available for tcp management channel.\n");
+            PERFTEST_LOG_WARN("Warning: enable_ipv6 is only available for tcp management channel.\n");
             return -1;
         }
         if (cfg->bind_ip != NULL) {
-            LOG_ERROR("bind_ip is TCP-only and not supported in UB management mode.\n");
+            PERFTEST_LOG_ERROR("bind_ip is TCP-only and not supported in UB management mode.\n");
             return -1;
         }
         if (cfg->mgmt_addr == NULL) {
-            LOG_ERROR("--mgmt_addr <eid> is required in UB management mode (provides local EID for mgmt channel).\n");
+            PERFTEST_LOG_ERROR("--mgmt_addr <eid> is required in UB management mode (provides local EID for mgmt channel).\n");
             return -1;
         }
     }
 
     if (cfg->order_type > URMA_NO) {
-        LOG_ERROR("Only support 0 - 4 for order_type.\n");
+        PERFTEST_LOG_ERROR("Only support 0 - 4 for order_type.\n");
         exit(1);
     }
 
@@ -1373,7 +1372,7 @@ int check_local_cfg(perftest_config_t *cfg)
     }
 
     if (cfg->api_type == PERFTEST_ATOMIC && cfg->size != PERFTEST_DEF_ATOMIC_SIZE) {
-        LOG_ERROR("Message size should not be changed for Atomic tests.\n");
+        PERFTEST_LOG_ERROR("Message size should not be changed for Atomic tests.\n");
         exit(1);
     }
     if (cfg->size == 0 || cfg->sge_num == 0) {
@@ -1381,44 +1380,44 @@ int check_local_cfg(perftest_config_t *cfg)
         exit(1);
     }
     if (cfg->jfs_post_list == 0 || cfg->jfr_post_list == 0) {
-        LOG_ERROR("Invalid parameter with jfs_post_list: %u, jfr_post_list: %u.\n",
-                  cfg->jfs_post_list, cfg->jfr_post_list);
+        PERFTEST_LOG_ERROR("Invalid parameter with jfs_post_list: %u, jfr_post_list: %u.\n",
+                           cfg->jfs_post_list, cfg->jfr_post_list);
         exit(1);
     }
 
     if (cfg->jfs_post_list > 1) {
         if (cfg->time_type.bs.iterations == 1 &&
             (cfg->iters < cfg->jfs_post_list || (cfg->iters % cfg->jfs_post_list) != 0)) {
-            LOG_ERROR("Number of iterations must be a multiple of jfs post list size\n");
+            PERFTEST_LOG_ERROR("Number of iterations must be a multiple of jfs post list size\n");
             exit(1);
         }
 
         if (cfg->time_type.bs.iterations == 1 &&
             (cfg->type == PERFTEST_LAT && cfg->iters < cfg->jfs_post_list * PERFTEST_ITERS_MIN)) {
-            LOG_ERROR("Number of iterations must be at least 5 times of jfs post list size in LAT tests\n");
+            PERFTEST_LOG_ERROR("Number of iterations must be at least 5 times of jfs post list size in LAT tests\n");
             exit(1);
         }
 
         if (cfg->jfs_post_list > cfg->jfs_depth) {
-            LOG_ERROR("jfs depth must be greater than jfs_post_list.\n");
+            PERFTEST_LOG_ERROR("jfs depth must be greater than jfs_post_list.\n");
             exit(1);
         }
 
         if (cfg->cq_mod == 0) {
             cfg->cq_mod = cfg->jfs_post_list;
-            LOG_INFO("JFS post List requested - CQ moderation will be the size of the post list\n");
+            PERFTEST_LOG_INFO("JFS post List requested - CQ moderation will be the size of the post list\n");
         } else if (cfg->jfs_post_list < cfg->cq_mod || (cfg->jfs_post_list % cfg->cq_mod) != 0) {
-            LOG_ERROR("JFS post list size must be a multiple of CQ moderation\n");
+            PERFTEST_LOG_ERROR("JFS post list size must be a multiple of CQ moderation\n");
             exit(1);
         }
 
         if (cfg->type == PERFTEST_LAT && cfg->use_flat_api) {
-            LOG_ERROR("JFS post List must be 1 when use flat api.\n");
+            PERFTEST_LOG_ERROR("JFS post List must be 1 when use flat api.\n");
             exit(1);
         }
     } else {
         if (cfg->type == PERFTEST_LAT && cfg->cmd != PERFTEST_SEND_LAT) {
-            LOG_INFO("Warning: cq_mod should set to 1 in READ/WRITE/ATOMIC_LAT test\n");
+            PERFTEST_LOG_WARN("Warning: cq_mod should set to 1 in READ/WRITE/ATOMIC_LAT test\n");
             cfg->cq_mod = 1;
         }
     }
@@ -1427,11 +1426,11 @@ int check_local_cfg(perftest_config_t *cfg)
         if (cfg->type == PERFTEST_BW || cfg->cmd == PERFTEST_SEND_LAT) {
             if (cfg->time_type.bs.iterations == 1 &&
                 (cfg->iters < cfg->jfr_post_list || (cfg->iters % cfg->jfr_post_list) != 0)) {
-                LOG_ERROR("Number of iterations must be a multiple of jfr post list size\n");
+                PERFTEST_LOG_ERROR("Number of iterations must be a multiple of jfr post list size\n");
                 exit(1);
             }
         } else {
-            LOG_ERROR("jfr post list is supported in BW tests and SEND_LAT tests only\n");
+            PERFTEST_LOG_ERROR("jfr post list is supported in BW tests and SEND_LAT tests only\n");
             exit(1);
         }
     }
@@ -1444,12 +1443,12 @@ int check_local_cfg(perftest_config_t *cfg)
         cfg->no_peak = true;
 
         if (cfg->use_jfce == true) {
-            LOG_ERROR("Duration mode doesn't work with events.\n");
+            PERFTEST_LOG_ERROR("Duration mode doesn't work with events.\n");
             exit(1);
         }
 
         if (cfg->all) {
-            LOG_ERROR("Duration mode doesn't support running on all sizes.\n");
+            PERFTEST_LOG_ERROR("Duration mode doesn't support running on all sizes.\n");
             exit(1);
         }
     }
@@ -1470,7 +1469,7 @@ int check_local_cfg(perftest_config_t *cfg)
     }
 
     if (cfg->jetty_mode != PERFTEST_JETTY_SIMPLEX && cfg->use_flat_api) {
-        LOG_ERROR("use_flat_api is noly available in SIMPLEX mode, do not open it in other modes.\n");
+        PERFTEST_LOG_ERROR("use_flat_api is noly available in SIMPLEX mode, do not open it in other modes.\n");
         exit(1);
     }
 
@@ -1480,8 +1479,8 @@ int check_local_cfg(perftest_config_t *cfg)
             uint32_t corr_jfr_depth = (cfg->jfr_depth / cfg->jfr_post_list + 1) * cfg->jfr_post_list;
             cfg->jfr_depth = corr_jfr_depth;
             cfg->jfs_depth = corr_jfr_depth;
-            LOG_INFO("Warning: jfr_depth/jfs_depth should be multiple of jfr_post_list.\n");
-            LOG_INFO("jfr_depth/jfs_depth has been changed to %u.\n", corr_jfr_depth);
+            PERFTEST_LOG_WARN("Warning: jfr_depth/jfs_depth should be a multiple of jfr_post_list; changed to %u.\n",
+                              corr_jfr_depth);
         }
     }
 
@@ -1491,91 +1490,91 @@ int check_local_cfg(perftest_config_t *cfg)
         uint32_t jfr_mul = cfg->jfc_depth / cfg->jfr_depth;
         uint32_t jfs_mul = cfg->jfc_depth / cfg->jfs_depth;
         if (jfr_mul < PERFTEST_JFC_MUL_THRESHOLD || jfs_mul < PERFTEST_JFC_MUL_THRESHOLD) {
-            LOG_INFO("Warning: jfc_depth too SMALL, which may lead to urma_poll_jfc ERROR.\n");
+            PERFTEST_LOG_WARN("Warning: jfc_depth too SMALL, which may lead to urma_poll_jfc ERROR.\n");
         }
     }
 
     if (cfg->time_type.bs.infinite == 1) {
         cfg->no_peak = true;
         if (cfg->type == PERFTEST_LAT) {
-            LOG_ERROR("Infinite only supports BW test currently.\n");
+            PERFTEST_LOG_ERROR("Infinite only supports BW test currently.\n");
             exit(1);
         }
         if (cfg->all) {
-            LOG_ERROR("Infinite and All function conflict, please check and retry.\n");
+            PERFTEST_LOG_ERROR("Infinite and All function conflict, please check and retry.\n");
             exit(1);
         }
         if (cfg->time_type.bs.duration == 1) {
             if (cfg->duration <= cfg->inf_period) {
-                LOG_ERROR("Duration period should be larger than inf_period.\n");
+                PERFTEST_LOG_ERROR("Duration period should be larger than inf_period.\n");
                 exit(1);
             }
-            LOG_INFO("Info: Infinite with duration, period: %u, inf_period: %u.\n",
-                     cfg->duration, cfg->inf_period);
+            PERFTEST_LOG_INFO("Info: Infinite with duration, period: %u, inf_period: %u.\n",
+                              cfg->duration, cfg->inf_period);
         }
         if (cfg->bidirection == true && (cfg->api_type == PERFTEST_SEND ||
                                          (cfg->api_type == PERFTEST_WRITE && cfg->enable_imm == true))) {
-            LOG_ERROR("run_infinitely does not support SEND or WRITE_IMM "
-                      "Bidirectional BW test\n");
+            PERFTEST_LOG_ERROR("run_infinitely does not support SEND or WRITE_IMM "
+                               "Bidirectional BW test\n");
             exit(1);
         }
     }
 
     if (cfg->jfs_depth > (cfg->jfc_depth * cfg->cq_mod)) {
-        LOG_ERROR("Invalid config, try to decrease jfs depth or increase jfc depth.\n");
+        PERFTEST_LOG_ERROR("Invalid config, try to decrease jfs depth or increase jfc depth.\n");
         exit(1);
     }
     if (cfg->trans_mode == URMA_TM_UM && cfg->api_type != PERFTEST_SEND) {
-        LOG_ERROR("UM transport mode only supports SEND operation.\n");
+        PERFTEST_LOG_ERROR("UM transport mode only supports SEND operation.\n");
         exit(1);
     }
     if (cfg->trans_mode == URMA_TM_RC && cfg->jetty_mode == PERFTEST_JETTY_SIMPLEX) {
-        LOG_ERROR("RC transport mode does NOT support SIMPLEX jetty mode.\n");
+        PERFTEST_LOG_ERROR("RC transport mode does NOT support SIMPLEX jetty mode.\n");
         exit(1);
     }
     if (cfg->burst_size > 0 && cfg->is_rate_limit == false) {
-        LOG_ERROR("Can't enable burst mode when rate limiter is off\n");
+        PERFTEST_LOG_ERROR("Can't enable burst mode when rate limiter is off\n");
         exit(1);
     }
     if (cfg->burst_size == 0 && cfg->is_rate_limit == true) {
         cfg->burst_size = cfg->jfs_depth;
-        LOG_ERROR("Setting burst size to jfs depth = %u\n", cfg->jfs_depth);
+        PERFTEST_LOG_ERROR("Setting burst size to jfs depth = %u\n", cfg->jfs_depth);
     }
     if (cfg->is_rate_limit == true) {
         if (calc_rate_limit_gap(cfg) != 0) {
-            LOG_ERROR("Calculate rate limit gap failed.\n");
+            PERFTEST_LOG_ERROR("Calculate rate limit gap failed.\n");
             exit(1);
         }
         if (cfg->type != PERFTEST_BW || cfg->api_type == PERFTEST_ATOMIC ||
             (cfg->cmd == PERFTEST_SEND_BW && cfg->bidirection == true)) {
-            LOG_ERROR("Rate limiter cann't be executed on non-BW, ATOMIC or bidirectional SEND tests\n");
+            PERFTEST_LOG_ERROR("Rate limiter cann't be executed on non-BW, ATOMIC or bidirectional SEND tests\n");
             exit(1);
         }
     }
 
     if (cfg->enable_credit == true && (cfg->cmd != PERFTEST_SEND_BW)) {
-        LOG_ERROR("Credit takes effect only in SEND_BW test.\n");
+        PERFTEST_LOG_ERROR("Credit takes effect only in SEND_BW test.\n");
         exit(1);
     }
     if (cfg->enable_credit == true) {
         if (cfg->credit_notify_cnt == 0 || cfg->credit_notify_cnt > cfg->jfr_depth) {
             cfg->credit_notify_cnt = cfg->jfr_depth / PERFTEST_DEF_CREDIT_RATE;
-            LOG_ERROR("credit_notify_cnt out of range (1 ~ %u), change to %u.\n",
-                      cfg->jfr_depth, cfg->credit_notify_cnt);
+            PERFTEST_LOG_WARN("Warning: credit_notify_cnt out of range (1 ~ %u), change to %u.\n",
+                              cfg->jfr_depth, cfg->credit_notify_cnt);
         }
         if (cfg->credit_threshold == 0 || cfg->credit_threshold + cfg->jfs_post_list > cfg->jfr_depth) {
             cfg->credit_threshold = cfg->jfr_depth - (cfg->jfr_depth / PERFTEST_DEF_CREDIT_RATE);
-            LOG_ERROR("credit_threshold out of range (1 ~ %u), change to %u.\n",
-                      cfg->jfr_depth - cfg->jfs_post_list, cfg->credit_threshold);
+            PERFTEST_LOG_WARN("Warning: credit_threshold out of range (1 ~ %u), change to %u.\n",
+                              cfg->jfr_depth - cfg->jfs_post_list, cfg->credit_threshold);
         }
         if (cfg->trans_mode == URMA_TM_UM) {
-            LOG_ERROR("Credit DOES NOT take effect in UM trans_mode.\n");
+            PERFTEST_LOG_ERROR("Credit DOES NOT take effect in UM trans_mode.\n");
             exit(1);
         }
         if (cfg->enable_bond_mode && cfg->bond_mode != BONDP_BONDING_MODE_STANDALONE) {
-            LOG_ERROR("Warning: SEND with enable_credit on a bonding device in active-backup or "
-                      "load-balancing mode (current mode: %s) may exhaust credits and stall traffic.\n",
-                      g_bond_mode_str[cfg->bond_mode]);
+            PERFTEST_LOG_WARN("Warning: SEND with enable_credit on a bonding device in active-backup or "
+                              "load-balancing mode (current mode: %s) may exhaust credits and stall traffic.\n",
+                              g_bond_mode_str[cfg->bond_mode]);
         }
     }
 
@@ -1584,58 +1583,58 @@ int check_local_cfg(perftest_config_t *cfg)
             cfg->jfr_depth = PERFTEST_DEF_JFR_DEPTH_SEND;
         }
         if (cfg->api_type != PERFTEST_WRITE && cfg->api_type != PERFTEST_SEND) {
-            LOG_ERROR("immediate takes effect only in write or send test.\n");
+            PERFTEST_LOG_ERROR("immediate takes effect only in write or send test.\n");
             exit(1);
         }
     }
     if (cfg->enable_notify == true &&
         (cfg->api_type != PERFTEST_WRITE || cfg->enable_imm == true)) {
-        LOG_ERROR("notify takes effect only in write test, and conflicts with immediate.\n");
+        PERFTEST_LOG_ERROR("notify takes effect only in write test, and conflicts with immediate.\n");
         exit(1);
     }
     if (cfg->inf_period_ms != 0) {
         if (cfg->time_type.bs.infinite != 1) {
-            LOG_ERROR("inf_period_ms takes effect only in infinite mode.\n");
+            PERFTEST_LOG_ERROR("inf_period_ms takes effect only in infinite mode.\n");
             exit(1);
         }
         if (cfg->inf_period_ms < PERFTEST_DEF_INF_PERIOD_MS || cfg->inf_period_ms % PERFTEST_DEF_INF_PERIOD_MS != 0) {
-            LOG_ERROR("inf_period_ms must be a multiple of 50.\n");
+            PERFTEST_LOG_ERROR("inf_period_ms must be a multiple of 50.\n");
             exit(1);
         }
     } else {
         cfg->inf_period_ms = cfg->inf_period * PERFTEST_SEC_TO_MS;
     }
     if (cfg->enable_err_continue == true && cfg->type != PERFTEST_BW) {
-        LOG_ERROR("enable err continue takes effect only in bw test.\n");
+        PERFTEST_LOG_ERROR("enable err continue takes effect only in bw test.\n");
         exit(1);
     }
     if (cfg->enable_user_tp == true) {
         cfg->trans_mode = URMA_TM_RC;
         if (cfg->jetty_mode != PERFTEST_JETTY_DUPLEX) {
-            LOG_ERROR("enable_user_tp: wrong jetty_mode.\n");
+            PERFTEST_LOG_ERROR("enable_user_tp: wrong jetty_mode.\n");
             exit(1);
         }
     }
     if (cfg->size % cfg->sge_num != 0) {
-        LOG_ERROR("pkt size must be a multiple of sge_num.\n");
+        PERFTEST_LOG_ERROR("pkt size must be a multiple of sge_num.\n");
         exit(1);
     }
     if (cfg->pair_flag == true && cfg->seg_pre_jetty == false) {
-        LOG_ERROR("multiplayer mode, seg_pre_jetty must be true\n");
+        PERFTEST_LOG_ERROR("multiplayer mode, seg_pre_jetty must be true\n");
         exit(1);
     }
     if (cfg->pair_flag == true && cfg->type == PERFTEST_LAT) {
         cfg->jettys_pre_jfr = 1;
-        LOG_ERROR("multiplayer mode, jettys_pre_jfr must be 1.\n");
+        PERFTEST_LOG_ERROR("multiplayer mode, jettys_pre_jfr must be 1.\n");
     }
 
     if (cfg->tp_aware == false) {
         if (cfg->tp_reuse == true) {
-            LOG_ERROR("Warning: tp_reuse feature only work when set tp_aware.\n");
+            PERFTEST_LOG_WARN("Warning: tp_reuse feature only work when set tp_aware.\n");
         }
     }
     if (cfg->trans_mode == URMA_TM_UM && cfg->use_ctp) {
-        LOG_ERROR("UM transport mode is not recommended for ctp.\n");
+        PERFTEST_LOG_WARN("Warning: UM transport mode is not recommended for ctp.\n");
     }
     if (cfg->use_ctp) {
         cfg->use_utp = false;
@@ -1644,23 +1643,23 @@ int check_local_cfg(perftest_config_t *cfg)
     }
     if (cfg->api_type == PERFTEST_SEND) {
         if (!cfg->use_ctp && cfg->size > PERFTEST_TP_MAX_SEND_SIZE && !cfg->all) {
-            LOG_ERROR("Invalid size: %u with tp for send opcode, max size: %u.\n",
-                      cfg->size, PERFTEST_TP_MAX_SEND_SIZE);
+            PERFTEST_LOG_ERROR("Invalid size: %u with tp for send opcode, max size: %u.\n",
+                               cfg->size, PERFTEST_TP_MAX_SEND_SIZE);
             exit(1);
         }
         if (cfg->use_ctp && cfg->size > PERFTEST_CTP_MAX_SEND_SIZE && !cfg->all) {
-            LOG_ERROR("Invalid size: %u with ctp for send opcode, max size: %u.\n",
-                      cfg->size, PERFTEST_CTP_MAX_SEND_SIZE);
+            PERFTEST_LOG_ERROR("Invalid size: %u with ctp for send opcode, max size: %u.\n",
+                               cfg->size, PERFTEST_CTP_MAX_SEND_SIZE);
             exit(1);
         }
         if (!cfg->use_ctp && cfg->order > PERFTEST_TP_MAX_ORDER) {
-            LOG_ERROR("Invalid order: %u with tp for send opcode, max order: %u.\n",
-                      cfg->order, PERFTEST_TP_MAX_ORDER);
+            PERFTEST_LOG_ERROR("Invalid order: %u with tp for send opcode, max order: %u.\n",
+                               cfg->order, PERFTEST_TP_MAX_ORDER);
             exit(1);
         }
         if (cfg->use_ctp && cfg->order > PERFTEST_CTP_MAX_ORDER) {
-            LOG_ERROR("Invalid order: %u with for send opcode, max order: %u.\n",
-                      cfg->order, PERFTEST_CTP_MAX_ORDER);
+            PERFTEST_LOG_ERROR("Invalid order: %u with for send opcode, max order: %u.\n",
+                               cfg->order, PERFTEST_CTP_MAX_ORDER);
             exit(1);
         }
     }
@@ -1668,26 +1667,26 @@ int check_local_cfg(perftest_config_t *cfg)
     const int MIN_CQ_MOD_RATIO = 2;
     if ((cfg->iters % cfg->cq_mod != 0) && (cfg->cq_mod >= cfg->iters / MIN_CQ_MOD_RATIO) &&
         (cfg->bidirection) && (cfg->enable_credit)) {
-        LOG_ERROR("The cq_mod parameter must be divisible by iters and "
-                  "must be less than half of the iters parameter when "
-                  "bidirection and credit are enabled.\n");
+        PERFTEST_LOG_ERROR("The cq_mod parameter must be divisible by iters and "
+                           "must be less than half of the iters parameter when "
+                           "bidirection and credit are enabled.\n");
     }
 
     if (cfg->share_jfs && cfg->trans_mode == URMA_TM_RC) {
-        LOG_ERROR("share_jfs is incompatible with RC transport mode.\n");
+        PERFTEST_LOG_ERROR("share_jfs is incompatible with RC transport mode.\n");
         exit(1);
     }
     if (cfg->enable_random_size) {
         if (cfg->type == PERFTEST_LAT) {
-            LOG_ERROR("Random IO size, only for bw.\n");
+            PERFTEST_LOG_ERROR("Random IO size, only for bw.\n");
             exit(1);
         }
         if (cfg->sge_num != 1) {
-            LOG_ERROR("Random IO size, sge_num must be 1.\n");
+            PERFTEST_LOG_ERROR("Random IO size, sge_num must be 1.\n");
             exit(1);
         } else {
             if (cfg->max_size > cfg->size || cfg->min_size > cfg->max_size) {
-                LOG_ERROR("max_size must more than min_size\n");
+                PERFTEST_LOG_ERROR("max_size must more than min_size\n");
                 exit(1);
             }
         }
@@ -1702,118 +1701,118 @@ static int check_both_side_cfg(const perftest_config_t *local_cfg, const perftes
     }
 
     if (local_cfg->cmd != remote_cfg->cmd) {
-        LOG_ERROR("Config inconsistent[cmd],local: %s, remote: %s.\n",
-                  g_cmd[local_cfg->cmd].cmd, g_cmd[remote_cfg->cmd].cmd);
+        PERFTEST_LOG_ERROR("Config inconsistent[cmd],local: %s, remote: %s.\n",
+                           g_cmd[local_cfg->cmd].cmd, g_cmd[remote_cfg->cmd].cmd);
         return -1;
     }
 
     if (local_cfg->all != remote_cfg->all) {
-        LOG_ERROR("Config inconsistent[all],local: %s, remote: %s.\n",
-                  PERFTEST_BOOL_TO_STR(local_cfg->all), PERFTEST_BOOL_TO_STR(remote_cfg->all));
+        PERFTEST_LOG_ERROR("Config inconsistent[all],local: %s, remote: %s.\n",
+                           PERFTEST_BOOL_TO_STR(local_cfg->all), PERFTEST_BOOL_TO_STR(remote_cfg->all));
         return -1;
     }
 
     if (local_cfg->atomic_type != remote_cfg->atomic_type) {
-        LOG_ERROR("Config inconsistent[atomic_type],local: %s, remote: %s.\n",
-                  g_atomic_types_str[local_cfg->atomic_type], g_atomic_types_str[remote_cfg->atomic_type]);
+        PERFTEST_LOG_ERROR("Config inconsistent[atomic_type],local: %s, remote: %s.\n",
+                           g_atomic_types_str[local_cfg->atomic_type], g_atomic_types_str[remote_cfg->atomic_type]);
         return -1;
     }
 
     if (local_cfg->duration != remote_cfg->duration) {
-        LOG_ERROR("Config inconsistent[duration],local: %u, remote: %u.\n",
-                  local_cfg->duration, remote_cfg->duration);
+        PERFTEST_LOG_ERROR("Config inconsistent[duration],local: %u, remote: %u.\n",
+                           local_cfg->duration, remote_cfg->duration);
         return -1;
     }
 
     if (local_cfg->time_type.value != remote_cfg->time_type.value) {
-        LOG_ERROR("Config inconsistent[time_type],local: %u, remote: %u.\n",
-                  local_cfg->time_type.value, remote_cfg->time_type.value);
+        PERFTEST_LOG_ERROR("Config inconsistent[time_type],local: %u, remote: %u.\n",
+                           local_cfg->time_type.value, remote_cfg->time_type.value);
         return -1;
     }
 
     if (local_cfg->jettys != remote_cfg->jettys && local_cfg->pair_flag == false) {
-        LOG_ERROR("Config inconsistent[jettys],local: %u, remote: %u.\n",
-                  local_cfg->jettys, remote_cfg->jettys);
+        PERFTEST_LOG_ERROR("Config inconsistent[jettys],local: %u, remote: %u.\n",
+                           local_cfg->jettys, remote_cfg->jettys);
         return -1;
     }
 
     if (local_cfg->token_policy != remote_cfg->token_policy) {
-        LOG_ERROR("Config inconsistent[token_policy],local: %u, remote: %u.\n",
-                  local_cfg->token_policy, remote_cfg->token_policy);
+        PERFTEST_LOG_ERROR("Config inconsistent[token_policy],local: %u, remote: %u.\n",
+                           local_cfg->token_policy, remote_cfg->token_policy);
         return -1;
     }
 
     if (local_cfg->iters != remote_cfg->iters) {
-        LOG_ERROR("Config inconsistent[iters],local: %lu, remote: %lu.\n",
-                  local_cfg->iters, remote_cfg->iters);
+        PERFTEST_LOG_ERROR("Config inconsistent[iters],local: %lu, remote: %lu.\n",
+                           local_cfg->iters, remote_cfg->iters);
         return -1;
     }
 
     if (local_cfg->jetty_mode != remote_cfg->jetty_mode) {
-        LOG_ERROR("Config inconsistent[jetty_mode],local: %s, remote: %s.\n",
-                  g_jetty_mode_str[local_cfg->jetty_mode], g_jetty_mode_str[remote_cfg->jetty_mode]);
+        PERFTEST_LOG_ERROR("Config inconsistent[jetty_mode],local: %s, remote: %s.\n",
+                           g_jetty_mode_str[local_cfg->jetty_mode], g_jetty_mode_str[remote_cfg->jetty_mode]);
         return -1;
     }
 
     if (local_cfg->size != remote_cfg->size) {
-        LOG_ERROR("Config inconsistent[size],local: %u, remote: %u.\n",
-                  local_cfg->size, remote_cfg->size);
+        PERFTEST_LOG_ERROR("Config inconsistent[size],local: %u, remote: %u.\n",
+                           local_cfg->size, remote_cfg->size);
         return -1;
     }
 
     if (local_cfg->trans_mode != remote_cfg->trans_mode) {
-        LOG_ERROR("Config inconsistent[trans_mode],local: %s, remote: %s.\n",
-                  g_trans_mode_str[local_cfg->trans_mode], g_trans_mode_str[remote_cfg->trans_mode]);
+        PERFTEST_LOG_ERROR("Config inconsistent[trans_mode],local: %s, remote: %s.\n",
+                           g_trans_mode_str[local_cfg->trans_mode], g_trans_mode_str[remote_cfg->trans_mode]);
         return -1;
     }
 
     if (local_cfg->use_flat_api != remote_cfg->use_flat_api) {
-        LOG_ERROR("Config inconsistent[use_flat_api],local: %s, remote: %s.\n",
-                  PERFTEST_BOOL_TO_STR(local_cfg->use_flat_api), PERFTEST_BOOL_TO_STR(remote_cfg->use_flat_api));
+        PERFTEST_LOG_ERROR("Config inconsistent[use_flat_api],local: %s, remote: %s.\n",
+                           PERFTEST_BOOL_TO_STR(local_cfg->use_flat_api), PERFTEST_BOOL_TO_STR(remote_cfg->use_flat_api));
         return -1;
     }
 
     if (local_cfg->order != remote_cfg->order) {
-        LOG_ERROR("Config inconsistent[order],local: %u, remote: %u.\n",
-                  local_cfg->order, remote_cfg->order);
+        PERFTEST_LOG_ERROR("Config inconsistent[order],local: %u, remote: %u.\n",
+                           local_cfg->order, remote_cfg->order);
         return -1;
     }
     if (local_cfg->enable_ipv6 != remote_cfg->enable_ipv6) {
-        LOG_ERROR("Config inconsistent[enable_ipv6].\n");
+        PERFTEST_LOG_ERROR("Config inconsistent[enable_ipv6].\n");
         return -1;
     }
     if (local_cfg->enable_credit != remote_cfg->enable_credit) {
-        LOG_ERROR("Config inconsistent[enable_credit].\n");
+        PERFTEST_LOG_ERROR("Config inconsistent[enable_credit].\n");
         return -1;
     }
     if (local_cfg->seg_pre_jetty != remote_cfg->seg_pre_jetty) {
-        LOG_ERROR("Config inconsistent[seg_pre_jetty], local: %d, remote: %d.\n",
-                  (int)local_cfg->seg_pre_jetty, (int)remote_cfg->seg_pre_jetty);
+        PERFTEST_LOG_ERROR("Config inconsistent[seg_pre_jetty], local: %d, remote: %d.\n",
+                           (int)local_cfg->seg_pre_jetty, (int)remote_cfg->seg_pre_jetty);
         return -1;
     }
     if (local_cfg->enable_imm != remote_cfg->enable_imm) {
-        LOG_ERROR("Config inconsistent[enable_imm].\n");
+        PERFTEST_LOG_ERROR("Config inconsistent[enable_imm].\n");
         return -1;
     }
     if (local_cfg->inf_period_ms != remote_cfg->inf_period_ms) {
-        LOG_ERROR("Config inconsistent[inf_period_ms].\n");
+        PERFTEST_LOG_ERROR("Config inconsistent[inf_period_ms].\n");
         return -1;
     }
     if (local_cfg->enable_err_continue != remote_cfg->enable_err_continue) {
-        LOG_ERROR("Config inconsistent[enable_err_continue].\n");
+        PERFTEST_LOG_ERROR("Config inconsistent[enable_err_continue].\n");
         return -1;
     }
     if (local_cfg->enable_user_tp != remote_cfg->enable_user_tp) {
-        LOG_ERROR("Config inconsistent[enable_user_tp].\n");
+        PERFTEST_LOG_ERROR("Config inconsistent[enable_user_tp].\n");
         return -1;
     }
     if (local_cfg->sge_num != remote_cfg->sge_num) {
-        LOG_ERROR("Config inconsistent[sge_num].\n");
+        PERFTEST_LOG_ERROR("Config inconsistent[sge_num].\n");
         return -1;
     }
 
     if (local_cfg->write_dirty_period != remote_cfg->write_dirty_period) {
-        LOG_ERROR("Config inconsistent[write_dirty_period].\n");
+        PERFTEST_LOG_ERROR("Config inconsistent[write_dirty_period].\n");
         return -1;
     }
     return 0;
@@ -1827,13 +1826,13 @@ int check_remote_cfg(perftest_config_t *cfg)
     for (uint32_t i = 0; i < cfg->pair_num; i++) {
         int ret = sync_data(cfg, i, OFF_SET, (char *)cfg, (char *)&remote_cfg);
         if (ret != 0) {
-            LOG_ERROR("Failed to sync remote configuration, pair_num:%u, errno:%s.\n", i, strerror(errno));
+            PERFTEST_LOG_ERROR("Failed to sync remote configuration, pair_num:%u, errno:%s.\n", i, strerror(errno));
             return ret;
         }
 
         ret = check_both_side_cfg(cfg, &remote_cfg);
         if (ret != 0) {
-            LOG_ERROR("i: %u, Failed to check remote configuration.\n", i);
+            PERFTEST_LOG_ERROR("i: %u, Failed to check remote configuration.\n", i);
             return ret;
         }
     }

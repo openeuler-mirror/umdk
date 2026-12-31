@@ -88,12 +88,12 @@ static int poll_one_cqe(urma_jfc_t *jfc, urma_cr_t *cr, bool interruptible)
         }
         int n = urma_poll_jfc(jfc, 1, cr);
         if (n < 0) {
-            LOG_ERROR("Failed to poll jfc.\n");
+            PERFTEST_LOG_ERROR("Failed to poll jfc.\n");
             return -1;
         }
         if (n == 1) {
             if (cr->status != URMA_CR_SUCCESS) {
-                LOG_ERROR("mgmt CR status %d (s_r=%u).\n", (int)cr->status, cr->flag.bs.s_r);
+                PERFTEST_LOG_ERROR("mgmt CR status %d (s_r=%u).\n", (int)cr->status, cr->flag.bs.s_r);
                 return -1;
             }
             return 0;
@@ -128,25 +128,25 @@ static int ub_resolve_dev_and_eid_idx(const char *src_eid_str, urma_device_t **d
     bool found = false;
 
     if (urma_str_to_eid(src_eid_str, &src_eid) != 0) {
-        LOG_ERROR("Failed to parse src eid: %s\n", src_eid_str);
+        PERFTEST_LOG_ERROR("Failed to parse src eid: %s\n", src_eid_str);
         return -1;
     }
 
     dev = urma_get_device_by_eid(src_eid, URMA_TRANSPORT_UB);
     if (dev == NULL) {
-        LOG_ERROR("Failed to find UB device for src eid: %s\n", src_eid_str);
+        PERFTEST_LOG_ERROR("Failed to find UB device for src eid: %s\n", src_eid_str);
         return -1;
     }
 
     /* Reject bonding (aggregation) devices: mgmt channel needs a bare UB device. */
     if (strncmp(dev->name, UB_MGMT_BONDING_DEV_PREFIX, UB_MGMT_BONDING_DEV_PREFIX_LEN) == 0) {
-        LOG_ERROR("UB mgmt channel does not support bonding device: %s\n", dev->name);
+        PERFTEST_LOG_ERROR("UB mgmt channel does not support bonding device: %s\n", dev->name);
         return -1;
     }
 
     eid_list = urma_get_eid_list(dev, &eid_cnt);
     if (eid_list == NULL) {
-        LOG_ERROR("Failed to get eid list from device: %s\n", dev->name);
+        PERFTEST_LOG_ERROR("Failed to get eid list from device: %s\n", dev->name);
         return -1;
     }
     for (i = 0; i < eid_cnt; i++) {
@@ -158,7 +158,7 @@ static int ub_resolve_dev_and_eid_idx(const char *src_eid_str, urma_device_t **d
     }
     urma_free_eid_list(eid_list);
     if (!found) {
-        LOG_ERROR("Src eid not found in device eid list: dev=%s, eid=%s\n", dev->name, src_eid_str);
+        PERFTEST_LOG_ERROR("Src eid not found in device eid list: dev=%s, eid=%s\n", dev->name, src_eid_str);
         return -1;
     }
 
@@ -199,7 +199,7 @@ static int ub_create_local_resources(const comm_ub_cfg_t *cfg, ub_mgmt_ctx_t **c
 
     urma_ctx = urma_create_context(dev, eid_idx);
     if (urma_ctx == NULL) {
-        LOG_ERROR("Failed to create urma context.\n");
+        PERFTEST_LOG_ERROR("Failed to create urma context.\n");
         return -1;
     }
 
@@ -210,7 +210,7 @@ static int ub_create_local_resources(const comm_ub_cfg_t *cfg, ub_mgmt_ctx_t **c
     /* urma_create_jfc (not alloc_jfc) initializes the CQ buffer; alloc_jfc leaves it NULL. */
     jfc = urma_create_jfc(urma_ctx, &jfc_cfg);
     if (jfc == NULL) {
-        LOG_ERROR("Failed to create mgmt jfc.\n");
+        PERFTEST_LOG_ERROR("Failed to create mgmt jfc.\n");
         goto delete_ctx;
     }
 
@@ -219,7 +219,7 @@ static int ub_create_local_resources(const comm_ub_cfg_t *cfg, ub_mgmt_ctx_t **c
     recv_bufs = (char *)memalign(UB_MGMT_SEG_ALIGN, UB_MGMT_MSG_MAX_SIZE * UB_MGMT_RQ_DEPTH);
     recv_buf_hs = (char *)memalign(UB_MGMT_SEG_ALIGN, UB_MGMT_MSG_MAX_SIZE);
     if (send_buf == NULL || probe_buf == NULL || recv_bufs == NULL || recv_buf_hs == NULL) {
-        LOG_ERROR("Failed to alloc mgmt buffers.\n");
+        PERFTEST_LOG_ERROR("Failed to alloc mgmt buffers.\n");
         goto free_jfc;
     }
     memset(send_buf, 0, UB_MGMT_MSG_MAX_SIZE);
@@ -238,14 +238,14 @@ static int ub_create_local_resources(const comm_ub_cfg_t *cfg, ub_mgmt_ctx_t **c
     seg_cfg.va = (uint64_t)send_buf;
     tseg_send = urma_register_seg(urma_ctx, &seg_cfg);
     if (tseg_send == NULL) {
-        LOG_ERROR("Failed to register mgmt send seg.\n");
+        PERFTEST_LOG_ERROR("Failed to register mgmt send seg.\n");
         goto free_bufs;
     }
 
     seg_cfg.va = (uint64_t)probe_buf;
     tseg_probe = urma_register_seg(urma_ctx, &seg_cfg);
     if (tseg_probe == NULL) {
-        LOG_ERROR("Failed to register mgmt recv seg.\n");
+        PERFTEST_LOG_ERROR("Failed to register mgmt recv seg.\n");
         goto unregister_send;
     }
 
@@ -255,7 +255,7 @@ static int ub_create_local_resources(const comm_ub_cfg_t *cfg, ub_mgmt_ctx_t **c
     seg_cfg.va = (uint64_t)recv_bufs;
     tseg_recvs = urma_register_seg(urma_ctx, &seg_cfg);
     if (tseg_recvs == NULL) {
-        LOG_ERROR("Failed to register mgmt recv ring seg.\n");
+        PERFTEST_LOG_ERROR("Failed to register mgmt recv ring seg.\n");
         goto unregister_recv;
     }
     seg_cfg.len = UB_MGMT_MSG_MAX_SIZE;
@@ -265,7 +265,7 @@ static int ub_create_local_resources(const comm_ub_cfg_t *cfg, ub_mgmt_ctx_t **c
     seg_cfg.va = (uint64_t)recv_buf_hs;
     tseg_recv_hs = urma_register_seg(urma_ctx, &seg_cfg);
     if (tseg_recv_hs == NULL) {
-        LOG_ERROR("Failed to register mgmt handshake recv seg.\n");
+        PERFTEST_LOG_ERROR("Failed to register mgmt handshake recv seg.\n");
         goto unregister_recvs;
     }
 
@@ -295,13 +295,13 @@ static int ub_create_local_resources(const comm_ub_cfg_t *cfg, ub_mgmt_ctx_t **c
      * here, then attach it to the mgmt jetty via jetty_cfg.shared.jfr. */
     jfr = urma_create_jfr(urma_ctx, &jfr_cfg);
     if (jfr == NULL) {
-        LOG_ERROR("Failed to create mgmt shared jfr.\n");
+        PERFTEST_LOG_ERROR("Failed to create mgmt shared jfr.\n");
         goto unregister_recv_hs;
     }
 
     ctx = (ub_mgmt_ctx_t *)calloc(1, sizeof(ub_mgmt_ctx_t));
     if (ctx == NULL) {
-        LOG_ERROR("Failed to alloc mgmt ctx.\n");
+        PERFTEST_LOG_ERROR("Failed to alloc mgmt ctx.\n");
         goto delete_jfr;
     }
     ctx->urma_ctx = urma_ctx;
@@ -335,7 +335,7 @@ static int ub_create_local_resources(const comm_ub_cfg_t *cfg, ub_mgmt_ctx_t **c
 
     ctx->pair.jetty = urma_create_jetty(urma_ctx, &jetty_cfg);
     if (ctx->pair.jetty == NULL) {
-        LOG_ERROR("Failed to create mgmt jetty.\n");
+        PERFTEST_LOG_ERROR("Failed to create mgmt jetty.\n");
         goto free_ctx;
     }
     ctx->pair.tjetty = NULL;
@@ -381,8 +381,8 @@ static int ub_server_handshake(ub_mgmt_ctx_t *ctx)
     urma_cr_t cr = {0};
     urma_rjetty_t rjetty = {0};
 
-    LOG_INFO(PERFTEST_RESULT_LINE);
-    LOG_INFO("                           Waiting for client to connect...\n");
+    PERFTEST_LOG_INFO(PERFTEST_RESULT_LINE);
+    PERFTEST_LOG_INFO("                           Waiting for client to connect...\n");
 
     /* WQE[0]: handshake recv (1B). */
     sge.addr = (uint64_t)ctx->recv_buf_hs;
@@ -393,14 +393,14 @@ static int ub_server_handshake(ub_mgmt_ctx_t *ctx)
     wr.user_ctx = 0;
     wr.next = NULL;
     if (urma_post_jetty_recv_wr(ctx->pair.jetty, &wr, &bad) != URMA_SUCCESS) {
-        LOG_ERROR("Failed to post handshake recv.\n");
+        PERFTEST_LOG_ERROR("Failed to post handshake recv.\n");
         return -1;
     }
 
     /* Pre-post RQ_DEPTH data recvs so RQ always has spare WQEs. */
     for (int i = 0; i < UB_MGMT_RQ_DEPTH; i++) {
         if (ub_post_one_recv(ctx, i) != 0) {
-            LOG_ERROR("Failed to pre-post data recv slot %d.\n", i);
+            PERFTEST_LOG_ERROR("Failed to pre-post data recv slot %d.\n", i);
             return -1;
         }
     }
@@ -413,7 +413,7 @@ static int ub_server_handshake(ub_mgmt_ctx_t *ctx)
     fill_rjetty(cr.remote_id.eid, cr.remote_id.id, &rjetty);
     ctx->pair.tjetty = urma_import_jetty(ctx->urma_ctx, &rjetty, &g_ub_mgmt_token);
     if (ctx->pair.tjetty == NULL) {
-        LOG_ERROR("Failed to import peer mgmt jetty (handshake).\n");
+        PERFTEST_LOG_ERROR("Failed to import peer mgmt jetty (handshake).\n");
         return -1;
     }
     return 0;
@@ -430,14 +430,14 @@ static int ub_client_handshake(ub_mgmt_ctx_t *ctx, const char *peer_eid_str, uin
     urma_cr_t cr = {0};
 
     if (urma_str_to_eid(peer_eid_str, &peer_eid) != 0) {
-        LOG_ERROR("Failed to parse peer eid: %s\n", peer_eid_str);
+        PERFTEST_LOG_ERROR("Failed to parse peer eid: %s\n", peer_eid_str);
         return -1;
     }
 
     fill_rjetty(peer_eid, peer_jetty_id, &rjetty);
     ctx->pair.tjetty = urma_import_jetty(ctx->urma_ctx, &rjetty, &g_ub_mgmt_token);
     if (ctx->pair.tjetty == NULL) {
-        LOG_ERROR("Failed to import peer mgmt jetty.\n");
+        PERFTEST_LOG_ERROR("Failed to import peer mgmt jetty.\n");
         return -1;
     }
 
@@ -456,7 +456,7 @@ static int ub_client_handshake(ub_mgmt_ctx_t *ctx, const char *peer_eid_str, uin
     wr.next = NULL;
 
     if (urma_post_jetty_send_wr(ctx->pair.jetty, &wr, &bad) != URMA_SUCCESS) {
-        LOG_ERROR("Failed to post handshake send.\n");
+        PERFTEST_LOG_ERROR("Failed to post handshake send.\n");
         return -1;
     }
 
@@ -477,27 +477,27 @@ int ub_establish_connection(const comm_ub_cfg_t *cfg)
     }
 
     if (cfg->src_eid == NULL || cfg->src_eid[0] == '\0') {
-        LOG_ERROR("Invalid mgmt ub cfg: src_eid missing.\n");
+        PERFTEST_LOG_ERROR("Invalid mgmt ub cfg: src_eid missing.\n");
         return -EINVAL;
     }
     if (cfg->dst_eid != NULL && cfg->dst_eid[0] == '\0') {
-        LOG_ERROR("Invalid mgmt ub cfg: empty dst_eid.\n");
+        PERFTEST_LOG_ERROR("Invalid mgmt ub cfg: empty dst_eid.\n");
         return -EINVAL;
     }
     if (g_ub_ctx != NULL) {
-        LOG_ERROR("mgmt ub ctx already initialized.\n");
+        PERFTEST_LOG_ERROR("mgmt ub ctx already initialized.\n");
         return -EEXIST;
     }
 
     if (cfg->dst_eid == NULL && cfg->dst_jetty_id == 0) {
-        LOG_ERROR("UB mgmt server requires -P for jetty id.\n");
+        PERFTEST_LOG_ERROR("UB mgmt server requires -P for jetty id.\n");
         return -EINVAL;
     }
 
     /* The management channel holds its own reference until close or rollback. */
     status = urma_init(&init_attr);
     if (status != URMA_SUCCESS) {
-        LOG_ERROR("Failed to urma_init for mgmt channel, status: %d.\n", (int)status);
+        PERFTEST_LOG_ERROR("Failed to urma_init for mgmt channel, status: %d.\n", (int)status);
         return -1;
     }
 
@@ -519,7 +519,7 @@ int ub_establish_connection(const comm_ub_cfg_t *cfg)
     if (!ctx->is_server) {
         for (int i = 0; i < UB_MGMT_RQ_DEPTH; i++) {
             if (ub_post_one_recv(ctx, i) != 0) {
-                LOG_ERROR("Failed to pre-post mgmt recv slot %d.\n", i);
+                PERFTEST_LOG_ERROR("Failed to pre-post mgmt recv slot %d.\n", i);
                 goto rollback_handshake;
             }
         }
@@ -609,7 +609,7 @@ void ub_close_connection(void)
     g_ub_ctx = NULL;
     urma_status_t status = urma_uninit();
     if (status != URMA_SUCCESS) {
-        LOG_ERROR("Failed to uninit urma for mgmt channel, status: %d.\n", (int)status);
+        PERFTEST_LOG_ERROR("Failed to uninit urma for mgmt channel, status: %d.\n", (int)status);
     }
 }
 
@@ -628,7 +628,7 @@ int ub_sync_data(uint32_t index, int size, char *local_data, char *remote_data)
 
     if (g_ub_ctx == NULL || size <= 0 || size > UB_MGMT_MSG_MAX_SIZE ||
         local_data == NULL || remote_data == NULL) {
-        LOG_ERROR("Invalid ub_sync_data args: ctx=%p, size=%d\n", (void *)g_ub_ctx, size);
+        PERFTEST_LOG_ERROR("Invalid ub_sync_data args: ctx=%p, size=%d\n", (void *)g_ub_ctx, size);
         return -EINVAL;
     }
 
@@ -654,7 +654,7 @@ int ub_sync_data(uint32_t index, int size, char *local_data, char *remote_data)
     send_wr.send.imm_data = 0;
     send_wr.next = NULL;
     if (urma_post_jetty_send_wr(g_ub_ctx->pair.jetty, &send_wr, &send_bad) != URMA_SUCCESS) {
-        LOG_ERROR("Failed to post mgmt send wr.\n");
+        PERFTEST_LOG_ERROR("Failed to post mgmt send wr.\n");
         return -1;
     }
 
@@ -669,14 +669,14 @@ int ub_sync_data(uint32_t index, int size, char *local_data, char *remote_data)
         }
         int n = urma_poll_jfc(g_ub_ctx->jfc, 1, &cr);
         if (n < 0) {
-            LOG_ERROR("Failed to poll jfc.\n");
+            PERFTEST_LOG_ERROR("Failed to poll jfc.\n");
             return -1;
         }
         if (n != 1) {
             continue;
         }
         if (cr.status != URMA_CR_SUCCESS) {
-            LOG_ERROR("mgmt CR status %d (s_r=%u).\n", (int)cr.status, cr.flag.bs.s_r);
+            PERFTEST_LOG_ERROR("mgmt CR status %d (s_r=%u).\n", (int)cr.status, cr.flag.bs.s_r);
             return -1;
         }
         if (cr.flag.bs.s_r == 1) { /* recv CQE */
@@ -697,7 +697,7 @@ int ub_sync_data(uint32_t index, int size, char *local_data, char *remote_data)
     char *consumed_buf = g_ub_ctx->recv_bufs + consumed_buf_idx * UB_MGMT_MSG_MAX_SIZE;
     (void)memcpy(remote_data, consumed_buf, (size_t)size);
     if (ub_post_one_recv(g_ub_ctx, consumed_buf_idx) != 0) {
-        LOG_ERROR("Failed to refill mgmt recv (buf=%d).\n", consumed_buf_idx);
+        PERFTEST_LOG_ERROR("Failed to refill mgmt recv (buf=%d).\n", consumed_buf_idx);
         return -1;
     }
     return 0;
@@ -710,12 +710,12 @@ int ub_sync_time(uint32_t index, const char *tag)
     int ret;
 
     if (tag == NULL) {
-        LOG_ERROR("Invalid parameter: tag is nullptr.\n");
+        PERFTEST_LOG_ERROR("Invalid parameter: tag is nullptr.\n");
         return -EINVAL;
     }
     len = (int)strlen(tag);
     if (len >= UB_MGMT_MSG_MAX_SIZE) {
-        LOG_ERROR("sync_time tag too long: %d.\n", len);
+        PERFTEST_LOG_ERROR("sync_time tag too long: %d.\n", len);
         return -EINVAL;
     }
     b = (char *)calloc(1, (size_t)len + 1);
@@ -724,14 +724,14 @@ int ub_sync_time(uint32_t index, const char *tag)
     }
     ret = ub_sync_data(index, len, (char *)tag, b);
     if (ret != 0) {
-        LOG_ERROR("sync_time ub error, tag: %s, ret: %d.\n", tag, ret);
+        PERFTEST_LOG_ERROR("sync_time ub error, tag: %s, ret: %d.\n", tag, ret);
         free(b);
         return ret;
     }
     ret = (memcmp(tag, b, (size_t)len) == 0) ? 0 : -1;
     if (ret != 0) {
         b[len] = '\0';
-        LOG_ERROR("sync_time ub mismatch: %s != %s.\n", tag, b);
+        PERFTEST_LOG_ERROR("sync_time ub mismatch: %s != %s.\n", tag, b);
     }
     free(b);
     return ret;
@@ -766,7 +766,7 @@ ssize_t ub_comm_send(uint32_t index, const void *buf, size_t size)
     wr.next = NULL;
 
     if (urma_post_jetty_send_wr(g_ub_ctx->pair.jetty, &wr, &bad) != URMA_SUCCESS) {
-        LOG_ERROR("Failed to post comm_send wr.\n");
+        PERFTEST_LOG_ERROR("Failed to post comm_send wr.\n");
         return -1;
     }
 
@@ -793,7 +793,7 @@ ssize_t ub_comm_recv(uint32_t index, void *buf, size_t size)
      * perftest's comm_recv is only for 1B PERFTEST_EXIT_CMD. */
     if (g_ub_ctx->pair.have_pending_data) {
         if (size > 1) {
-            LOG_ERROR("comm_recv: size=%zu but pending probe data is 1B only.\n", size);
+            PERFTEST_LOG_ERROR("comm_recv: size=%zu but pending probe data is 1B only.\n", size);
             return -EINVAL;
         }
         (void)memcpy(buf, g_ub_ctx->probe_buf, 1);
@@ -811,7 +811,7 @@ ssize_t ub_comm_recv(uint32_t index, void *buf, size_t size)
         wr.src.num_sge = 1;
         wr.next = NULL;
         if (urma_post_jetty_recv_wr(g_ub_ctx->pair.jetty, &wr, &bad) != URMA_SUCCESS) {
-            LOG_ERROR("Failed to post comm_recv wr.\n");
+            PERFTEST_LOG_ERROR("Failed to post comm_recv wr.\n");
             return -1;
         }
     } else {
@@ -865,7 +865,7 @@ int ub_comm_poll(uint32_t index, int timeout_ms)
         wr.src.num_sge = 1;
         wr.next = NULL;
         if (urma_post_jetty_recv_wr(g_ub_ctx->pair.jetty, &wr, &bad) != URMA_SUCCESS) {
-            LOG_ERROR("Failed to post comm_poll probe recv.\n");
+            PERFTEST_LOG_ERROR("Failed to post comm_poll probe recv.\n");
             errno = EIO;
             return -1;
         }
@@ -881,13 +881,13 @@ int ub_comm_poll(uint32_t index, int timeout_ms)
         urma_cr_t cr = {0};
         int n = urma_poll_jfc(g_ub_ctx->jfc, 1, &cr);
         if (n < 0) {
-            LOG_ERROR("Failed to poll jfc in comm_poll.\n");
+            PERFTEST_LOG_ERROR("Failed to poll jfc in comm_poll.\n");
             errno = EIO;
             return -1;
         }
         if (n == 1) {
             if (cr.status != URMA_CR_SUCCESS) {
-                LOG_ERROR("comm_poll CR status %d.\n", (int)cr.status);
+                PERFTEST_LOG_ERROR("comm_poll CR status %d.\n", (int)cr.status);
                 errno = EIO;
                 return -1;
             }
