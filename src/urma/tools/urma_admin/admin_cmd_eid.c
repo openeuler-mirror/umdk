@@ -8,7 +8,6 @@
  * History: 2025-12-26   create file
  */
 
-#include <netlink/genl/genl.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -18,66 +17,105 @@
 
 #include "admin_cmd.h"
 
+static int admin_eid_put_args(struct nl_msg *msg, const void *data, uint32_t len)
+{
+    int ret;
+
+    if ((ret = admin_nl_put_u32(msg, UBCORE_HDR_ARGS_LEN, len)) != 0 ||
+        (ret = admin_nl_put_u64(msg, UBCORE_HDR_ARGS_ADDR, (uint64_t)(uintptr_t)data)) != 0) {
+        return ret;
+    }
+    return 0;
+}
+
+static int admin_eid_mode_prepare(struct nl_msg *msg, const void *data)
+{
+    return admin_eid_put_args(msg, data, sizeof(admin_core_cmd_set_eid_mode_t));
+}
+
 static int admin_nl_set_eid_mode(const char *dev_name, bool is_dynamic)
 {
     admin_core_cmd_set_eid_mode_t arg = {0};
     (void)memcpy(arg.in.dev_name, dev_name, URMA_ADMIN_MAX_DEV_NAME);
     arg.in.eid_mode = is_dynamic;
 
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_CMD_SET_EID_MODE, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
+    return admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_CMD_SET_EID_MODE, admin_eid_mode_prepare, &arg);
+}
+
+typedef struct admin_eid_ns_args {
+    const char *dev_name;
+    uint16_t eid_idx;
+    int ns_fd;
+} admin_eid_ns_args_t;
+
+static int admin_eid_ns_prepare(struct nl_msg *msg, const void *data)
+{
+    const admin_eid_ns_args_t *arg = data;
+    int ret;
+
+    if ((ret = admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, arg->dev_name)) != 0 ||
+        (ret = admin_nl_put_u16(msg, UBCORE_ATTR_EID_IDX, arg->eid_idx)) != 0 ||
+        (ret = admin_nl_put_u32(msg, UBCORE_ATTR_NS_FD, (uint32_t)arg->ns_fd)) != 0) {
+        return ret;
     }
-
-    admin_nl_put_u32(msg, UBCORE_HDR_ARGS_LEN, (uint32_t)sizeof(admin_core_cmd_set_eid_mode_t));
-    admin_nl_put_u64(msg, UBCORE_HDR_ARGS_ADDR, (uint64_t)(uintptr_t)&arg);
-
-    int ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-    return ret;
+    return 0;
 }
 
 int admin_nl_set_eid_ns(const char *dev_name, uint32_t eid_idx, int ns_fd)
 {
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_SET_DEV_EID_NS, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
     if (eid_idx > UINT16_MAX) {
         return -EINVAL;
     }
-
-    admin_nl_put_string(msg, UBCORE_ATTR_DEV_NAME, dev_name);
-    admin_nl_put_u16(msg, UBCORE_ATTR_EID_IDX, (uint16_t)eid_idx);
-    admin_nl_put_u32(msg, UBCORE_ATTR_NS_FD, (uint32_t)ns_fd);
-
-    int ret = admin_nl_send_recv_msg_default(msg, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-    return ret;
+    const admin_eid_ns_args_t arg = { .dev_name = dev_name, .eid_idx = (uint16_t)eid_idx, .ns_fd = ns_fd };
+    return admin_nl_send_and_wait_ack(UBCORE_GENL, URMA_CORE_SET_DEV_EID_NS, admin_eid_ns_prepare, &arg);
 }
+
+typedef struct admin_eid_reply {
+    uint8_t cmd;
+    int32_t result;
+} admin_eid_reply_t;
 
 static int cb_update_eid_handler(struct nl_msg *msg, void *arg)
 {
-    struct nlmsghdr *hdr = nlmsg_hdr(msg);
-    struct genlmsghdr *genlhdr = genlmsg_hdr(hdr);
-    struct nlattr *attr_ptr = genlmsg_data(genlhdr);
-    int *ret = arg;
-
-    if (arg == NULL) {
-        return 0;
+    admin_eid_reply_t *reply = arg;
+    struct nlattr *head;
+    int len = admin_nl_get_attr_list(msg, &head);
+    if (len <= 0) {
+        return -EINVAL;
     }
 
-    *ret = nla_get_s32(attr_ptr);
-    if (*ret == 0) {
-        return 0;
-    } else if (*ret == 1) {
-        (void)usleep(1); // ret == 1 means in progress, genl will try again.
-    } else {
-        (void)printf("Failed to %s, invalid parameter.\n",
-                     (genlhdr->cmd == (int)URMA_CORE_CMD_ADD_EID) ? "add eid" : "del eid");
+    struct nlattr *attr = nla_find(head, len, UBCORE_UPDATE_EID_RET);
+    if (attr == NULL) {
+        /* Older kernels return the result first under a different attribute ID. */
+        attr = head;
+    }
+    if (nla_len(attr) != sizeof(reply->result)) {
+        return -EINVAL;
     }
 
-    return 0;
+    reply->result = nla_get_s32(attr);
+    if (reply->result == 1) {
+        /* The kernel will emit another record before NLMSG_DONE. */
+        reply->result = -EINPROGRESS;
+        (void)usleep(1);
+    } else if (reply->result != 0) {
+        (void)printf("Failed to %s, ret:%d.\n",
+                     reply->cmd == URMA_CORE_CMD_ADD_EID ? "add eid" : "del eid", reply->result);
+    }
+
+    return NL_OK;
+}
+
+static int admin_eid_update_prepare(struct nl_msg *msg, const void *data)
+{
+    return admin_eid_put_args(msg, data, sizeof(admin_core_cmd_update_eid_t));
+}
+
+static int nl_update_eid(uint8_t cmd, const admin_core_cmd_update_eid_t *arg)
+{
+    admin_eid_reply_t reply = { .cmd = cmd, .result = -ENODATA };
+    int ret = admin_nl_send_and_dump(UBCORE_GENL, cmd, admin_eid_update_prepare, arg, cb_update_eid_handler, &reply);
+    return ret != 0 ? ret : reply.result;
 }
 
 static int nl_add_eid(const admin_config_t *cfg)
@@ -85,23 +123,18 @@ static int nl_add_eid(const admin_config_t *cfg)
     admin_core_cmd_update_eid_t arg = {0};
     (void)memcpy(arg.in.dev_name, cfg->dev_name, URMA_ADMIN_MAX_DEV_NAME);
     arg.in.eid_index = cfg->idx;
-    if (strlen(cfg->ns) > 0 && (arg.in.ns_fd = admin_get_ns_fd(cfg->ns)) < 0) {
+    arg.in.ns_fd = -1;
+    bool has_ns = strlen(cfg->ns) > 0;
+    if (has_ns && (arg.in.ns_fd = admin_get_ns_fd(cfg->ns)) < 0) {
         (void)printf("set ns failed, ns %s.\n", cfg->ns);
         return -1;
     }
 
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_CMD_ADD_EID, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
+    int ret = nl_update_eid(URMA_CORE_CMD_ADD_EID, &arg);
+    if (has_ns) {
+        close(arg.in.ns_fd);
     }
-
-    admin_nl_put_u32(msg, UBCORE_HDR_ARGS_LEN, (uint32_t)sizeof(admin_core_cmd_update_eid_t));
-    admin_nl_put_u64(msg, UBCORE_HDR_ARGS_ADDR, (uint64_t)(uintptr_t)&arg);
-
-    int cb_ret = 0;
-    int ret = admin_nl_send_recv_msg(msg, cb_update_eid_handler, &cb_ret, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-    return (ret < 0) ? ret : cb_ret;
+    return ret;
 }
 
 static int nl_del_eid(const admin_config_t *cfg)
@@ -111,18 +144,7 @@ static int nl_del_eid(const admin_config_t *cfg)
     arg.in.eid_index = cfg->idx;
     arg.in.ns_fd = -1;
 
-    struct nl_msg *msg = admin_nl_alloc_msg(URMA_CORE_CMD_DEL_EID, 0, UBCORE_GENL);
-    if (msg == NULL) {
-        return -ENOMEM;
-    }
-
-    admin_nl_put_u32(msg, UBCORE_HDR_ARGS_LEN, (uint32_t)sizeof(admin_core_cmd_update_eid_t));
-    admin_nl_put_u64(msg, UBCORE_HDR_ARGS_ADDR, (uint64_t)(uintptr_t)&arg);
-
-    int cb_ret = 0;
-    int ret = admin_nl_send_recv_msg(msg, cb_update_eid_handler, &cb_ret, UBCORE_GENL);
-    admin_nl_free_msg(msg);
-    return (ret < 0) ? ret : cb_ret;
+    return nl_update_eid(URMA_CORE_CMD_DEL_EID, &arg);
 }
 
 static int cmd_eid_usage(admin_config_t *cfg)

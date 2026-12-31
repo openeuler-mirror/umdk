@@ -18,19 +18,12 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#include <netlink/genl/ctrl.h>
-#include <netlink/genl/genl.h>
-#include <netlink/msg.h>
-#include <netlink/netlink.h>
-#include <netlink/socket.h>
-
 #include "ub_util.h"
 #include "urma_cmd.h"
 #include "urma_types.h"
 
 #include "admin_file_ops.h"
 #include "admin_log.h"
-#include "admin_netlink.h"
 #include "admin_parameters.h"
 
 #include "admin_cmd.h"

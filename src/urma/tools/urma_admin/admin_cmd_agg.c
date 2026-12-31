@@ -269,10 +269,6 @@ static int admin_cmd_agg_expose(urma_eid_t *eid, int ns_fd)
         (void)printf("Failed to get EID sharing status, ret=%d.\n", ret);
         return ret;
     }
-    if (ctx.ret != 0) {
-        (void)printf("Failed to get EID sharing status, context_ret=%d.\n", ctx.ret);
-        return ctx.ret;
-    }
     if (ctx.eid_ns_mode) {
         (void)printf("EID sharing is enabled, skip setting EID namespace.\n");
     }
