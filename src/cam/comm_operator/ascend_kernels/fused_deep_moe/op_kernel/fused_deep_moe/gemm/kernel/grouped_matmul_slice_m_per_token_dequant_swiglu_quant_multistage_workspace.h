@@ -129,20 +129,17 @@ constexpr uint32_t AIV_CV_STATE_WORD = 1;
 constexpr uint32_t AIC_STATE_BASE_INTS = 15360 / sizeof(int32_t);
 constexpr uint32_t AIC_STATE_SLOT_INTS = 512 / sizeof(int32_t);
 constexpr uint32_t TOKEN_EXTRA_SPACE = 512;
-// A token travels in fixed 512B blocks, each holding 480B of payload and a 32B data-as-flag tail.
-// The tail is pre-filled once and never overwritten, so a block's flag becomes visible exactly when
-// that block's payload does: the flag rides in the same 512B transfer unit, it is not a separate
-// store afterwards. That is what lets the sender publish with a single DataCopy instead of a token
-// copy followed by a barrier and a scale/flag copy.
+// Full 512B blocks contain only INT8 data. Offset 480 holds the polling word.
+// The last block always contains the scale and an explicit nonzero marker.
 constexpr uint32_t SPLIT_BLOCK_SIZE = 512;
-constexpr uint32_t SPLIT_BLOCK_DATA_SIZE = 480;
-constexpr uint32_t SPLIT_BLOCK_FLAG_BYTES = SPLIT_BLOCK_SIZE - SPLIT_BLOCK_DATA_SIZE;  // 32
-constexpr uint32_t SPLIT_BLOCK_DATA_INTS = SPLIT_BLOCK_DATA_SIZE / sizeof(int32_t);    // 120
-constexpr uint32_t SPLIT_BLOCK_SIZE_INTS = SPLIT_BLOCK_SIZE / sizeof(int32_t);        // 128
-// The flag vector copy handles 256B (64 int32) per repeat, so a 480B payload takes two passes.
-constexpr uint32_t SPLIT_COPY_HEAD_INTS = 64;
-constexpr uint32_t SPLIT_COPY_TAIL_INTS = SPLIT_BLOCK_DATA_INTS - SPLIT_COPY_HEAD_INTS;  // 56
+constexpr uint32_t SP_MARKER_OFFSET = SPLIT_BLOCK_SIZE - UB_ALIGN;
+constexpr uint32_t SP_BLOCK_STRIDE = SPLIT_BLOCK_SIZE / UB_ALIGN;
+constexpr int32_t SP_BIAS = 128;
+constexpr uint32_t SP_FIRST_ROW_GROUP = 0;
+constexpr uint32_t SP_BLOCKS_PER_COMPARE = 8;  // 64 int32 lanes / 8 words per tail
+constexpr uint32_t SP_COMPARE_BYTES = SP_BLOCKS_PER_COMPARE * UB_ALIGN;
 constexpr uint32_t INT32_COUNT_PER_BLOCK = 8;
+constexpr uint64_t SP_MARKER_BITS = 0x0101010101010101ULL; // lane 0 of each 32B block
 // Per-expert receive records published into the reserved workspace. Magic, the expert total and the
 // running prefix over source ranks live at fixed words inside a 512B line; the prefix run starts at
 // index 8 so a vector load of it is 32B aligned.
@@ -1483,29 +1480,40 @@ public:
         CalAndSendTokenCount();
     }
 
-    // Spread the dense per-token payload over the wire layout: 480B of payload per 512B block, with
-    // the 32B tail left as the flag that was filled once at buffer allocation. Two vector copies
-    // because one repeat moves at most 256B; the source advances 480B per block while the destination
-    // advances 512B, so the tails are stepped over rather than clobbered.
+    // One bit per 32B block for a single repeat (1..8 blocks).
     CATLASS_DEVICE
-    void SpreadTokenToBlocks(AscendC::LocalTensor<int8_t> &yBlocks, AscendC::LocalTensor<int8_t> &yDense)
+    uint64_t MarkerBits(uint32_t blocks) const
     {
-        AscendC::LocalTensor<int32_t> dstInt32 = yBlocks.template ReinterpretCast<int32_t>();
-        AscendC::LocalTensor<int32_t> srcInt32 = yDense.template ReinterpretCast<int32_t>();
-        AscendC::CopyRepeatParams spreadParams(1, 1,
-                                               static_cast<uint16_t>(SPLIT_BLOCK_SIZE_INTS /
-                                                                     INT32_COUNT_PER_BLOCK),
-                                               static_cast<uint16_t>(SPLIT_BLOCK_DATA_INTS /
-                                                                     INT32_COUNT_PER_BLOCK));
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Copy(dstInt32, srcInt32, static_cast<uint64_t>(SPLIT_COPY_HEAD_INTS),
-                      static_cast<uint8_t>(blockCntPerToken), spreadParams);
-        AscendC::Copy(dstInt32[SPLIT_COPY_HEAD_INTS], srcInt32[SPLIT_COPY_HEAD_INTS],
-                      static_cast<uint64_t>(SPLIT_COPY_TAIL_INTS),
-                      static_cast<uint8_t>(blockCntPerToken), spreadParams);
+        return SP_MARKER_BITS >> ((SP_BLOCKS_PER_COMPARE - blocks) * INT32_COUNT_PER_BLOCK);
+    }
+
+    // The low byte cannot be 0x80 after symmetric quantization, so adding
+    // 128 cannot produce the zero sentinel. Reversal relies on A3 vector
+    // add wrapping modulo 2^32, even for marker words such as 0x7fffffff.
+    CATLASS_DEVICE
+    void BiasTokenMarkers(AscendC::LocalTensor<int8_t> &data, int32_t bias)
+    {
+        auto words = data.template ReinterpretCast<int32_t>();
+        auto tails = words[SP_MARKER_OFFSET / sizeof(int32_t)];
+        AscendC::UnaryRepeatParams stride;
+        const uint32_t blocks = blockCntPerToken - 1; // exclude the explicit tail
+        // On A3 subtract with Adds(-SP_BIAS). Process up to eight markers
+        // in one repeat, leaving all seven neighbouring words untouched.
+        if (blocks <= SP_BLOCKS_PER_COMPARE) {
+            uint64_t mask[2] = {MarkerBits(blocks), 0};
+            stride.srcBlkStride = SP_BLOCK_STRIDE;
+            stride.dstBlkStride = SP_BLOCK_STRIDE;
+            AscendC::Adds(tails, tails, bias, mask, 1, stride);
+            return;
+        }
+        // Unlike a read-only comparison, updates must not overlap.
+        stride.srcRepStride = SP_BLOCK_STRIDE;
+        stride.dstRepStride = SP_BLOCK_STRIDE;
+        AscendC::Adds(tails, tails, bias, static_cast<uint64_t>(1), static_cast<uint8_t>(blocks), stride);
     }
 
     // 只认 smooth 之前的 FP32 行：smooth、量化、打包都在这里；缓存由调用点负责。
+    template <bool DispatchWire = false>
     CATLASS_DEVICE
     void QuantTokenFp32(AscendC::LocalTensor<float> &xFp32Row,
         AscendC::LocalTensor<float> &smoothScaleTensor, AscendC::LocalTensor<int8_t> &yInt8Tensor,
@@ -1527,9 +1535,8 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::MTE3_S>(syncFlag);
-        float dynamicQuantScale = float(127.0) / xRowMaxTensor_.GetValue(0);
-        // Only the dequant scale goes into the payload now. The old per-token flag word is gone: the
-        // ready signal is the per-block tail, which the sender fills once for the whole buffer.
+        const float absmax = xRowMaxTensor_.GetValue(0);
+        const float dynamicQuantScale = 127.0f / absmax;
         yFp32Tensor.SetValue(tokenLength / sizeof(float), float(1.0) / dynamicQuantScale);
         AscendC::SetFlag<AscendC::HardEvent::S_MTE3>(syncFlag);
         AscendC::SetFlag<AscendC::HardEvent::S_V>(0);
@@ -1541,6 +1548,12 @@ public:
         AscendC::PipeBarrier<PIPE_V>();
         AscendC::Cast(yHalfTensor, ytmpInt32Tensor, AscendC::RoundMode::CAST_ROUND, tokenLength);
         AscendC::PipeBarrier<PIPE_V>();
+        // Tiny absmax can overflow 127 / absmax, producing -128 on A3.
+        // Protect the routed wire representation only, leaving shared quant unchanged.
+        if (DispatchWire && absmax < 0x1p-121f) {
+            AscendC::Maxs(yHalfTensor, yHalfTensor, static_cast<half>(-127.0f), tokenLength);
+            AscendC::PipeBarrier<PIPE_V>();
+        }
         AscendC::Cast(yInt8Tensor, yHalfTensor, AscendC::RoundMode::CAST_TRUNC, tokenLength);
     }
 
@@ -1602,20 +1615,6 @@ public:
         ubOffset += CEIL_UP(tokenLength * sizeof(float));
         xRowMaxTensor_ = resource.ubBuf.template GetBufferByByte<float>(ubOffset);
         ubOffset += CEIL_UP(UB_BLOCK_SIZE);
-        // The dense payload QuantTokenFp32 writes is consumed by the spread in the same iteration, both on
-        // the vector pipe, and MTE3 only ever reads the block layout -- so one staging buffer serves
-        // every ring slot instead of one per slot. It overlays xFp32AbsTensor_, which is dead from the
-        // row-max onward and is 4 * tokenLength bytes, comfortably wider than the ~1.07 * tokenLength
-        // the dense payload needs at any realistic token length; the guard covers the degenerate short
-        // tokens where that no longer holds. Reserving per-slot staging instead costs two ring slots at
-        // h = 7168, which is in-flight depth the send pipeline cannot spare.
-        AscendC::LocalTensor<int8_t> yDenseTensor;
-        if (CEIL_UP(tokenLength * sizeof(float)) >= denseTokenBytes) {
-            yDenseTensor = xFp32AbsTensor_.template ReinterpretCast<int8_t>();
-        } else {
-            yDenseTensor = resource.ubBuf.template GetBufferByByte<int8_t>(ubOffset);
-            ubOffset += CEIL_UP(denseTokenBytes);
-        }
         // DataCopyParams advances the source by blockLen + srcStride blocks on each repeat. Reserve
         // one contiguous 32B sentinel for every 512B block in a token so srcStride 0 reads valid data.
         const uint32_t combineSentinelBlocks = tokenLength / CombineDataAsFlag::BLOCK_ELEMS;
@@ -1650,12 +1649,12 @@ public:
             cacheRowLimit = 64U;
         }
         uint64_t cachedRows = 0;
-        // Fill the 32B tails once, up front. Nothing below ever writes them again -- the spread only
-        // touches the 480B payload of each block -- so every block carries this launch's flag value
-        // for free, and a flag becomes visible to a reader exactly when its block's payload does.
+        // Seed the last block once per slot, including its padding. The scale
+        // always ends before the last 32B, leaving the explicit marker intact.
         for (int i = 0; i < outBufferNum; ++i) {
-            AscendC::Duplicate<float>(yInt8Tensor[i].template ReinterpretCast<float>(), 1.0f,
-                                      hCommuSize / sizeof(float));
+            auto words = yInt8Tensor[i].template ReinterpretCast<int32_t>();
+            AscendC::Duplicate<int32_t>(words[(hCommuSize - SPLIT_BLOCK_SIZE) / sizeof(int32_t)],
+                                        1, SPLIT_BLOCK_SIZE / sizeof(int32_t));
         }
         AscendC::Duplicate<int32_t>(combineSentinel, CombineDataAsFlag::SENTINEL_FLAG,
                                     combineSentinelBytes / sizeof(int32_t));
@@ -1745,12 +1744,11 @@ public:
                     AscendC::Cast(xFp32Row, xInTensor[index], AscendC::RoundMode::CAST_NONE, tokenLength);
                     AscendC::PipeBarrier<PIPE_V>();
                 }
-                QuantTokenFp32(xFp32Row, moeSmoothScaleTensor[index], yDenseTensor, outEventId);
+                QuantTokenFp32<true>(xFp32Row, moeSmoothScaleTensor[index], yInt8Tensor[outIndex], outEventId);
                 cachedRows |= bit;
                 AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(eventId);
-                // SpreadTokenToBlocks waits for the quantized dense payload; the next QuantTokenFp32's
-                // vector barrier protects reuse of that buffer. Release V->MTE3 after the spread.
-                SpreadTokenToBlocks(yInt8Tensor[outIndex], yDenseTensor);
+                AscendC::PipeBarrier<PIPE_V>();
+                BiasTokenMarkers(yInt8Tensor[outIndex], SP_BIAS);
                 AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(outEventId);
 
                 AscendC::WaitFlag<AscendC::HardEvent::S_MTE3>(outEventId);
@@ -2002,20 +2000,17 @@ public:
                CEIL_UP(static_cast<int64_t>(PrefixReplicateBytes()));
     }
 
-    // UB that RecvToken claims below the notify buffer: the per-rank cursor, two ping-pong payload
-    // slots, the strided flag landing area, the gathered flag run, the gather pattern, the reduce
-    // workspace and the scalar sum target. Every term has to be here -- a reservation short of what
-    // RecvToken actually lays out puts the notify buffer inside one of these scratch areas.
+    __aicore__ inline uint32_t MarkerRepeats() const
+    {
+        return (blockCntPerToken + SP_BLOCKS_PER_COMPARE - 1) / SP_BLOCKS_PER_COMPARE;
+    }
+
     __aicore__ inline int64_t RecvTokenUbBytes() const
     {
-        int64_t cursor = CEIL_UP(static_cast<int64_t>(epRankSize) * sizeof(int32_t));
-        int64_t payload = 2 * CEIL_UP(static_cast<int64_t>(blockCntPerToken) * SPLIT_BLOCK_DATA_SIZE);
-        // The strided read lands one whole 32B block per token block, so this is sized in blocks, not
-        // in the blockCntPerToken floats the sum finally consumes.
-        int64_t flags = CEIL_UP(static_cast<int64_t>(blockCntPerToken) * UB_BLOCK_SIZE);
-        int64_t gathered = CEIL_UP(static_cast<int64_t>(blockCntPerToken) * sizeof(float));
-        return cursor + payload + flags + gathered + CEIL_UP(UB_BLOCK_SIZE) +
-               CEIL_UP(UB_BLOCK_SIZE * 8) + CEIL_UP(UB_BLOCK_SIZE);
+        // The strided gather stores at most two 256B repeats. Both comparison
+        // results fit in one 32B block. This also covers the two whole-row masks.
+        return CEIL_UP(static_cast<int64_t>(epRankSize) * sizeof(int32_t)) +
+               BUFFER_NUM * hCommuSize + MarkerRepeats() * SP_COMPARE_BYTES + UB_BLOCK_SIZE;
     }
 
     // Each bank alternates between FP32 1.0 and 0.0 on successive uses, two launches apart.
@@ -2275,58 +2270,72 @@ public:
         return expertTotal;
     }
 
+    // The prefix is inclusive. Upper bound skips empty ranks and ranks
+    // already consumed by the speculative prefix, even after a partial hit.
     CATLASS_DEVICE
-    void InitRecvRankCursor(AscendC::LocalTensor<int32_t> &rankCursor,
-                            AscendC::LocalTensor<int32_t> &groupPrefix, uint32_t expertStart,
-                            uint32_t startTokenIdx, uint32_t endTokenIdx)
+    uint32_t FindSourceRank(AscendC::LocalTensor<int32_t> &prefix, uint32_t start)
     {
-        uint32_t bucketBegin = expertStart;
-        for (uint32_t rank = 0; rank < epRankSize; ++rank) {
-            const uint32_t bucketEnd = static_cast<uint32_t>(groupPrefix.GetValue(rank));
-            uint32_t begin = startTokenIdx > bucketBegin ? startTokenIdx : bucketBegin;
-            uint32_t end = endTokenIdx < bucketEnd ? endTokenIdx : bucketEnd;
-            rankCursor.SetValue(rank, begin < end ? begin - bucketBegin : bucketEnd - bucketBegin);
-            bucketBegin = bucketEnd;
+        uint32_t rank = 0;
+        uint32_t hi = epRankSize - 1;
+        while (rank < hi) {
+            const uint32_t mid = (rank + hi) / 2;
+            if (static_cast<uint32_t>(prefix.GetValue(mid)) <= start) {
+                rank = mid + 1;
+            } else {
+                hi = mid;
+            }
         }
+        return rank;
     }
 
-    // Waits until every 512B block of one token has landed, by summing that token's block tails.
-    // The tails were filled at the sender before any payload was written and are never rewritten, so
-    // a tail becomes visible exactly when its own block's payload does -- the flag and the data it
-    // guards travel in the same 512B unit. Consumed tails are cleared after all experts are received.
+    // A3 compares eight 32B blocks per repeat. For 9..15 blocks, overlap the
+    // first and last eight to keep both reads in bounds. Only the compact
+    // poll path can have fewer than eight blocks; its tails are padded in UB.
     CATLASS_DEVICE
-    bool TokenBlocksReady(GM_ADDR tokAddr, AscendC::LocalTensor<float> &flagBuf,
-                          AscendC::LocalTensor<float> &gatherBuf,
-                          AscendC::LocalTensor<uint32_t> &flagPattern,
-                          AscendC::LocalTensor<float> &reduceWork, AscendC::LocalTensor<float> &sumOut)
+    void CompareMarkers(AscendC::LocalTensor<int32_t> first, AscendC::LocalTensor<uint8_t> mask,
+                        uint16_t blockStride)
     {
-        AscendC::GlobalTensor<float> flagGlobal;
-        flagGlobal.SetGlobalBuffer((__gm__ float *)(tokAddr + SPLIT_BLOCK_DATA_SIZE));
-        // One 32B block per 512B unit: blockLen 1 block, then skip the 480B payload (15 blocks), so the
-        // period between flags is 16 blocks = 512B. Getting this wrong reads payload bytes as flags.
-        AscendC::DataCopyParams flagParams{static_cast<uint16_t>(blockCntPerToken), 1U,
-                                           static_cast<uint16_t>(SPLIT_BLOCK_DATA_INTS / INT32_COUNT_PER_BLOCK),
-                                           0U};
-        AscendC::DataCopy(flagBuf, flagGlobal, flagParams);
+        AscendC::UnaryRepeatParams stride;
+        stride.srcBlkStride = blockStride;
+        if (blockCntPerToken > SP_BLOCKS_PER_COMPARE) {
+            stride.srcRepStride = (blockCntPerToken - SP_BLOCKS_PER_COMPARE) * blockStride;
+        }
+        AscendC::CompareScalar<int32_t, uint8_t>(mask, first, 0, AscendC::CMPMODE::EQ,
+                                                 SP_COMPARE_BYTES / sizeof(int32_t),
+                                                 static_cast<uint8_t>(MarkerRepeats()), stride);
+    }
+
+    CATLASS_DEVICE
+    uint64_t MissingMarkers(AscendC::LocalTensor<uint8_t> mask)
+    {
+        auto bits = mask.template ReinterpretCast<uint64_t>();
+        uint64_t missing = bits.GetValue(0);
+        if (blockCntPerToken > SP_BLOCKS_PER_COMPARE) {
+            missing |= bits.GetValue(1);
+        }
+        return missing;
+    }
+
+    // Strided MTE2 gathers the 32B tails directly. Only word zero is reserved
+    // for polling. Other words (and any padding lanes) can legally be zero.
+    CATLASS_DEVICE
+    bool TokenBlocksReady(GM_ADDR tokAddr, AscendC::LocalTensor<int32_t> &tails,
+                          AscendC::LocalTensor<uint8_t> &mask)
+    {
+        AscendC::GlobalTensor<int32_t> src;
+        src.SetGlobalBuffer((__gm__ int32_t *)(tokAddr + SP_MARKER_OFFSET));
+        AscendC::DataCopyParams params{static_cast<uint16_t>(blockCntPerToken), 1U, SP_BLOCK_STRIDE - 1, 0U};
+        AscendC::DataCopy(tails, src, params);
         AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(0);
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(0);
-        // The tails land one whole 32B block each, so consecutive flags sit eight elements apart and
-        // seven of every eight elements are padding copies of the same flag. Pull word 0 of every block
-        // into a dense run before summing, the same way RecvCount reads the bucket flags: summing
-        // flagBuf directly would weigh the early blocks eight times each and reach the target while
-        // most of the token was still in flight. One repeat per block, mask bit 0 only, so the repeat
-        // stride is a single block.
-        uint64_t rsvdCnt = 0;
-        AscendC::GatherMask(gatherBuf, flagBuf, flagPattern, true, 1,
-                            {1, static_cast<uint16_t>(blockCntPerToken), 1, 0}, rsvdCnt);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::ReduceSum(sumOut, gatherBuf, reduceWork, static_cast<int32_t>(blockCntPerToken));
+        CompareMarkers(tails, mask, 1);
         AscendC::SetFlag<AscendC::HardEvent::V_S>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(0);
-        float arrived = sumOut.GetValue(0);
+        uint64_t missing = MissingMarkers(mask);
         AscendC::SetFlag<AscendC::HardEvent::S_MTE2>(0);
         AscendC::WaitFlag<AscendC::HardEvent::S_MTE2>(0);
-        return arrived == blockFlagSum;
+        uint64_t valid = blockCntPerToken < SP_BLOCKS_PER_COMPARE ? MarkerBits(blockCntPerToken) : SP_MARKER_BITS;
+        return (missing & valid) == 0;
     }
 
     // Ping-pong so the write of one token overlaps the read of the next: the payload read is MTE2
@@ -2334,57 +2343,54 @@ public:
     CATLASS_DEVICE
     void LayoutRecvTokenScratch(int64_t ubOffset, AscendC::LocalTensor<int32_t> &rankCursor,
                                 AscendC::LocalTensor<int8_t> (&dataBuf)[BUFFER_NUM],
-                                AscendC::LocalTensor<float> &flagBuf, AscendC::LocalTensor<float> &gatherBuf,
-                                AscendC::LocalTensor<uint32_t> &flagPattern, AscendC::LocalTensor<float> &reduceWork,
-                                AscendC::LocalTensor<float> &sumOut)
+                                AscendC::LocalTensor<int32_t> &tails, AscendC::LocalTensor<uint8_t> &mask)
     {
         int64_t subUbOffset = ubOffset;
         rankCursor = resource.ubBuf.template GetBufferByByte<int32_t>(subUbOffset);
         subUbOffset += CEIL_UP(epRankSize * sizeof(int32_t));
         for (int32_t bufIdx = 0; bufIdx < BUFFER_NUM; ++bufIdx) {
             dataBuf[bufIdx] = resource.ubBuf.template GetBufferByByte<int8_t>(subUbOffset);
-            subUbOffset += CEIL_UP(blockCntPerToken * SPLIT_BLOCK_DATA_SIZE);
+            subUbOffset += denseTokenBytes;
         }
-        // Sized in 32B blocks: the strided read puts one whole block per token block here, and only
-        // word 0 of each is the flag.
-        flagBuf = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
-        subUbOffset += CEIL_UP(blockCntPerToken * UB_BLOCK_SIZE);
-        gatherBuf = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
-        subUbOffset += CEIL_UP(blockCntPerToken * sizeof(float));
-        flagPattern = resource.ubBuf.template GetBufferByByte<uint32_t>(subUbOffset);
-        subUbOffset += CEIL_UP(UB_BLOCK_SIZE);
-        reduceWork = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
-        subUbOffset += CEIL_UP(UB_BLOCK_SIZE * 8);
-        sumOut = resource.ubBuf.template GetBufferByByte<float>(subUbOffset);
+        tails = resource.ubBuf.template GetBufferByByte<int32_t>(subUbOffset);
+        subUbOffset += MarkerRepeats() * SP_COMPARE_BYTES;
+        mask = resource.ubBuf.template GetBufferByByte<uint8_t>(subUbOffset);
     }
 
     // Walk forward while this rank keeps delivering. On the first token that is not fully landed,
     // move to the next rank instead of spinning: the ranks fill independently, so the token holding
     // us up is rarely the one that arrives next.
     CATLASS_DEVICE
-    bool RecvReadyRanks(GM_ADDR gmX1, uint32_t groupId, uint32_t expertStart, uint32_t endTokenIdx,
+    bool RecvReadyRanks(GM_ADDR gmX1, uint32_t groupId, uint32_t firstRank, uint32_t firstBegin,
+                        uint32_t startTokenIdx, uint32_t endTokenIdx,
                         uint32_t &curRecvTokenCount, AscendC::LocalTensor<int32_t> &rankCursor,
                         AscendC::LocalTensor<int32_t> &groupPrefix,
                         AscendC::LocalTensor<int8_t> (&dataBuf)[BUFFER_NUM],
-                        AscendC::LocalTensor<float> &flagBuf, AscendC::LocalTensor<float> &gatherBuf,
-                        AscendC::LocalTensor<uint32_t> &flagPattern, AscendC::LocalTensor<float> &reduceWork,
-                        AscendC::LocalTensor<float> &sumOut, AscendC::GlobalTensor<int8_t> &tokGlobal,
+                        AscendC::LocalTensor<int32_t> &tails, AscendC::LocalTensor<uint8_t> &mask,
+                        AscendC::GlobalTensor<int8_t> &tokGlobal,
                         AscendC::GlobalTensor<int8_t> &expandXOutGlobal,
                         AscendC::GlobalTensor<float> &scaleOut, AscendC::DataCopyExtParams &scaleParams,
                         AscendC::DataCopyParams &payloadParams)
     {
         bool progressed = false;
-        // Restart at the expert boundary on every poll, including when the first ranks are empty.
-        uint32_t bucketBegin = expertStart;
-        for (uint32_t rank = 0; rank < epRankSize; ++rank) {
+        // Initialize only intersecting cursors on the first scan. If nothing
+        // arrived, starting from the original ordinals is still correct.
+        const bool firstScan = curRecvTokenCount == 0;
+        uint32_t bucketBegin = firstBegin;
+        for (uint32_t rank = firstRank; rank < epRankSize && bucketBegin < endTokenIdx; ++rank) {
             const uint32_t bucketEnd = static_cast<uint32_t>(groupPrefix.GetValue(rank));
+            if (bucketBegin == bucketEnd) {
+                continue;
+            }
             uint32_t end = endTokenIdx < bucketEnd ? endTokenIdx : bucketEnd;
-            uint32_t ordinalEnd = end > bucketBegin ? end - bucketBegin : 0;
+            uint32_t ordinalEnd = end - bucketBegin;
+            uint32_t j = firstScan ? (rank == firstRank ? startTokenIdx - firstBegin : 0)
+                                   : static_cast<uint32_t>(rankCursor.GetValue(rank));
             uint32_t winOffset = rank * moeExpertNumPerRank + groupId;
             GM_ADDR wAddr = (__gm__ uint8_t *)GetWindAddrByRankId(epRankId) + winOffset * expertPerSizeOnWin;
-            for (uint32_t j = static_cast<uint32_t>(rankCursor.GetValue(rank)); j < ordinalEnd; ++j) {
+            for (; j < ordinalEnd; ++j) {
                 GM_ADDR tokAddr = wAddr + j * hCommuSize;
-                if (!TokenBlocksReady(tokAddr, flagBuf, gatherBuf, flagPattern, reduceWork, sumOut)) {
+                if (!TokenBlocksReady(tokAddr, tails, mask)) {
                     break;
                 }
                 uint32_t outputRow = bucketBegin + j;
@@ -2396,16 +2402,19 @@ public:
                 AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(bufIdx);
                 tokGlobal.SetGlobalBuffer((__gm__ int8_t *)tokAddr);
                 AscendC::DataCopy(dense, tokGlobal, payloadParams);
-                AscendC::SetFlag<AscendC::HardEvent::MTE2_MTE3>(bufIdx);
-                AscendC::WaitFlag<AscendC::HardEvent::MTE2_MTE3>(bufIdx);
+                AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(bufIdx);
+                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(bufIdx);
+                BiasTokenMarkers(dense, -SP_BIAS);
+                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(bufIdx);
+                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(bufIdx);
                 // The dequant scale rides at the end of the dense payload, where QuantTokenFp32 put it.
                 AscendC::DataCopyPad(scaleOut[outputRow], denseFp32[tokenLength / sizeof(float)], scaleParams);
                 AscendC::DataCopy(expandXOutGlobal, dense, tokenLength);
                 AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(bufIdx);
-                rankCursor.SetValue(rank, j + 1);
                 ++curRecvTokenCount;
                 progressed = true;
             }
+            rankCursor.SetValue(rank, j);
             bucketBegin = bucketEnd;
         }
         return progressed;
@@ -2430,17 +2439,15 @@ public:
     void ClearRecvTokenFlags(AscendC::LocalTensor<int32_t> &tokenPrefix, int64_t ubOffset,
                              uint32_t maxCoreTokenCount)
     {
-        // RecvToken has drained both payload buffers. Reuse dataBuf[0] after rankCursor:
-        // 480 bytes per block can stage 15 tokens' worth of 32-byte flag tails.
-        static_assert(SPLIT_BLOCK_FLAG_BYTES == UB_BLOCK_SIZE);
-        constexpr uint32_t maxBatch = SPLIT_BLOCK_DATA_SIZE / UB_BLOCK_SIZE;
+        // Reuse the first dense slot for zeroing complete batches of marker tails.
+        const uint32_t maxBatch = denseTokenBytes / (blockCntPerToken * UB_BLOCK_SIZE);
         const uint32_t batchTokens = maxCoreTokenCount < maxBatch ? maxCoreTokenCount : maxBatch;
         const int64_t dataOffset = ubOffset + CEIL_UP(epRankSize * sizeof(int32_t));
         auto zeros = resource.ubBuf.template GetBufferByByte<float>(dataOffset);
         AscendC::Duplicate<float>(zeros, 0.0f, batchTokens * blockCntPerToken * UB_BLOCK_SIZE / sizeof(float));
         AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(0);
         AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(0);
-        AscendC::DataCopyParams clearParams{1U, 1U, 0U, static_cast<uint16_t>(SPLIT_BLOCK_DATA_SIZE / UB_BLOCK_SIZE)};
+        AscendC::DataCopyParams clearParams{1U, 1U, 0U, static_cast<uint16_t>(SP_BLOCK_STRIDE - 1)};
         AscendC::GlobalTensor<float> flags;
         GM_ADDR window = GetWindAddrByRankId(epRankId);
         const uint32_t prefixStride = PrefixGroupStride();
@@ -2469,7 +2476,7 @@ public:
                     const uint32_t count = end - j < batchTokens ? end - j : batchTokens;
                     const uint32_t winOffset = rank * moeExpertNumPerRank + groupId;
                     GM_ADDR wAddr = window + winOffset * expertPerSizeOnWin + (j - bucketBegin) * hCommuSize;
-                    flags.SetGlobalBuffer((__gm__ float *)(wAddr + SPLIT_BLOCK_DATA_SIZE));
+                    flags.SetGlobalBuffer((__gm__ float *)(wAddr + SP_MARKER_OFFSET));
                     clearParams.blockCount = static_cast<uint16_t>(count * blockCntPerToken);
                     AscendC::DataCopy(flags, zeros, clearParams);
                 }
@@ -2479,44 +2486,120 @@ public:
         AscendC::PipeBarrier<PIPE_MTE3>();
     }
 
+    // Speculate only on a contiguous prefix of this worker's output rows.
+    // Issue row i before reading the mask for i-1. On the first miss, drain
+    // the other slot without publishing it and retry the suffix by source.
+    CATLASS_DEVICE
+    uint32_t ReceiveWholeRows(GM_ADDR gmX1, GM_ADDR gmX1Scale, uint32_t groupId, uint32_t expertStart,
+                              uint32_t start, uint32_t count, AscendC::LocalTensor<int32_t> &prefix,
+                              int64_t ubOffset)
+    {
+        static_assert(BUFFER_NUM == 2);
+        constexpr uint32_t maskBytes = UB_BLOCK_SIZE;
+        AscendC::LocalTensor<int8_t> rows[BUFFER_NUM];
+        for (uint32_t slot = 0; slot < BUFFER_NUM; ++slot) {
+            rows[slot] = resource.ubBuf.template GetBufferByByte<int8_t>(ubOffset + slot * hCommuSize);
+            AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(slot);
+        }
+        // A single strided compare packs its one or two 64-bit masks into one UB block.
+        auto masks = resource.ubBuf.template GetBufferByByte<uint8_t>(ubOffset + BUFFER_NUM * hCommuSize);
+        AscendC::GlobalTensor<int8_t> src;
+        AscendC::GlobalTensor<int8_t> dst;
+        AscendC::GlobalTensor<float> scale;
+        dst.SetGlobalBuffer((__gm__ int8_t *)gmX1);
+        scale.SetGlobalBuffer((__gm__ float *)gmX1Scale);
+        AscendC::DataCopyExtParams sc{1U, sizeof(float), 0U, 0U, 0U};
+
+        uint32_t rank = FindSourceRank(prefix, start);
+        const uint64_t rankStride = moeExpertNumPerRank * expertPerSizeOnWin;
+        GM_ADDR window = GetWindAddrByRankId(epRankId) + groupId * expertPerSizeOnWin;
+        uint32_t begin = rank == 0 ? expertStart : prefix.GetValue(rank - 1);
+        uint32_t end = prefix.GetValue(rank);
+        GM_ADDR address = window + rank * rankStride + (start - begin) * hCommuSize;
+        uint32_t completed = 0;
+        uint32_t limit = count;
+        for (uint32_t i = 0; i <= limit; ++i) {
+            if (i < limit) {
+                if (start + i == end) {
+                    do {
+                        end = prefix.GetValue(++rank);
+                    } while (end == start + i);
+                    address = window + rank * rankStride;
+                }
+                uint32_t in = i & 1U;
+                AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(in);
+                src.SetGlobalBuffer((__gm__ int8_t *)address, hCommuSize);
+                AscendC::DataCopy(rows[in], src, hCommuSize);
+                address += hCommuSize;
+                AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(in);
+                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(in);
+                auto words = rows[in].template ReinterpretCast<int32_t>();
+                CompareMarkers(words[SP_MARKER_OFFSET / sizeof(int32_t)], masks[in * maskBytes], SP_BLOCK_STRIDE);
+                AscendC::SetFlag<AscendC::HardEvent::V_S>(in);
+                AscendC::PipeBarrier<PIPE_V>();
+                BiasTokenMarkers(rows[in], -SP_BIAS);
+                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(in);
+            }
+            if (i == 0) {
+                continue;
+            }
+            uint32_t slot = (i - 1) & 1U;
+            AscendC::WaitFlag<AscendC::HardEvent::V_S>(slot);
+            uint64_t missing = MissingMarkers(masks[slot * maskBytes]);
+            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(slot);
+            if ((missing & SP_MARKER_BITS) == 0 && completed == i - 1) {
+                auto fp = rows[slot].template ReinterpretCast<float>();
+                AscendC::DataCopyPad(scale[start + completed], fp[tokenLength / sizeof(float)], sc);
+                AscendC::DataCopy(dst[(start + completed) * tokenLength], rows[slot], tokenLength);
+                ++completed;
+            } else if (i < limit) {
+                limit = i + 1; // only retire the already issued row
+            }
+            AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(slot);
+        }
+        AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(0);
+        AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(1);
+        AscendC::PipeBarrier<PIPE_ALL>();
+        return completed;
+    }
+
     CATLASS_DEVICE
     void RecvToken(GM_ADDR gmX1, GM_ADDR gmX1Scale, uint32_t groupId, uint32_t expertStart,
                    uint32_t startTokenIdx, uint32_t coreTokenCount,
                    AscendC::LocalTensor<int32_t> &groupPrefix, int64_t ubOffset)
     {
+        if (groupId >= SP_FIRST_ROW_GROUP && blockCntPerToken >= SP_BLOCKS_PER_COMPARE) {
+            uint32_t received = ReceiveWholeRows(gmX1, gmX1Scale, groupId, expertStart, startTokenIdx,
+                                                 coreTokenCount, groupPrefix, ubOffset);
+            if (received == coreTokenCount) {
+                return;
+            }
+            startTokenIdx += received;
+            coreTokenCount -= received;
+        }
         AscendC::LocalTensor<int32_t> rankCursor;
         AscendC::LocalTensor<int8_t> dataBuf[BUFFER_NUM];
-        AscendC::LocalTensor<float> flagBuf;
-        AscendC::LocalTensor<float> gatherBuf;
-        AscendC::LocalTensor<uint32_t> flagPattern;
-        AscendC::LocalTensor<float> reduceWork;
-        AscendC::LocalTensor<float> sumOut;
-        LayoutRecvTokenScratch(ubOffset, rankCursor, dataBuf, flagBuf, gatherBuf, flagPattern, reduceWork, sumOut);
+        AscendC::LocalTensor<int32_t> tails;
+        AscendC::LocalTensor<uint8_t> mask;
+        LayoutRecvTokenScratch(ubOffset, rankCursor, dataBuf, tails, mask);
 
         uint32_t endTokenIdx = startTokenIdx + coreTokenCount;
-        InitRecvRankCursor(rankCursor, groupPrefix, expertStart, startTokenIdx, endTokenIdx);
+        const uint32_t firstRank = FindSourceRank(groupPrefix, startTokenIdx);
+        const uint32_t firstBegin = firstRank == 0 ? expertStart : groupPrefix.GetValue(firstRank - 1);
 
         AscendC::DataCopyExtParams scaleParams = {1U, sizeof(float), 0U, 0U, 0U};
-        // One strided read takes the 480B payload of every block: blockLen 15 blocks (480B), stride
-        // 1 block (32B), so the flag tails are stepped over and the payload lands dense.
-        AscendC::DataCopyParams payloadParams{static_cast<uint16_t>(blockCntPerToken),
-                                              static_cast<uint16_t>(SPLIT_BLOCK_DATA_INTS / INT32_COUNT_PER_BLOCK),
-                                              1U, 0U};
+        AscendC::DataCopyParams payloadParams{1U, static_cast<uint16_t>(denseTokenBytes / UB_BLOCK_SIZE), 0U, 0U};
         AscendC::GlobalTensor<int8_t> tokGlobal;
         AscendC::GlobalTensor<int8_t> expandXOutGlobal;
         AscendC::GlobalTensor<float> scaleOut;
         scaleOut.SetGlobalBuffer((__gm__ float *)gmX1Scale);
-        // Mask bit 0 only, reused by every arrival check below, so it is written once here.
-        flagPattern.SetValue(0, 1);
-        AscendC::SetFlag<AscendC::HardEvent::S_V>(0);
-        AscendC::WaitFlag<AscendC::HardEvent::S_V>(0);
         // Seed both slots so the first two reads have a matching release.
         AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(0);
         AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(1);
         uint32_t curRecvTokenCount = 0;
         while (curRecvTokenCount < coreTokenCount) {
-            if (!RecvReadyRanks(gmX1, groupId, expertStart, endTokenIdx, curRecvTokenCount, rankCursor, groupPrefix,
-                                dataBuf, flagBuf, gatherBuf, flagPattern, reduceWork, sumOut, tokGlobal,
+            if (!RecvReadyRanks(gmX1, groupId, firstRank, firstBegin, startTokenIdx, endTokenIdx,
+                                curRecvTokenCount, rankCursor, groupPrefix, dataBuf, tails, mask, tokGlobal,
                                 expandXOutGlobal, scaleOut, scaleParams, payloadParams)) {
                 SPIN_WAIT_CYCLES();
             }
@@ -3116,12 +3199,10 @@ public:
         tokenLength = params.tokenLen;
 
         hOutSize = tokenLength * sizeof(int8_t);
-        // The payload of one token is its quantised bytes followed by the per-token dequant scale, laid
-        // out densely and then spread over 512B blocks with a 32B flag tail each. Rounding happens on
-        // the dense payload, so a token that fills its last block exactly costs no extra block.
-        uint32_t payloadBytes = hOutSize + static_cast<uint32_t>(sizeof(float));
-        blockCntPerToken = (payloadBytes + SPLIT_BLOCK_DATA_SIZE - 1) / SPLIT_BLOCK_DATA_SIZE;
-        denseTokenBytes = CEIL_UP(blockCntPerToken * SPLIT_BLOCK_DATA_SIZE);
+        // Deep-fuse H is a multiple of 256. The final block contains 0 or
+        // 256 INT8 bytes plus scale, with room for an explicit marker at 480.
+        blockCntPerToken = hOutSize / SPLIT_BLOCK_SIZE + 1;
+        denseTokenBytes = CEIL_UP(hOutSize + sizeof(float));
         scaleParamPad = 0;
         hCommuSize = blockCntPerToken * SPLIT_BLOCK_SIZE;
         axisHCommu = hCommuSize / sizeof(int8_t);
@@ -3154,9 +3235,6 @@ public:
         countBankOffset = (phase & 1U) * COUNT_BANK_STRIDE;
         countFlag = (phase & 2U) == 0 ? 0x3F800000 : 0;
         prefixReadyFlag = (phase & 1U) == 0 ? 1 : 2;
-        // aicore forbids an explicit unsigned-to-float cast. Multiplying by a float constant does the
-        // conversion implicitly, which is the same reason the reference implementation writes it this way.
-        blockFlagSum = 1.0f * static_cast<int32_t>(blockCntPerToken);
         StoreStateSlotByDma(selfStatusTensor, stateIndex, static_cast<int32_t>((phase + 1U) & 3U));
     }
 
@@ -3290,8 +3368,8 @@ private:
     uint32_t scaleParamPad{0};
     uint32_t hCommuSize{0};
     uint32_t axisHCommu{0};
-    uint32_t blockCntPerToken{0};   // 512B blocks per token, each with a 32B flag tail
-    uint32_t denseTokenBytes{0};    // the 480B-per-block payload region, tight on both sides
+    uint32_t blockCntPerToken{0};
+    uint32_t denseTokenBytes{0};
     uint32_t axisBS{0};
     uint32_t activeMaskBsCnt{0};
     uint32_t axisK{0};
@@ -3299,7 +3377,6 @@ private:
     uint32_t tokenLength{0};
 
     // state info
-    float blockFlagSum{0.0f};  // blockCntPerToken: one token's fully-arrived sum
     int32_t vToCFlag{0};     // cv flag, decided by cvDataState
     int32_t dataState{0};    // data space state
     int32_t cvDataState{0};  // cv flag state
