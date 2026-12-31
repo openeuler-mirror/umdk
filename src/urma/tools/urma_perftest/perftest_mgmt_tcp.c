@@ -53,8 +53,8 @@ static int send_all(int sock_fd, const char *buf, int size)
             if (send_bytes < 0 && errno == EINTR) {
                 continue;
             }
-            LOG_ERROR("Failed to send data, errno: [%d]%s, total_size:%d, expect_size:%d.\n",
-                      errno, strerror(errno), total_send_bytes, size);
+            PERFTEST_LOG_ERROR("Failed to send data, errno: [%d]%s, total_size:%d, expect_size:%d.\n",
+                               errno, strerror(errno), total_send_bytes, size);
             return -1;
         }
         total_send_bytes += (int)send_bytes;
@@ -71,15 +71,15 @@ static int recv_all(int sock_fd, char *buf, int size)
     while (total_recv_bytes < size) {
         recv_bytes = recv(sock_fd, buf + total_recv_bytes, (size_t)(size - total_recv_bytes), 0);
         if (recv_bytes == 0) {
-            LOG_ERROR("Peer closed connection, total_size:%d, expect_size:%d.\n", total_recv_bytes, size);
+            PERFTEST_LOG_ERROR("Peer closed connection, total_size:%d, expect_size:%d.\n", total_recv_bytes, size);
             return -1;
         }
         if (recv_bytes < 0) {
             if (errno == EINTR) {
                 continue;
             }
-            LOG_ERROR("Failed to recv data, errno: [%d]%s, total_size:%d, expect_size:%d.\n",
-                      errno, strerror(errno), total_recv_bytes, size);
+            PERFTEST_LOG_ERROR("Failed to recv data, errno: [%d]%s, total_size:%d, expect_size:%d.\n",
+                               errno, strerror(errno), total_recv_bytes, size);
             return -1;
         }
         total_recv_bytes += (int)recv_bytes;
@@ -139,16 +139,16 @@ static int ip_set_sockopts(int sockfd)
      * the problem of the connection failure of the client is solved */
     ret = setsockopt(sockfd, SOL_SOCKET, SO_REUSEPORT, &enable_reuse, sizeof(enable_reuse));
     if (ret < 0) {
-        LOG_ERROR("socket set_opt failed. enable_reuse:%d, ret: %d, err: [%d]%s.\n",
-                  SO_REUSEPORT, ret, errno, strerror(errno));
+        PERFTEST_LOG_ERROR("socket set_opt failed. enable_reuse:%d, ret: %d, err: [%d]%s.\n",
+                           SO_REUSEPORT, ret, errno, strerror(errno));
         return ret;
     }
 
     // Close Nagle algorithm, and fix 42ms delay problem.
     ret = setsockopt(sockfd, SOL_TCP, TCP_NODELAY, &enable_nodelay, sizeof(enable_nodelay));
     if (ret < 0) {
-        LOG_ERROR("socket set_opt failed. opt:%d, ret: %d, err: [%d]%s.\n",
-                  TCP_NODELAY, ret, errno, strerror(errno));
+        PERFTEST_LOG_ERROR("socket set_opt failed. opt:%d, ret: %d, err: [%d]%s.\n",
+                           TCP_NODELAY, ret, errno, strerror(errno));
         return ret;
     }
 
@@ -162,7 +162,7 @@ static int check_add_port(int port, const char *server_ip, struct addrinfo *hint
     char service[PERFTEST_PORT_LEN_MAX] = {0};
 
     if (port < 0 || port > UINT16_MAX) {
-        LOG_ERROR("Invalid port: %d.\n", port);
+        PERFTEST_LOG_ERROR("Invalid port: %d.\n", port);
         return -1;
     }
 
@@ -172,7 +172,7 @@ static int check_add_port(int port, const char *server_ip, struct addrinfo *hint
 
     num = getaddrinfo(server_ip, service, hints, res);
     if (num < 0) {
-        LOG_ERROR("%s for %s:%d\n", gai_strerror(num), server_ip, port);
+        PERFTEST_LOG_ERROR("%s for %s:%d\n", gai_strerror(num), server_ip, port);
         return -1;
     }
 
@@ -211,8 +211,8 @@ static int client_connect(const comm_tcp_cfg_t *comm)
         client_hints.ai_socktype = SOCK_STREAM;
         err = getaddrinfo(comm->bind_ip, NULL, &client_hints, &client_res);
         if (err != 0) {
-            LOG_ERROR("Problem in resolving bind IP '%s': %s\n",
-                      comm->bind_ip, gai_strerror(err));
+            PERFTEST_LOG_ERROR("Problem in resolving bind IP '%s': %s\n",
+                               comm->bind_ip, gai_strerror(err));
             goto bind_client_error;
         }
         for (client_tmp = client_res; client_tmp != NULL; client_tmp = client_tmp->ai_next) {
@@ -222,14 +222,14 @@ static int client_connect(const comm_tcp_cfg_t *comm)
             }
         }
         if (!bound) {
-            LOG_ERROR("Bind IP not found : %s\n", comm->bind_ip);
+            PERFTEST_LOG_ERROR("Bind IP not found : %s\n", comm->bind_ip);
             goto create_client_error;
         }
     }
 
     for (i = 0; i < comm->sock_num; i++) {
         if (check_add_port((comm->port + i), comm->server_ip, &hints, &res)) {
-            LOG_ERROR("Problem in resolving basic address and port\n");
+            PERFTEST_LOG_ERROR("Problem in resolving basic address and port\n");
             goto create_client_error;
         }
 
@@ -242,7 +242,7 @@ static int client_connect(const comm_tcp_cfg_t *comm)
             if (comm->bind_ip != NULL) {
                 if (bind(comm_ctx.sock_fd[i], client_tmp->ai_addr, client_tmp->ai_addrlen) != 0) {
                     try_connect = false;
-                    LOG_ERROR("Failed to bind ip: %s\n", comm->bind_ip);
+                    PERFTEST_LOG_ERROR("Failed to bind ip: %s\n", comm->bind_ip);
                 }
             }
             if (try_connect && connect_retry(comm_ctx.sock_fd[i], tmp->ai_addr, tmp->ai_addrlen) == 0) {
@@ -258,12 +258,12 @@ static int client_connect(const comm_tcp_cfg_t *comm)
         }
 
         if (comm_ctx.sock_fd[i] < 0) {
-            LOG_ERROR("Failed to connect %s:%d\n\n", comm->server_ip, (comm->port + i));
+            PERFTEST_LOG_ERROR("Failed to connect to %s:%d.\n", comm->server_ip, (comm->port + i));
             goto create_client_error;
         }
 
         if (ip_set_sockopts(comm_ctx.sock_fd[i]) != 0) {
-            LOG_ERROR("Failed to set_sockopts, sockfd:%d, errno: %s\n", comm_ctx.sock_fd[i], strerror(errno));
+            PERFTEST_LOG_ERROR("Failed to set_sockopts, sockfd:%d, errno: %s\n", comm_ctx.sock_fd[i], strerror(errno));
             (void)close(comm_ctx.sock_fd[i]);
             comm_ctx.sock_fd[i] = -1;
             goto create_client_error;
@@ -302,7 +302,7 @@ static int server_connect(const comm_tcp_cfg_t *comm)
     hints.ai_socktype = SOCK_STREAM;
 
     if (check_add_port(comm->port, comm->bind_ip, &hints, &res)) {
-        LOG_ERROR("Problem in resolving basic address and port\n");
+        PERFTEST_LOG_ERROR("Problem in resolving basic address and port\n");
         goto free_sock;
     }
 
@@ -314,8 +314,8 @@ static int server_connect(const comm_tcp_cfg_t *comm)
         comm_ctx.listen_fd = socket(tmp->ai_family, tmp->ai_socktype, tmp->ai_protocol);
         if (comm_ctx.listen_fd >= 0) {
             if (ip_set_sockopts(comm_ctx.listen_fd) != 0) {
-                LOG_ERROR("Failed to set_sockopts, sockfd:%d, errno: %s\n",
-                          comm_ctx.listen_fd, strerror(errno));
+                PERFTEST_LOG_ERROR("Failed to set_sockopts, sockfd:%d, errno: %s\n",
+                                   comm_ctx.listen_fd, strerror(errno));
                 goto free_res;
             }
             if (bind(comm_ctx.listen_fd, tmp->ai_addr, tmp->ai_addrlen) == 0) {
@@ -327,27 +327,27 @@ static int server_connect(const comm_tcp_cfg_t *comm)
     }
 
     if (comm_ctx.listen_fd < 0) {
-        LOG_ERROR("Failed to bind, port:%d.\n", comm->port);
+        PERFTEST_LOG_ERROR("Failed to bind, port:%d.\n", comm->port);
         goto free_res;
     }
 
     if (listen(comm_ctx.listen_fd, PERFTEST_MAX_CONNECTIONS) != 0) {
-        LOG_ERROR("Failed to listen, listenfd:%d, errno: [%d]%s\n",
-                  comm_ctx.listen_fd, errno, strerror(errno));
+        PERFTEST_LOG_ERROR("Failed to listen, listenfd:%d, errno: [%d]%s\n",
+                           comm_ctx.listen_fd, errno, strerror(errno));
         goto free_res;
     }
 
     while (accept_num < comm->sock_num) {
         comm_ctx.sock_fd[accept_num] = accept(comm_ctx.listen_fd, NULL, 0);
         if (comm_ctx.sock_fd[accept_num] < 0) {
-            LOG_ERROR("Failed to accept, listenfd:%d, errno: [%d]%s\n",
-                      comm_ctx.listen_fd, errno, strerror(errno));
+            PERFTEST_LOG_ERROR("Failed to accept, listenfd:%d, errno: [%d]%s\n",
+                               comm_ctx.listen_fd, errno, strerror(errno));
             goto free_res;
         }
 
         if (ip_set_sockopts(comm_ctx.sock_fd[accept_num]) != 0) {
-            LOG_ERROR("Failed to set_sockopts, sockfd:%d, errno: [%d]%s\n",
-                      comm_ctx.sock_fd[accept_num], errno, strerror(errno));
+            PERFTEST_LOG_ERROR("Failed to set_sockopts, sockfd:%d, errno: [%d]%s\n",
+                               comm_ctx.sock_fd[accept_num], errno, strerror(errno));
             (void)close(comm_ctx.sock_fd[accept_num]);
             comm_ctx.sock_fd[accept_num] = -1;
             goto free_res;
@@ -378,8 +378,8 @@ int tcp_establish_connection(const comm_tcp_cfg_t *cfg)
         ret = client_connect(cfg);
     } else {
         /* server side */
-        LOG_INFO(PERFTEST_RESULT_LINE);
-        LOG_INFO("                           Waiting for client to connect...\n");
+        PERFTEST_LOG_INFO(PERFTEST_RESULT_LINE);
+        PERFTEST_LOG_INFO("                           Waiting for client to connect...\n");
         ret = server_connect(cfg);
     }
 
@@ -406,12 +406,12 @@ int tcp_sync_data(uint32_t index, int size, char *local_data, char *remote_data)
     }
 
     if (send_all(sock_fd, local_data, size) != 0) {
-        LOG_ERROR("Failed to send data during tcp_sync_data.\n");
+        PERFTEST_LOG_ERROR("Failed to send data during tcp_sync_data.\n");
         return -1;
     }
 
     if (recv_all(sock_fd, remote_data, size) != 0) {
-        LOG_ERROR("Failed to recv data during tcp_sync_data.\n");
+        PERFTEST_LOG_ERROR("Failed to recv data during tcp_sync_data.\n");
         return -1;
     }
 
@@ -421,7 +421,7 @@ int tcp_sync_data(uint32_t index, int size, char *local_data, char *remote_data)
 int tcp_sync_time(uint32_t index, const char *a)
 {
     if (a == NULL) {
-        LOG_ERROR("Invalid parameter with a nullptr.\n");
+        PERFTEST_LOG_ERROR("Invalid parameter with a nullptr.\n");
         return -1;
     }
     int len = (int)strlen(a);
@@ -432,13 +432,13 @@ int tcp_sync_time(uint32_t index, const char *a)
     }
     ret = tcp_sync_data(index, len, (char *)a, b);
     if (ret != 0) {
-        LOG_ERROR("sync time error, %s, ret: %d.\n", a, ret);
+        PERFTEST_LOG_ERROR("sync time error, %s, ret: %d.\n", a, ret);
         goto sync_ret;
     }
     ret = memcmp(a, b, (unsigned long)len);
     if (ret != 0) {
         b[len] = '\0';
-        LOG_ERROR("sync time error, %s != %s.\n", a, b);
+        PERFTEST_LOG_ERROR("sync time error, %s != %s.\n", a, b);
         goto sync_ret;
     }
 

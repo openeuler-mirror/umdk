@@ -39,7 +39,7 @@ int establish_connection(const perftest_config_t *cfg)
             return ub_establish_connection(&ub_cfg);
         }
         default:
-            LOG_ERROR("Invalid management channel type: %d.\n", (int)cfg->mgmt_type);
+            PERFTEST_LOG_ERROR("Invalid management channel type: %d.\n", (int)cfg->mgmt_type);
             return -1;
     }
 }
